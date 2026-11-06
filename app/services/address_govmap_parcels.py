@@ -73,6 +73,7 @@ from __future__ import annotations
 import logging
 
 from app.services import append_store
+from app.services import postgis_schema
 from app.services.append_store import _qi
 from app.services.nadlan_index import ADDRESSES_TABLE
 
@@ -537,7 +538,7 @@ async def merge(*, dry_run: bool = False) -> dict:
                 UPDATE public.{_qi(ADDRESSES_TABLE)} o
                    SET lat = coalesce(d.xlat, d.lat),
                        lon = coalesce(d.xlon, d.lon),
-                       point = extensions.ST_SetSRID(extensions.ST_MakePoint(
+                       point = {postgis_schema.qschema()}.ST_SetSRID({postgis_schema.qschema()}.ST_MakePoint(
                                  coalesce(d.xlon, d.lon),
                                  coalesce(d.xlat, d.lat)), 4326),
                        point_source = CASE WHEN d.xlat IS NOT NULL
@@ -558,8 +559,8 @@ async def merge(*, dry_run: bool = False) -> dict:
                 WITH k AS ({_keyed_cte()}), d AS ({_distinct_cte()})
                 UPDATE public.{_qi(ADDRESSES_TABLE)} o
                    SET lat = d.xlat, lon = d.xlon,
-                       point = extensions.ST_SetSRID(
-                                 extensions.ST_MakePoint(d.xlon, d.xlat), 4326),
+                       point = {postgis_schema.qschema()}.ST_SetSRID(
+                                 {postgis_schema.qschema()}.ST_MakePoint(d.xlon, d.xlat), 4326),
                        point_source = '{EXACT_POINT_SOURCE}'
                   FROM d
                  WHERE o.settlement_code = d.sc
@@ -586,7 +587,7 @@ async def merge(*, dry_run: bool = False) -> dict:
                        d.sc, t.name, d.street_key,
                        coalesce(s.name, d.street_raw),
                        d.house_num, coalesce(d.xlat, d.lat), coalesce(d.xlon, d.lon),
-                       extensions.ST_SetSRID(extensions.ST_MakePoint(
+                       {postgis_schema.qschema()}.ST_SetSRID({postgis_schema.qschema()}.ST_MakePoint(
                          coalesce(d.xlon, d.lon), coalesce(d.xlat, d.lat)), 4326),
                        CASE WHEN d.xlat IS NOT NULL THEN '{EXACT_POINT_SOURCE}'
                             ELSE '{POINT_SOURCE}' END,
