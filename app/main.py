@@ -63,7 +63,9 @@ from app.api.ocoi import router as ocoi_router
 from app.api.ocoi_admin import router as ocoi_admin_router
 from app.api.ocal_admin import router as ocal_admin_router
 from app.api.deals import router as deals_router
+from app.api.govmap_abroad import router as govmap_abroad_router
 from app.api.deals_govmap import router as deals_govmap_router
+from app.api.michrazim import router as michrazim_router
 from app.api.prices import router as prices_router
 from app.api.nadlan import router as nadlan_router
 from app.api.organizations import router as organizations_router
@@ -399,6 +401,11 @@ async def lifespan(app: FastAPI):
     # after) before the scheduler builds any spatial SQL. Never raises.
     from app.services import postgis_schema
     await postgis_schema.ensure_resolved()
+    # Stored SQL functions (over_parcel_at, idx.try_geom, ...) keep the schema
+    # they were created with in their body text; recreate any that name another.
+    from app.services import postgis_functions
+    if settings.writers_enabled:
+        _spawn(postgis_functions.refresh_if_stale())
     import asyncio
     # The scheduler and the one-time boot writers below only run on an instance
     # allowed to write. A second instance (SCHEDULER_ENABLED=false) and a
@@ -791,7 +798,9 @@ app.include_router(ocoi_admin_router)
 app.include_router(ocal_admin_router)
 app.include_router(nadlan_router)
 app.include_router(deals_router)
+app.include_router(govmap_abroad_router)
 app.include_router(deals_govmap_router)
+app.include_router(michrazim_router)
 app.include_router(prices_router)
 app.include_router(organizations_router)
 app.include_router(admin_organizations_router)

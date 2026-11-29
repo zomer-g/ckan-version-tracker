@@ -20,8 +20,11 @@ Three grains reach a parcel, and every cube declares which one it uses:
   statistical area. It is compared against the settlement and the whole
   country, per 1,000 residents, because an absolute count of cases in one area
   means nothing on its own.
-* ``gush_helka`` — already served by the deals block; listed here only so the
-  page can present every cube the same way.
+* ``gush_helka`` — a register keyed on the cadastral numbers themselves, joined
+  by equality rather than by geometry. The רמ"י tenders register lists, per
+  lot, every גוש/חלקה it was marketed on (76k rows); a polygon exists for only
+  ~1% of its lots, so the numbers are the only way most of them reach a parcel.
+  (The deals block is the other register of this grain; it rides the envelope.)
 
 Nothing here is hardcoded to a physical table. A GovMap layer's ``idx`` table is
 ``<ckan_name>_<first 8 hex of the dataset id>`` (``index_mirror.table_name``),
@@ -203,6 +206,15 @@ _SPATIAL: list[tuple[str, str, str, list[str], int, str]] = [
 ]
 
 CRIME_ID = "crime"
+TENDERS_ID = "rmi_tender_lots"
+_TENDERS_CUBE = {
+    "id": TENDERS_ID, "group": 'רמ"י', "title": 'מכרזי רמ"י — מתחמים על החלקה',
+    "grain": "gush_helka", "radius_m": None,
+    "description": ('כל מתחם שרמ"י שיווקה במכרז על הגוש והחלקה האלה: שנה, יח"ד, '
+                    "הזוכה וסכום הזכייה, הוצאות הפיתוח, ומחיר ליחידה. "
+                    "גוש וחלקה כפי שהיו בעת השיווק."),
+    "datasets": ["b252fc31-29cb-4a17-ac2e-2f22f8fa0878"],
+}
 
 
 def registry() -> list[dict]:
@@ -213,7 +225,7 @@ def registry() -> list[dict]:
         "description": ("תיקי פשיעה שפתחה משטרת ישראל באזור הסטטיסטי של החלקה, "
                         "לעומת היישוב כולו והממוצע הארצי, לכל 1,000 תושבים."),
         "datasets": [],
-    }]
+    }, dict(_TENDERS_CUBE)]
     for cid, group, title, ds, radius, desc in _SPATIAL:
         out.append({"id": cid, "group": group, "title": title, "grain": "spatial",
                     "radius_m": radius, "description": desc, "datasets": ds})
@@ -337,6 +349,8 @@ async def catalog() -> list[dict]:
     for c in registry():
         if c["grain"] == "stat_area":
             available = bool(crime)
+        elif c["grain"] == "gush_helka":
+            available = await _tenders_ready()
         else:
             available = (any(_id8(d) in idx for d in c["datasets"])
                          or bool(await _crosswalked(c, idx)))
@@ -382,6 +396,38 @@ def _clean(v) -> str | None:
     if not s or s.lower() in ("null", "none", "nan"):
         return None
     return s if len(s) <= MAX_VALUE_CHARS else s[:MAX_VALUE_CHARS] + "…"
+
+
+def _label(key: str, labels: dict) -> str:
+    """The caption GovMap shows for a column, unless it is plainly wrong. One
+    layer captions its ``area_sqm`` column "שטח קמ\"ר" over values in square
+    metres (57,096,785 for Tel Aviv): a column named in square metres is
+    captioned in square metres."""
+    lab = labels.get(key) or key
+    if key.lower().endswith("sqm") and 'קמ"ר' in lab:
+        return "שטח (מ״ר)"
+    return lab
+
+
+def _value_sql(col: str) -> str:
+    """A column's value as the cube shows it: text, trimmed, and NULL for what
+    ``_clean`` drops ('', 'null', 'none', 'nan')."""
+    v = f"btrim(l.{_qi(col)}::text)"
+    return f"(CASE WHEN lower({v}) IN ('', 'null', 'none', 'nan') THEN NULL ELSE {v} END)"
+
+
+def _distinct_count_sql(cols: list[str]) -> str:
+    """``count(...)`` of the features the cube would SHOW: rows with at least
+    one non-empty reader-facing column, identical rows once. A plain
+    ``count(*)`` said "2" on a closed cube that opened onto one feature: the
+    second was the same plan mirrored twice, or a polygon with no attributes
+    at all (a regional-committee outline carrying only its objectId)."""
+    shown = [c for c in cols if c.lower() not in _NOISE_COLS]
+    if not shown:
+        return "0::bigint"
+    vals = [_value_sql(c) for c in shown]
+    sig = "md5(concat_ws(chr(31), " + ", ".join(f"coalesce({v}, chr(1))" for v in vals) + "))"
+    return f"count(DISTINCT {sig}) FILTER (WHERE coalesce({', '.join(vals)}) IS NOT NULL)"
 
 
 def _current(columns: list[str]) -> str:
@@ -442,7 +488,7 @@ async def spatial_cube(c: dict, parcel: dict) -> dict:
                         "page_url": f"{nadlan_query.SITE}/versions/{ds}",
                         "row_url": nadlan_query._console_url(console)})
         for r in rows:
-            fields = [{"key": k, "label": labels.get(k) or k, "value": _clean(r.get(k))}
+            fields = [{"key": k, "label": _label(k, labels), "value": _clean(r.get(k))}
                       for k in cols]
             fields = [f for f in fields if f["value"] is not None]
             for f in fields:
@@ -462,7 +508,7 @@ async def spatial_cube(c: dict, parcel: dict) -> dict:
         for r in rows_x:
             fields = []
             for k, v in r["attrs"].items():
-                f = {"key": k, "label": labels.get(k) or k, "value": _clean(v)}
+                f = {"key": k, "label": _label(k, labels), "value": _clean(v)}
                 if f["value"] is None:
                     continue
                 link = _link_for(k, f["value"])
@@ -524,7 +570,7 @@ async def probe(parcel: dict) -> dict[str, int]:
                     f"{_X()}.ST_DWithin(l.geom::{_X()}.geography, "
                     f"k.centroid::{_X()}.geography, {radius})")
             parts.append(
-                f"SELECT {nadlan_query._lit(c['id'])} AS cube, count(*) AS n "
+                f"SELECT {nadlan_query._lit(c['id'])} AS cube, {_distinct_count_sql(cols)} AS n "
                 f"FROM k JOIN {_qi(schema)}.{_qi(table)} l ON l.geom OPERATOR({_X()}.&&) "
                 f"{_X()}.ST_Expand(k.centroid, {_deg(radius)}) AND {pred}{_current(cols)}")
     from app.services.nadlan_layer_links import FEATURES_TABLE
@@ -534,12 +580,14 @@ async def probe(parcel: dict) -> dict[str, int]:
             continue
         for ds, state in await _crosswalked(c, geo):
             parts.append(
-                f"SELECT {nadlan_query._lit(c['id'])} AS cube, count(*) AS n "
+                f"SELECT {nadlan_query._lit(c['id'])} AS cube, "
+                f"count(DISTINCT attrs::text) FILTER (WHERE attrs <> '{{}}'::jsonb) AS n "
                 f"FROM public.{_qi(FEATURES_TABLE)} WHERE parcels @> ARRAY[$1]::text[] "
                 f"AND dataset_id = {nadlan_query._lit(ds)} "
                 f"AND generation = {int(state['generation'])}")
+    tenders = await _tenders_hits(parcel)
     if not parts:
-        return {}
+        return tenders
     sql = (f"WITH k AS (SELECT centroid FROM public.{_qi(PARCELS_TABLE)} "
            f"WHERE parcel_key = $1 AND centroid IS NOT NULL) "
            f"SELECT cube, sum(n)::int AS n FROM ({' UNION ALL '.join(parts)}) u GROUP BY cube")
@@ -547,8 +595,116 @@ async def probe(parcel: dict) -> dict[str, int]:
         rows = await nadlan_query._fetch(sql, parcel["parcel_key"])
     except Exception as e:  # noqa: BLE001 — counts are a nicety; the cubes still open
         logger.warning("nadlan layers: probe failed: %s", e)
+        return tenders
+    return {r["cube"]: r["n"] for r in rows} | tenders
+
+
+# ── רמ"י tenders, by גוש/חלקה ──
+async def _tenders_ready() -> bool:
+    from app.services import michrazim
+    try:
+        return await michrazim.is_ready() and "parcels" in await michrazim.tables()
+    except Exception:  # noqa: BLE001 — an optional register
+        return False
+
+
+async def _parcel_addresses(parcel: dict) -> list[tuple[int, str, int]]:
+    """``(settlement_code, street, house_number)`` of every address on the
+    parcel — how a tender that published no גוש/חלקה is found."""
+    try:
+        rows = await nadlan_query._fetch(
+            "SELECT DISTINCT settlement_code, street_name, house_num "
+            "FROM public.over_re_addresses WHERE parcel_key = $1 "
+            "AND street_name IS NOT NULL AND house_num IS NOT NULL LIMIT 20",
+            parcel["parcel_key"])
+    except Exception as e:  # noqa: BLE001 — the gush/helka match still answers
+        logger.warning("nadlan layers: parcel addresses failed: %s", e)
+        return []
+    return [(int(r["settlement_code"]), r["street_name"], int(r["house_num"]))
+            for r in rows if r.get("settlement_code")]
+
+
+async def _tenders_hits(parcel: dict) -> dict[str, int]:
+    from app.services import michrazim
+    if not await _tenders_ready():
         return {}
-    return {r["cube"]: r["n"] for r in rows}
+    key = (int(parcel["gush"]), int(parcel["parcel"]))
+    try:
+        addrs = await _parcel_addresses(parcel)
+        if addrs:
+            res = await michrazim.parcel_lots(key[0], key[1], limit=1, addresses=addrs)
+            return {TENDERS_ID: int(res.get("total") or 0)}
+        counts = await michrazim.parcel_counts([key])
+    except Exception as e:  # noqa: BLE001 — counts are a nicety
+        logger.warning("nadlan layers: tenders probe failed: %s", e)
+        return {}
+    return {TENDERS_ID: counts.get(key, 0)}
+
+
+#: (key, Hebrew label) of a tender lot, in the order a reader wants them.
+TENDER_LOT_LABELS: list[tuple[str, str]] = [
+    ("tender_number", "מכרז"), ("year", "שנה"), ("tender_type", "סוג מכרז"),
+    ("purpose", "ייעוד"), ("committee_date", "ועדת מכרזים"), ("status", "סטטוס"),
+    ("settlement", "יישוב"), ("lot_name", "מתחם"), ("units", 'יח"ד'),
+    ("area_sqm", 'שטח (מ"ר)'), ("winner", "זוכה"), ("winning_amount", "סכום זכייה (₪)"),
+    ("amount_per_unit", 'סכום זכייה ליח"ד (₪)'), ("dev_costs", "הוצאות פיתוח (₪)"),
+    ("dev_costs_per_unit", 'הוצאות פיתוח ליח"ד (₪)'), ("threshold_price", "מחיר סף (₪)"),
+    ("bids", "מספר הצעות"), ("max_price", "מחיר מקסימום"),
+    ("reduced_consideration", "תמורה מופחתת"), ("gush_helka", "גושים וחלקות במתחם"),
+    ("plans", "תוכניות ומגרשים"), ("tender_url", "דף המכרז"),
+]
+
+
+def _fmt(key: str, v) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, (int, float)) and key not in ("year",):
+        return f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}"
+    return _clean(v)
+
+
+def tender_lot_feature(lot: dict, dataset_id: str | None = None) -> dict:
+    """One lot as a cube feature: labelled fields, the tender page as a link,
+    and the per-sqm caveat on the lots whose amount is a sqm price."""
+    fields = []
+    for key, label in TENDER_LOT_LABELS:
+        val = _fmt(key, lot.get(key))
+        if val is None:
+            continue
+        f = {"key": key, "label": label, "value": val}
+        if key == "tender_url":
+            f["url"], f["value"] = val, "פתיחה באתר רמ\"י"
+        fields.append(f)
+    if lot.get("amount_basis") == "per_sqm_suspected":
+        fields.insert(0, {"key": "amount_basis", "label": "שימו לב",
+                          "value": 'סכום הזכייה כאן נראה כמחיר למ"ר דירה ולא כמחיר הקרקע '
+                                   '(מכרז מחיר למשתכן / מחיר מטרה)'})
+    return {"dataset_id": dataset_id or _TENDERS_CUBE["datasets"][0], "distance_m": 0.0,
+            "fields": fields}
+
+
+async def tenders_cube(parcel: dict) -> dict:
+    from app.services import michrazim
+    if not await _tenders_ready():
+        return {"available": False}
+    res = await michrazim.parcel_lots(int(parcel["gush"]), int(parcel["parcel"]),
+                                      limit=MAX_FEATURES,
+                                      addresses=await _parcel_addresses(parcel))
+    lots_ds = michrazim.dataset_of("lots")
+    return {"available": True,
+            "features": [tender_lot_feature(r, lots_ds) for r in res["lots"]],
+            "count": res["total"],
+            # Two datasets answered: the parcels table found the lots, the
+            # lots table described them. Both are one click from here.
+            "sources": [{"dataset_id": michrazim.dataset_of(role),
+                         "table": label,
+                         "page_url": michrazim.versions_url(role),
+                         "row_url": res.get("row_url")}
+                        for role, label in (("lots", 'מכרזי רמ"י — מתחמים'),
+                                            ("parcels", 'מכרזי רמ"י — גושים וחלקות'))],
+            "notes": list(res.get("notes") or []) + [michrazim.CAVEATS[3],
+                                                      michrazim.CAVEATS[4],
+                                                      michrazim.ADDRESS_CAVEAT]}
 
 
 # ── crime ──

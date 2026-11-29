@@ -21,15 +21,19 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import { Trans, useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type { GeoJsonObject } from "geojson";
-import { nadlan, NadlanEnvelope, NadlanProperty, NadlanStats } from "../api/client";
+import {
+  nadlan, NadlanEnvelope, NadlanProperty, NadlanSearch, NadlanStats,
+} from "../api/client";
 import NadlanResultCard from "../components/nadlan/NadlanResultCard";
+import NadlanSearchResults from "../components/nadlan/NadlanSearchResults";
 
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 const NadlanMap = lazy(() => import("../components/nadlan/NadlanMap"));
 
-type Tab = "map" | "address" | "zip" | "gush";
-const TAB_IDS: Tab[] = ["map", "address", "zip", "gush"];
+type Tab = "search" | "map" | "address" | "zip" | "gush";
+const TAB_IDS: Tab[] = ["search", "map", "address", "zip", "gush"];
 const TAB_LABELS: [Tab, string][] = [
+  ["search", "🔎 חיפוש"],
   ["map", "🗺 לפי מפה"],
   ["address", "🏠 לפי כתובת"],
   ["zip", "✉️ לפי מיקוד"],
@@ -77,8 +81,12 @@ export default function NadlanPage() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
 
+  // No tab in the URL: a point means the map (every link the map ever made
+  // carries lat/lon and no tab), anything else opens the general search box.
   const urlTab = params.get("tab");
-  const tab: Tab = urlTab && TAB_IDS.includes(urlTab as Tab) ? (urlTab as Tab) : "map";
+  const tab: Tab = urlTab && TAB_IDS.includes(urlTab as Tab)
+    ? (urlTab as Tab)
+    : params.get("lat") && params.get("lon") ? "map" : "search";
 
   // The gap report and the quiz were tabs here until they became a project of
   // their own. Links to them are out in the world (the quiz shares its own
@@ -92,6 +100,7 @@ export default function NadlanPage() {
 
   const [stats, setStats] = useState<NadlanStats | null>(null);
   const [env, setEnv] = useState<NadlanEnvelope | null>(null);
+  const [searchRes, setSearchRes] = useState<NadlanSearch | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -114,6 +123,7 @@ export default function NadlanPage() {
   const city = useParam(params, "city");
   const street = useParam(params, "street");
   const houseNo = useParam(params, "no");
+  const q = useParam(params, "q");
 
   // Each form keeps its own draft so it can be SUBMITTED; the URL stays the
   // single source of truth for what was actually looked up, and a link opened
@@ -124,6 +134,8 @@ export default function NadlanPage() {
   const [draftZip, setDraftZip] = useState(zip);
   const [draftGush, setDraftGush] = useState(gush);
   const [draftHelka, setDraftHelka] = useState(helka);
+  const [draftQ, setDraftQ] = useState(q);
+  useEffect(() => { setDraftQ(q); }, [q]);
 
   useEffect(() => { setDraftCity(city); }, [city]);
   useEffect(() => { setDraftStreet(street); }, [street]);
@@ -148,7 +160,18 @@ export default function NadlanPage() {
     let cancelled = false;
     const run = async () => {
       let promise: Promise<NadlanEnvelope> | null = null;
-      if (tab === "map" && lat != null && lon != null) {
+      setSearchRes(null);
+      if (tab === "search" && q.trim()) {
+        // Every reading at once; the properties it found go through the same
+        // envelope as the four forms, so the map and the cards need nothing new.
+        promise = nadlan.search(q.trim()).then((r) => {
+          if (!cancelled) setSearchRes(r);
+          return {
+            query: { mode: "search", q: r.q }, data: r.properties, count: r.properties.length,
+            processed: true, caveats: r.caveats, addresses: r.addresses ?? undefined,
+          };
+        });
+      } else if (tab === "map" && lat != null && lon != null) {
         promise = nadlan.point(lat, lon, radiusM, 50, true);
       } else if (tab === "gush" && gush && helka) {
         promise = nadlan.parcel(Number(gush), Number(helka), undefined, true);
@@ -174,7 +197,7 @@ export default function NadlanPage() {
     };
     run();
     return () => { cancelled = true; };
-  }, [tab, lat, lon, radiusM, gush, helka, zip, city, street, houseNo]);
+  }, [tab, lat, lon, radiusM, gush, helka, zip, city, street, houseNo, q]);
 
   // The selected parcel's real polygon — fetched separately because it is the
   // only payload that touches the 4.58 GB source table.
@@ -194,6 +217,21 @@ export default function NadlanPage() {
   }, [env, expanded]);
 
   const results: NadlanProperty[] = useMemo(() => env?.data ?? [], [env]);
+
+  // An answer without a parcel still knows roughly WHERE: the address's own
+  // point, the middle of its street, or the town. The map used to stay on the
+  // whole country for every one of those.
+  const missFocus = useMemo(() => {
+    const m = env?.miss;
+    if (!m) return null;
+    if (m.street_point) return { ...m.street_point, zoom: 17 };
+    if (m.settlement_point) return { ...m.settlement_point, zoom: 14 };
+    return null;
+  }, [env]);
+
+  // One house on several parcels: its rows disagree about where it is. Said
+  // once, above the results, instead of two identical "exact match" cards.
+  const alternates = results.filter((r) => r.address_match && !r.address_match.primary).length;
 
   return (
     <div>
@@ -233,7 +271,7 @@ export default function NadlanPage() {
             <button
               key={id}
               type="button"
-              onClick={() => patch({ tab: id === "map" ? null : id })}
+              onClick={() => patch({ tab: id })}
               style={{
                 padding: "0.5rem 1.05rem", border: "none", cursor: "pointer", background: "none",
                 fontSize: "0.95rem", fontWeight: tab === id ? 700 : 500,
@@ -247,7 +285,29 @@ export default function NadlanPage() {
           ))}
         </div>
 
-        {/* ── the four entry forms ── */}
+        {/* ── the entry forms ── */}
+        {tab === "search" && (
+          <>
+            <LookupForm onSubmit={() => patch({ q: draftQ.trim() })}>
+              <input aria-label="חיפוש: כתובת, גוש/חלקה, מיקוד, מספר מכרז או תכנית"
+                placeholder='כתובת, גוש/חלקה, מיקוד, מכרז רמ"י, מספר תכנית…'
+                value={draftQ}
+                type="search"
+                enterKeyHint="search"
+                onChange={(e) => setDraftQ(e.target.value)}
+                style={{ ...FIELD, minWidth: 240, flex: "1 1 320px" }}
+              />
+            </LookupForm>
+            {!q && (
+              <div className="text-sm text-muted" style={{ marginTop: "-0.5rem", marginBottom: "1rem", lineHeight: 1.8 }}>
+                למשל: "המגיד 14 ירושלים" · "6638/120" · "גוש 6638 חלקה 120" · "6423906" ·
+                "216/2020" (מכרז רמ"י) · "תא/3598" (תכנית) · "32.08, 34.78". כל קריאה אפשרית
+                של הטקסט נבדקת בכל המאגרים המחוברים.
+              </div>
+            )}
+          </>
+        )}
+
         {tab === "map" && (
           <div className="flex" style={{ gap: "0.6rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.6rem" }}>
             <label className="text-sm">
@@ -352,8 +412,9 @@ export default function NadlanPage() {
                   results={results}
                   selected={expanded}
                   polygon={polygon && polygon.key === expanded ? polygon.geo : null}
-                  onPick={(la, lo) => patch({ tab: null, lat: String(la), lon: String(lo) })}
+                  onPick={(la, lo) => patch({ tab: "map", lat: String(la), lon: String(lo) })}
                   onSelect={(k) => setExpanded(k)}
+                  focus={missFocus}
                 />
               </Suspense>
               {env?.query?.widened === true && (
@@ -366,11 +427,23 @@ export default function NadlanPage() {
                   ביותר ברדיוס {String(env.query.radius_used)} מ׳.
                 </div>
               )}
-              {results.length > 0 && (
+              {results.length > 1 && (
                 <div className="text-sm text-muted" style={{ marginTop: "0.3rem" }}>
-                  {results.filter((r) => r.geometry).length.toLocaleString("he-IL")} מתוך{" "}
-                  {results.length.toLocaleString("he-IL")} חלקות מוצגות עם גבולות החלקה.
-                  לחיצה על חלקה במפה תפתח את ההצלבה שלה.
+                  {results.length.toLocaleString("he-IL")} חלקות. לחיצה על חלקה במפה פותחת את
+                  הפרטים שלה.
+                </div>
+              )}
+              {results.length > 0 && <div className="text-sm text-muted" style={{ marginTop: "0.2rem" }}>
+                גלילה בעכבר מזיזה את הדף; לחיצה על המפה מפעילה בה זום בגלגלת.
+              </div>}
+              {alternates > 0 && (
+                <div className="text-sm" style={{
+                  marginTop: "0.4rem", padding: "0.5rem 0.75rem", borderRadius: 8,
+                  background: "var(--tint-warn-bg, #fef3c7)", color: "#833909", lineHeight: 1.7,
+                }}>
+                  הכתובת מופיעה ביותר מחלקה אחת, כי המקורות לא מסכימים על המיקום שלה. החלקה
+                  הראשונה היא זו שהמקור המדויק יותר מצביע עליה; {alternates === 1 ? "החלקה השנייה מסומנת" : `${alternates} האחרות מסומנות`}{" "}
+                  "מיקום חלופי" — בדרך כלל כניסה נוספת של הבניין שמוקמה באופן משוער.
                 </div>
               )}
             </div>
@@ -378,13 +451,39 @@ export default function NadlanPage() {
             {/* ── results ── */}
             {loading && <div className="text-sm text-muted">מחפש…</div>}
             {error && <div className="text-sm" style={{ color: "var(--danger)" }}>{error}</div>}
-            {!loading && !error && env && results.length === 0 && (
+            {!loading && tab === "search" && searchRes && (
+              <NadlanSearchResults
+                res={searchRes}
+                onParcel={(g, h) => patch({ tab: "gush", g: String(g), h: String(h) })}
+                onStreet={(st) => patch({
+                  tab: "address", city: st.settlement_name ?? "", street: st.name, no: null,
+                })}
+              />
+            )}
+            {!loading && !error && env && results.length === 0 && tab !== "search" && (
               env.miss ? (
                 <div style={{
                   padding: "0.7rem 0.9rem", borderRadius: 8,
                   background: "var(--surface-2)", border: "1px solid var(--border)",
                 }}>
                   <div className="text-sm" style={{ lineHeight: 1.8 }}>{env.miss.message}</div>
+                  {env.miss.house_numbers && env.miss.house_numbers.length > 0 && (
+                    <div className="flex" style={{ gap: "0.35rem", flexWrap: "wrap", marginTop: "0.5rem" }}>
+                      {env.miss.house_numbers.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => patch({ no: String(n) })}
+                          style={{
+                            padding: "0.25rem 0.7rem", fontSize: "0.85rem", cursor: "pointer",
+                            border: "1px solid var(--border)", borderRadius: 999, background: "none",
+                          }}
+                        >
+                          {env.miss!.street_name ?? street} {n}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {env.miss.suggestions && env.miss.suggestions.length > 0 && (
                     <div className="flex" style={{ gap: "0.35rem", flexWrap: "wrap", marginTop: "0.5rem" }}>
                       {env.miss.suggestions.map((n) => (
@@ -415,7 +514,7 @@ export default function NadlanPage() {
                         <table style={{ width: "100%", fontSize: "0.83rem", borderCollapse: "collapse" }}>
                           <thead>
                             <tr style={{ textAlign: "start", color: "var(--text-muted)" }}>
-                              {["רחוב", "מס׳", "מיקוד", "שכונה"].map((h) => (
+                              {["רחוב", "מס׳", "כניסה", "מיקוד", "שכונה"].map((h) => (
                                 <th key={h} scope="col" style={{ textAlign: "start", padding: "0.2rem 0.4rem" }}>{h}</th>
                               ))}
                             </tr>
@@ -427,6 +526,7 @@ export default function NadlanPage() {
                                 <td style={{ padding: "0.2rem 0.4rem" }}>
                                   {String(a.house_num ?? "—")}{String(a.house_suffix ?? "")}
                                 </td>
+                                <td style={{ padding: "0.2rem 0.4rem" }}>{String(a.entrance ?? "—")}</td>
                                 <td style={{ padding: "0.2rem 0.4rem" }}>{String(a.zip7 ?? "—")}</td>
                                 <td style={{ padding: "0.2rem 0.4rem" }}>{String(a.neighbourhood ?? "—")}</td>
                               </tr>
@@ -473,7 +573,7 @@ export default function NadlanPage() {
                         <button
                           type="button"
                           onClick={() => patch({
-                            tab: null,
+                            tab: "map",
                             lat: String(env.miss!.street_point!.lat),
                             lon: String(env.miss!.street_point!.lon),
                             r: "250",
@@ -494,14 +594,20 @@ export default function NadlanPage() {
                     || env.miss.reason === "addresses_without_parcel") && (
                     <button
                       type="button"
-                      onClick={() => patch({ tab: null })}
+                      // Straight to the parcels around the address (or its
+                      // street) when we know where that is; the bare map tab
+                      // opened on the whole country.
+                      onClick={() => patch(env.miss?.street_point
+                        ? { tab: "map", lat: String(env.miss.street_point.lat),
+                            lon: String(env.miss.street_point.lon), r: "100" }
+                        : { tab: "map" })}
                       style={{
                         marginTop: "0.5rem", padding: "0.3rem 0.8rem", fontSize: "0.85rem",
                         cursor: "pointer", border: "1px solid var(--border)", borderRadius: 6,
                         background: "none",
                       }}
                     >
-                      מעבר למפה ואיתור החלקה בנגיעה
+                      {env.miss.street_point ? "החלקות הסמוכות על המפה" : "מעבר למפה ואיתור החלקה בנגיעה"}
                     </button>
                   )}
                 </div>
@@ -520,33 +626,36 @@ export default function NadlanPage() {
             ))}
 
             {/* ── coverage, stated up front rather than discovered ── */}
-            <div style={{
+            {/* Closed by default: seven bullets of method notes under every
+                answer pushed the next search below the fold, and read as part
+                of the answer when they are about the whole index. */}
+            <details style={{
               marginTop: "1.5rem", padding: "0.8rem 1rem", borderRadius: 8,
               background: "var(--surface-2)", border: "1px solid var(--border)",
             }}>
-              <div style={{ fontWeight: 700, fontSize: "0.9rem", marginBottom: "0.35rem" }}>
+              <summary style={{ fontWeight: 700, fontSize: "0.9rem", cursor: "pointer" }}>
                 מה הקישור הזה כן ולא יודע
-              </div>
-              <ul style={{ margin: 0, paddingInlineStart: "1.1rem", fontSize: "0.85rem", lineHeight: 1.8 }}>
+                {stats?.coverage && (
+                  <span className="text-muted" style={{ fontWeight: 400 }}>
+                    {" "}· {stats.coverage.addresses_linked_pct}% מהכתובות משויכות לחלקה
+                  </span>
+                )}
+              </summary>
+              <ul style={{ margin: "0.5rem 0 0", paddingInlineStart: "1.1rem", fontSize: "0.85rem", lineHeight: 1.8 }}>
                 {(env?.caveats ?? [
-                  "מיקוד ברמת הכתובת קיים ל-91 יישובים בלבד; בשאר היישובים המיקוד הוא מיקוד כלל-יישובי אחד.",
+                  "מיקוד ברמת הכתובת קיים ל-91 יישובים בלבד; בשאר היישובים יש מיקוד אחד לכל היישוב.",
                   "גזטיר הנכסים מקשר גוש-חלקה לרחוב בלבד, לא למספר בית.",
-                  "כ-42% מרשימת הכתובות ללא קואורדינטות, ולכן ללא שיוך מדויק לחלקה.",
                 ]).map((c, i) => <li key={i}>{c}</li>)}
                 {stats?.coverage && (
                   <li>
-                    כיסוי בפועל: {stats.coverage.addresses_with_point_pct}% מהכתובות עם נקודה ·{" "}
+                    כיסוי עדכני: {stats.coverage.addresses_with_point_pct}% מהכתובות עם מיקום ·{" "}
                     {stats.coverage.addresses_linked_pct}% משויכות לחלקה ·{" "}
-                    {stats.coverage.addresses_with_zip_pct}% עם מיקוד (מתוכם{" "}
-                    {stats.coverage.addresses_with_address_zip_pct}% ברמת הכתובת) ·{" "}
-                    {stats.coverage.parcels_with_gazetteer_pct}% מהחלקות עם נתוני גזטיר ·{" "}
-                    {stats.coverage.streets_in_gazetteer_pct}% מהרחובות שיש להם מיקום מוכרים
-                    גם לגזטיר, ועוד {stats.coverage.streets_register_only_pct}% מהרחובות
-                    באינדקס מגיעים ממרשם הרחובות הרשמי בלבד ואין להם מיקום.
+                    {stats.coverage.addresses_with_zip_pct}% עם מיקוד ·{" "}
+                    {stats.coverage.parcels_with_gazetteer_pct}% מהחלקות עם נתוני גזטיר.
                   </li>
                 )}
               </ul>
-            </div>
+            </details>
 
             <div className="text-sm text-muted" style={{ margin: "1rem 0 0.5rem" }}>
               המידע מעובד, הצלבה שנגזרה מארבעה מקורות, לא מקור ממשלתי ראשוני. כל שדה מקושר לשורת

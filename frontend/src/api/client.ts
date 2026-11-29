@@ -3368,6 +3368,9 @@ export interface NadlanAddress {
   lat: number | null;
   lon: number | null;
   match: string | null;
+  /** Where this address's point came from: address_register, municipal_<id>,
+   *  govmap_address, govmap or govmap_parcel. */
+  point_source?: string | null;
 }
 
 /** A property's CBS statistical area (א"ס), resolved by putting the parcel
@@ -3403,6 +3406,12 @@ export interface NadlanDeal {
   rooms: number | null;
   year_built: number | null;
   portion: string | null;
+  /** `portion` as a number, 0-1: the share of the asset this deal sold. */
+  portion_fraction?: number | null;
+  /** amount / whole-asset area. */
+  price_per_sqm?: number | null;
+  /** amount / (area x portion): the price per sqm actually bought. */
+  price_per_sqm_normalized?: number | null;
   sub_parcel: string | null;
   settlement?: string | null;
   settlement_code?: string | null;
@@ -3455,6 +3464,12 @@ export interface NadlanProperty {
     stat_area: NadlanSourceBlock;
   };
   match: { method: string | null; confidence: string; notes: string[] };
+  /** Address lookups with a house number only: how the matched rows placed the
+   *  address on THIS parcel. `primary` is false for a parcel only a weaker
+   *  source puts the address on — the address's rows disagree. */
+  address_match?: {
+    source: string | null; label: string; primary: boolean; precise: boolean;
+  };
   // The parcel polygon as a GeoJSON *string*, present when the request asked
   // for it (`geometry=true`). Rides the same envelope as the identity so a
   // property found by zip is as locatable on the map as one found by clicking.
@@ -3479,6 +3494,8 @@ export interface NadlanMiss {
   n_addresses?: number;
   zip7?: string[];
   has_point?: boolean;
+  /** no_house_match: house numbers that do exist on the street, nearest first. */
+  house_numbers?: number[];
   /** street_located_externally: GovMap's street index placed it, and the point
    *  was verified to sit inside the settlement that was asked for. */
   street_point?: { lat: number; lon: number };
@@ -3500,6 +3517,59 @@ export interface NadlanEnvelope {
   alternatives?: { mode: string; parsed: Record<string, unknown> }[];
   hint?: string;
   miss?: NadlanMiss;
+}
+
+/** One reading of what was typed into the general search box. */
+export interface NadlanReading {
+  kind: "point" | "gush_helka" | "gush" | "zip" | "address" | "tender" | "plan" | "text";
+  parsed: Record<string, unknown>;
+}
+
+export interface NadlanSearchTender {
+  tender_id: string;
+  tender_number: string;
+  settlement: string | null;
+  tender_type: string | null;
+  purpose: string | null;
+  status: string | null;
+  committee_date: string | null;
+  lots: number;
+  lots_won: number;
+  units: number;
+  tender_url: string;
+  lot_names: string[];
+  winners: string[];
+  winning_total: number | null;
+  parcels: { gush: number; helka: number }[];
+  /** RMI's own location text (שכונה) — for some tenders the only address. */
+  location: string | null;
+}
+
+export interface NadlanSearchPlan {
+  source: "mavat" | "taba_bounds";
+  source_title: string;
+  number: string;
+  name: string | null;
+  settlement: string | null;
+  url: string | null;
+  status: string | null;
+  parcel_count: number;
+  parcels: { gush: number; suffix: number; helka: number }[];
+  exact: boolean;
+}
+
+/** /api/nadlan/search — every reading of the box, run side by side. */
+export interface NadlanSearch {
+  q: string;
+  interpretations: NadlanReading[];
+  properties: (NadlanProperty & { found_by?: string })[];
+  addresses: Record<string, unknown>[] | null;
+  tenders: NadlanSearchTender[];
+  plans: NadlanSearchPlan[];
+  streets: NadlanStreet[];
+  address_parse: { city: string; street: string; number: string | null } | null;
+  errors: Record<string, string>;
+  caveats: string[];
 }
 
 export interface NadlanStats {
@@ -3540,7 +3610,8 @@ export interface NadlanCubeInfo {
   id: string;
   group: string;
   title: string;
-  grain: "spatial" | "stat_area";
+  /** gush_helka: a register keyed on the cadastral numbers (רמ"י tenders). */
+  grain: "spatial" | "stat_area" | "gush_helka";
   radius_m: number | null;
   description: string;
   available: boolean;
@@ -3622,6 +3693,10 @@ export const nadlan = {
     request<{ data: NadlanStreet[] }>(
       `/nadlan/streets?q=${encodeURIComponent(q)}` +
       (settlement != null ? `&settlement=${settlement}` : "") + `&limit=${limit}`),
+  /** The general search box: an address, gush/helka, zip, point, RMI tender
+   *  number, plan number or a name — every reading of it at once. */
+  search: (q: string) =>
+    request<NadlanSearch>(`/nadlan/search?q=${encodeURIComponent(q)}`),
   resolve: (q: string, radius_m = 0) =>
     request<NadlanEnvelope>(
       `/nadlan/resolve?q=${encodeURIComponent(q)}&radius_m=${radius_m}`),
@@ -4478,4 +4553,77 @@ export const prices = {
     if (format) qs.set("format", format);
     return `${BASE}/prices/table/${name}?${qs.toString()}`;
   },
+};
+
+// ── "חו\"ל": GovMap features outside Israel's outline ─────────────────────────
+// app/api/govmap_abroad.py. Israel = six Interior-Ministry districts; with
+// איו"ש and the maritime area, a feature outside all three is "abroad".
+export interface AbroadTotals {
+  layers_checked: number;
+  layers_abroad: number;
+  features_checked: number;
+  abroad: number;
+  in_maritime: number;
+  in_judea_samaria: number;
+  near_border: number;
+  checked_at: string | null;
+  tolerance_m: number | null;
+}
+export interface AbroadRegion { region: string; name: string; area_km2: number | null }
+export interface AbroadPublisher { publisher: string; layers: number; abroad: number }
+export interface AbroadLayer {
+  dataset_id: string;
+  table_name: string;
+  layer_id: string | null;
+  title: string | null;
+  publisher: string;
+  rows_with_geom: number;
+  in_israel: number;
+  in_judea_samaria: number;
+  in_maritime: number;
+  near_border: number;
+  abroad: number;
+  share: number | null;
+  min_distance_km: number | null;
+  max_distance_km: number | null;
+  checked_at: string;
+}
+export interface AbroadSummary {
+  ready: boolean;
+  note?: string;
+  totals?: AbroadTotals;
+  regions?: AbroadRegion[];
+  publishers?: AbroadPublisher[];
+  layers?: AbroadLayer[];
+}
+export interface AbroadFeature {
+  dataset_id: string;
+  layer_id: string | null;
+  title: string | null;
+  publisher: string;
+  row_hash: string;
+  name: string;
+  distance_km: number | null;
+  geom_type: string | null;
+  lon: number | null;
+  lat: number | null;
+  govmap_url: string | null;
+  attrs: Record<string, unknown>;
+}
+export interface AbroadFeaturesPage { total: number; limit: number; offset: number; items: AbroadFeature[] }
+
+function abroadQuery(f: { dataset_id?: string; publisher?: string }, extra: Record<string, string | number> = {}): string {
+  const p = new URLSearchParams();
+  if (f.dataset_id) p.set("dataset_id", f.dataset_id);
+  if (f.publisher) p.set("publisher", f.publisher);
+  for (const [k, v] of Object.entries(extra)) p.set(k, String(v));
+  return p.toString();
+}
+
+export const govmapAbroad = {
+  summary: () => request<AbroadSummary>("/govmap-abroad/summary"),
+  features: (f: { dataset_id?: string; publisher?: string }, limit = 200, offset = 0) =>
+    request<AbroadFeaturesPage>("/govmap-abroad/features?" + abroadQuery(f, { limit, offset })),
+  downloadCsv: (f: { dataset_id?: string; publisher?: string }, filename: string) =>
+    downloadCsv("/govmap-abroad/features.csv?" + abroadQuery(f), filename),
 };
