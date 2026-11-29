@@ -21,6 +21,7 @@ import {
 } from "../api/client";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { AutoRefreshToggle } from "./AutoRefreshToggle";
+import RemovalsLogPanel from "./RemovalsLogPanel";
 
 const STATUS: Record<HealthStatus, { label: string; emoji: string; fg: string; bg: string }> = {
   ok: { label: "תקין", emoji: "✅", fg: "var(--tint-good-fg)", bg: "var(--tint-good-bg)" },
@@ -128,7 +129,7 @@ function ResultBody({ r }: { r: HealthResult }) {
         <details style={{ marginTop: "0.4rem" }}>
           <summary className="text-sm text-muted" style={{ cursor: "pointer" }}>פרטים גולמיים</summary>
           <pre dir="ltr" style={{
-            fontSize: "0.72rem", background: "var(--code-bg)", padding: "0.5rem",
+            fontSize: "0.72rem", background: "var(--code-bg)", color: "var(--code-fg)", padding: "0.5rem",
             borderRadius: 4, overflowX: "auto", maxHeight: 320, whiteSpace: "pre-wrap",
           }}>{JSON.stringify(details, null, 2)}</pre>
         </details>
@@ -443,6 +444,8 @@ export default function HealthChecksPanel() {
       </section>
 
       <RunLog refreshKey={logKey} />
+
+      <RemovalsLogPanel />
 
       {info && (
         <details className="card mb-2" style={{ padding: "0.8rem 1.25rem" }}>

@@ -99,7 +99,7 @@ def test_every_route_has_a_rate_limit():
     unlimited = [
         f"{sorted(r.methods)} {r.path}"
         for r in _routes()
-        if not limiter._route_limits.get(f"{r.endpoint.__module__}.{r.endpoint.__name__}")
+        if not limiter.declared_amounts(f"{r.endpoint.__module__}.{r.endpoint.__name__}")
     ]
     assert unlimited == [], f"endpoints missing @limiter.limit: {unlimited}"
 
@@ -107,7 +107,7 @@ def test_every_route_has_a_rate_limit():
 def test_the_geometry_route_is_the_most_restricted():
     """It is the only response that reads the 4.58 GB source table."""
     def amount(name):
-        return limiter._route_limits[f"app.api.nadlan.{name}"][0].limit.amount
+        return limiter.declared_amounts(f"app.api.nadlan.{name}")[0]
 
     assert amount("nadlan_parcel_geometry") == 30
     assert amount("nadlan_parcel_geometry") < amount("nadlan_parcel")
@@ -780,3 +780,13 @@ def test_a_municipal_layer_ranks_as_one_family_and_ties_stay_primary():
 def test_the_caveats_quote_no_stale_share():
     from app.api import nadlan as api
     assert not any("42%" in c for c in api.CAVEATS)
+
+
+def test_free_text_address_in_q_gets_a_hint_not_a_500(client, monkeypatch):
+    """sniff_mode reads "רחוב הרצל 5 תל אביב" as mode "address" with only the
+    text; the address mode needs city/street, and this was a KeyError → 500."""
+    _stub_lookup(monkeypatch)
+    r = client.get("/api/nadlan/lookup", params={"q": "הרצל 5 תל אביב"})
+    assert r.status_code == 200, r.text
+    assert r.json()["query"]["mode"] == "address_text"
+    assert r.json()["hint"]

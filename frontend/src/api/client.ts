@@ -1410,6 +1410,8 @@ export interface CatalogTable {
   source_url: string;
   archive_url?: string;
   versions_url?: string;
+  /** ``current.<table>``: the same rows as they stand now, without history. */
+  current_table?: string;
   page_url?: string;
   tags: string[];
   // Content field-flags metadata (e.g. { has_locality: true }); see
@@ -2445,6 +2447,8 @@ export interface ApiAccessRow {
   bytes_out: number; ip: string | null; country: string | null; user_agent: string | null;
   client: string | null; channel: string; actor_kind: string; actor_id: string | null;
   actor_label: string | null; referer_host: string | null;
+  /** Calls this row stands for: >1 for a flood's aggregate row. */
+  hits?: number;
 }
 
 export const admin = {
@@ -2480,6 +2484,8 @@ export const admin = {
   },
   healthRun: (id: string) => request<HealthRunRow & { results: HealthResult[] }>(
     `/admin/health/runs/${encodeURIComponent(id)}`),
+  healthRemovals: (days = 30) =>
+    request<RemovalsLog>(`/admin/health/removals?days=${days}`),
   healthStart: (body: { tier?: string; checks?: string[] }) =>
     request<{ id: string; tier: string; status: string }>("/admin/health/run", {
       method: "POST", body: JSON.stringify(body),
@@ -3293,6 +3299,29 @@ export interface HealthResult {
   checked_at?: string;
 }
 
+// The removals log (app/services/removals_log.py): what publishers took down.
+export type RemovalKind = "file_removed" | "dataset_gone" | "layer_removed";
+export interface RemovalEvent {
+  kind: RemovalKind;
+  at: string | null;
+  name?: string | null;
+  dataset_id?: string;
+  dataset_title?: string | null;
+  source_url?: string | null;
+  resource_id?: string;
+  replaced?: boolean;
+  version_number?: number;
+  previous_version?: number;
+  layer_id?: string;
+}
+export interface RemovalsLog {
+  days: number;
+  since: string;
+  counts: Record<string, number>;
+  events: RemovalEvent[];
+  errors: string[];
+}
+
 export interface HealthRunRow {
   id: string;
   tier: string;
@@ -3756,6 +3785,41 @@ export interface DealFilters {
   /** Needs `settlement`; resolved to גוש/חלקה pairs server-side. */
   street?: string;
   house?: string;
+  /** Needs `settlement`; a name from /deals/areas. Resolved to parcels server-side. */
+  neighbourhood?: string;
+  /** Needs `settlement`; a CBS 2022 statistical-area code from /deals/areas. */
+  stat_area?: number;
+}
+
+/** How a neighbourhood / statistical-area filter resolved. "not_found" answers
+ *  no deals: no parcel is known to be in that place (or in both, when both are
+ *  set). */
+export interface DealAreaMatch {
+  status: "ok" | "settlement_unknown" | "not_found";
+  settlement: string;
+  neighbourhood: string | null;
+  stat_area: number | null;
+  parcels: number;
+}
+
+/** A settlement's places, the values of the two filters above. Neither is in
+ *  the register; each is a set of parcels found through OVER's crosswalks. */
+export interface DealStatArea {
+  code: number;
+  rova: number | null;
+  tat_rova: number | null;
+  parcels: number;
+  population: number | null;
+  main_function: string | null;
+  /** The neighbourhood most of its parcels are in, when one is known. */
+  neighbourhood: string | null;
+}
+
+export interface DealAreas {
+  settlement: string;
+  settlement_code: number | null;
+  neighbourhoods: { name: string; parcels: number }[];
+  stat_areas: DealStatArea[];
 }
 
 /** How an address filter resolved. Anything but "ok" answers no deals, and the
@@ -3798,6 +3862,7 @@ export interface DealsSearchResult {
   console_sql: string;
   row_url: string;
   address: DealAddressMatch | null;
+  area?: DealAreaMatch | null;
   processed: false;
   caveats: string[];
   /** OVER's notes on the value filtered on — a settlement published under two
@@ -3956,6 +4021,8 @@ export const deals = {
   settlements: () =>
     request<{ data: DealSettlement[]; count: number }>("/deals/settlements"),
   natures: () => request<{ data: DealNature[]; count: number }>("/deals/natures"),
+  areas: (settlement: string) =>
+    request<DealAreas>("/deals/areas?settlement=" + encodeURIComponent(settlement)),
   search: (f: DealFilters, limit = 50, offset = 0, sort = "date_desc") =>
     request<DealsSearchResult>("/deals/search?" + dealQuery(f, { limit, offset, sort })),
   series: (f: DealFilters) =>

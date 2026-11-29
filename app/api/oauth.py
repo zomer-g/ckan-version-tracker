@@ -264,6 +264,7 @@ async def google_drive_connect(
         db,
         admin.id,
         auth_codes.PURPOSE_DRIVE,
+        # Validated like every other return path: it becomes a redirect target.
         next_path=_safe_next(body.next) or "/",
         ttl_seconds=auth_codes.DRIVE_TTL_SECONDS,
     )

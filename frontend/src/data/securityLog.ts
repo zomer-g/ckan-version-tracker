@@ -45,6 +45,30 @@ export const SECURITY_EMAIL = "guy@z-g.co.il";
 
 export const SECURITY_LOG: SecurityEntry[] = [
   {
+    date: "2026-11-07",
+    kind: "internal",
+    fixed: "2026-11-07",
+    title: {
+      he: "בדיקת אבטחה יזומה: קריאת קבצים דרך נתיב חסר",
+      en: "Proactive security review: file read through a missing path",
+    },
+    finding: {
+      he: "בבדיקת אבטחה יזומה נמצא שהטיפול בבקשה לנתיב חסר לא פענח את הנתיב לפני שבדק אותו, ולכן בקשה מנוסחת במיוחד יכלה להחזיר קובץ מהשרת.",
+      en: "A proactive security review found that the handler for a missing path did not resolve the path before checking it, so a crafted request could return a file from the server.",
+    },
+    exposure: {
+      he: "לא ידוע על שימוש בפער.",
+      en: "No use of the gap is known.",
+    },
+    fix: {
+      he: "הנתיב מפוענח לפני הבדיקה, ונוספה בדיקה אוטומטית. באותה סקירה נעשו תיקוני הקשחה נוספים; הפירוט בקומיט.",
+      en: "The path is resolved before the check, and an automated test was added. The same review brought further hardening; details are in the commit.",
+    },
+    commits: [
+      { sha: "8cb04f0", label: { he: "התיקון וההקשחה", en: "fix and hardening" } },
+    ],
+  },
+  {
     date: "2026-10-04",
     kind: "report",
     fixed: "2026-10-04",

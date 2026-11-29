@@ -482,3 +482,67 @@ def test_parts_from_a_sql_export_seed_the_open_set(fake_r2, tmp_path):
     out = _ingest(ds, t, fake_r2.put_csv("k.csv.gz", [["a", "1"], ["b", "2"]]),
                   _ts(2026, 11, 20), close=True)
     assert out["ok"] and out["matched"] == 1 and out["new"] == 1 and out["closed"] == 0
+
+
+# ── a derived geom does not keep a table hot; a stopped move resumes ─────────
+
+def test_a_geom_derived_from_text_columns_may_go_cold():
+    assert hx.geometry_rebuildable(["geom"], ["Name", "geometry_wkt", "geom"])
+    assert hx.geometry_rebuildable(["geom"], ["Name", "lon", "lat", "geom"])
+    assert not hx.geometry_rebuildable(["geom"], ["Name", "geom"])          # nothing to rebuild from
+    assert not hx.geometry_rebuildable(["shape"], ["geometry_wkt", "shape"])  # not the derived column
+    assert not hx.geometry_rebuildable(["geom", "area"], ["geometry_wkt", "geom", "area"])
+
+
+def test_a_cold_dataset_may_resume_its_move():
+    ds = _ds({"history_tier": "cold", "storage_backend": "r2"})
+    assert hx.cold_move_refusal(ds, confirm_rehydrate=True)                 # "already cold"
+    assert hx.cold_move_refusal(ds, confirm_rehydrate=True, resume=True) is None
+    hot = _ds({"storage_backend": "r2"})
+    assert hx.cold_move_refusal(hot, confirm_rehydrate=False, resume=True)  # active: still refused
+
+
+class _DescribeConn:
+    def __init__(self, cols):
+        self.cols = cols
+
+    async def fetch(self, _sql, _table):
+        return [{"column_name": c, "udt_name": u} for c, u in self.cols]
+
+
+def _describe(cols, monkeypatch):
+    async def ident(conn, table):
+        return ("row_hash", "uuid")
+
+    monkeypatch.setattr(hx, "_table_ident", ident)
+    t = hx.PgTable("append_modern_cadaster_a545e976")
+    t.conn = _DescribeConn(cols)
+    return t, asyncio.run(t.describe())
+
+
+def test_describe_lets_the_cadaster_table_go_cold(monkeypatch):
+    """The prod shape that was refused twice: text columns, geometry_wkt, the
+    validity columns, a uuid row_hash and a derived PostGIS geom."""
+    cols = [("Name", "text"), ("GlobalID", "text"), ("geometry_wkt", "text"),
+            ("first_seen", "timestamptz"), ("last_seen", "timestamptz"),
+            ("row_hash", "uuid"), ("geom", "geometry")]
+    t, (export, ident, kind) = _describe(cols, monkeypatch)
+    assert export == ["Name", "GlobalID", "geometry_wkt"]
+    assert (ident, kind) == ("row_hash", "uuid") and t.geometry is True
+
+
+def test_describe_still_refuses_a_geometry_nothing_rebuilds(monkeypatch):
+    with pytest.raises(hx.ColdRefused):
+        _describe([("Name", "text"), ("row_hash", "uuid"), ("geom", "geometry")], monkeypatch)
+    with pytest.raises(hx.ColdRefused):
+        _describe([("n", "int4"), ("geometry_wkt", "text"), ("row_hash", "uuid"),
+                   ("geom", "geometry")], monkeypatch)
+
+
+def test_a_files_only_cold_dataset_stays_in_the_console_catalog():
+    from app.services import append_tables, data_catalog
+
+    cold = _ds(FILES_ONLY_COLD)
+    assert append_tables.has_row_tables(cold) and data_catalog._dataset_is_neon(cold)
+    assert not append_tables.has_row_tables(_ds({"storage_backend": "r2"}))
+    assert append_tables.has_row_tables(_ds({"storage_backend": "r2", "archive_neon": True}))

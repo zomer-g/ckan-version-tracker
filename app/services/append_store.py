@@ -47,6 +47,7 @@ import asyncpg
 
 from app.config import settings
 from app.services import postgis_schema
+from app.services import sql_result_guard
 
 logger = logging.getLogger(__name__)
 
@@ -1740,6 +1741,101 @@ async def reopen_closures(table: str, *, dry_run: bool, ident_col: str = "row_ha
     return out
 
 
+# ── Fill twins: one row stored twice because a column was filled in later ─────
+#
+# A keyless table dedups on a hash of the WHOLE row. When a later version of
+# the same data fills in a column the earlier one left empty, every row of it
+# hashes differently and lands beside its older copy instead of on it. The
+# deals register (עסקאות נדל"ן) got 626,608 such pairs on 2026-09-19: the reseed
+# replayed two versions of the same scrape, one with settlement_code empty and
+# one with it filled. Each pair is identical in every other column, the
+# scrape's own stamp included.
+#
+# The repair deletes the EMPTY copy of each pair and keeps the filled one,
+# after giving it the earlier first_seen (the date the row really entered the
+# archive). Columns are compared with plain '=', so a NULL in any compared
+# column never matches: a row this cannot prove is a twin is kept, never
+# deleted. An empty row with no filled twin (a settlement that never has a
+# code) is untouched.
+
+_TWIN_SKIP_COLS = frozenset({"first_seen", "last_seen", "row_hash"})
+
+
+def _empty(alias: str, col: str) -> str:
+    return f"coalesce({alias}.{_qi(col)}::text, '') = ''"
+
+
+def _same(a: str, b: str, cols: list[str]) -> str:
+    if not cols:
+        raise ValueError("fill twins need at least one column to compare")
+    return " AND ".join(f"{a}.{_qi(c)} = {b}.{_qi(c)}" for c in cols)
+
+
+def fill_twin_where(table: str, column: str, content_cols: list[str]) -> str:
+    """WHERE clause over alias ``e``: ``e`` has ``column`` empty and another row
+    has it filled and is equal on every one of ``content_cols``."""
+    eq = _same("f", "e", content_cols)
+    return (f"{_empty('e', column)} AND EXISTS (SELECT 1 FROM {_qi(table)} f "
+            f"WHERE NOT {_empty('f', column)} AND {eq})")
+
+
+def fill_twin_count_sql(table: str, column: str, content_cols: list[str]) -> str:
+    return f"SELECT count(*) FROM {_qi(table)} e WHERE {fill_twin_where(table, column, content_cols)}"
+
+
+def fill_twin_first_seen_sql(table: str, column: str, content_cols: list[str]) -> str:
+    """Give each filled row the earlier first_seen of its empty twin."""
+    t = _qi(table)
+    return (f'UPDATE {t} f SET "first_seen" = x.fs FROM ('
+            f'SELECT f2.ctid AS rid, min(e."first_seen") AS fs FROM {t} f2 '
+            f"JOIN {t} e ON {_same('f2', 'e', content_cols)} "
+            f"WHERE NOT {_empty('f2', column)} AND {_empty('e', column)} "
+            f'GROUP BY f2.ctid) x WHERE f.ctid = x.rid AND x.fs < f."first_seen"')
+
+
+def fill_twin_delete_sql(table: str, column: str, content_cols: list[str], *,
+                         batch: int = CLOSE_BATCH) -> str:
+    """One batch of empty copies deleted."""
+    return (f"DELETE FROM {_qi(table)} WHERE ctid IN (SELECT e.ctid FROM {_qi(table)} e "
+            f"WHERE {fill_twin_where(table, column, content_cols)} LIMIT {int(batch)})")
+
+
+def fill_twin_content_cols(cols: list[str], column: str) -> list[str]:
+    return [c for c in cols if c != column and c not in _TWIN_SKIP_COLS]
+
+
+async def collapse_fill_twins(table: str, column: str, *, dry_run: bool,
+                              batch: int = CLOSE_BATCH) -> dict:
+    """Delete the copy with ``column`` empty wherever a twin has it filled (see
+    above). ``dry_run`` only counts. Idempotent: a second run finds nothing."""
+    cols = await _all_columns(table)
+    if column not in cols:
+        raise ValueError(f"{table} has no column {column!r}")
+    content = fill_twin_content_cols(cols, column)
+    out = {"table": table, "column": column, "compared": content,
+           "dry_run": bool(dry_run), "twins": 0, "deleted": 0}
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        out["twins"] = int(await conn.fetchval(
+            fill_twin_count_sql(table, column, content), timeout=_CLOSE_TIMEOUT_S) or 0)
+        if dry_run or not out["twins"]:
+            return out
+        if "first_seen" in cols:
+            await conn.execute(fill_twin_first_seen_sql(table, column, content),
+                               timeout=_CLOSE_TIMEOUT_S)
+        while True:
+            n = _count_of(await conn.execute(
+                fill_twin_delete_sql(table, column, content, batch=batch),
+                timeout=_CLOSE_TIMEOUT_S))
+            out["deleted"] += n
+            if n == 0:
+                break
+        await conn.execute(f'VACUUM (ANALYZE) "public".{_qi(table)}', timeout=_CLOSE_TIMEOUT_S)
+    logger.info("append fill twins: %s deleted %d copies with %s empty",
+                table, out["deleted"], column)
+    return out
+
+
 import difflib as _difflib
 import re as _re
 
@@ -2177,7 +2273,10 @@ async def run_readonly_sql(sql: str, *, table: str | None = None,
             s = normalize_quoted_case(s, canonical)
         except Exception:  # noqa: BLE001 — normalization is best-effort
             logger.debug("append_store: identifier normalization skipped", exc_info=True)
-    wrapped = f"SELECT * FROM (\n{s}\n) _q LIMIT {int(max_rows) + 1}"
+    # Every row is size-checked in Postgres, and the whole result in Python:
+    # rows and time alone let one query buffer gigabytes (sql_result_guard).
+    wrapped = sql_result_guard.guard_rows(
+        f"SELECT * FROM (\n{s}\n) _q LIMIT {int(max_rows) + 1}")
     pool = await get_readonly_pool()  # least-privilege role: writes denied by the DB
     try:
         async with pool.acquire() as conn:
@@ -2194,25 +2293,30 @@ async def run_readonly_sql(sql: str, *, table: str | None = None,
                     [(a.name, getattr(a.type, "name", None)) for a in attrs])
                 if proj:
                     try:
-                        stmt = await conn.prepare(
-                            f"SELECT {proj} FROM (\n{s}\n) _q LIMIT {int(max_rows) + 1}")
+                        stmt = await conn.prepare(sql_result_guard.guard_rows(
+                            f"SELECT {proj} FROM (\n{s}\n) _q LIMIT {int(max_rows) + 1}"))
                         attrs = stmt.get_attributes()
                     except asyncpg.PostgresError:
                         logger.debug("append_store: WKT projection skipped",
                                      exc_info=True)
                 cols = [a.name for a in attrs]
                 fields = [{"id": a.name, "type": _ckan_type(getattr(a.type, "name", None))} for a in attrs]
-                recs = await stmt.fetch()
+                recs, cut_by_size = await sql_result_guard.fetch_capped(
+                    stmt, int(max_rows) + 1)
     except asyncpg.PostgresError as e:
-        raise ValueError(sql_error_hint(e, canonical)) from e
-    truncated = len(recs) > max_rows
+        raise ValueError(sql_result_guard.row_too_large(e)
+                         or sql_error_hint(e, canonical)) from e
+    truncated = cut_by_size or len(recs) > max_rows
     rows = [
         {k: (v if (v is None or isinstance(v, (str, int, float, bool))) else str(v))
          for k, v in dict(r).items()}
         for r in recs[:max_rows]
     ]
-    return {"columns": cols, "fields": fields, "rows": rows,
-            "truncated": truncated, "row_count": len(rows)}
+    out = {"columns": cols, "fields": fields, "rows": rows,
+           "truncated": truncated, "row_count": len(rows)}
+    if cut_by_size:
+        out["truncated_by_size"] = True
+    return out
 
 
 async def table_count(table: str, *, schema: str = "public") -> int:
@@ -2515,7 +2619,10 @@ async def iter_sql_csv(sql: str, *, search_path: str | None = None,
     import io as _io
 
     s = validate_readonly_sql(sql)
-    wrapped = f"SELECT * FROM (\n{s}\n) _q LIMIT {int(max_rows)}"
+    # Rows are size-checked in Postgres and fetched in small batches, so an
+    # export holds at most one batch of bounded rows (sql_result_guard).
+    wrapped = sql_result_guard.guard_rows(
+        f"SELECT * FROM (\n{s}\n) _q LIMIT {int(max_rows)}")
     pool = await get_readonly_pool()
     async with pool.acquire() as conn:
         async with conn.transaction(readonly=True):
@@ -2541,7 +2648,7 @@ async def iter_sql_csv(sql: str, *, search_path: str | None = None,
             yield ("﻿" + head.getvalue()).encode("utf-8")
             yield _row_to_csv(first[0])
             while True:
-                batch = await cur.fetch(500)
+                batch = await cur.fetch(sql_result_guard.EXPORT_FETCH_BATCH)
                 if not batch:
                     break
                 for rec in batch:

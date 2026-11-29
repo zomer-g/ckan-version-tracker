@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { PlainSummary } from "../components/a11y";
@@ -474,6 +475,9 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
         params: [
           { name: "settlement", desc: "שם היישוב כפי שמופיע ב-/api/deals/settlements" },
           { name: "gush / helka / sub_parcel", desc: "גוש, חלקה ותת-חלקה" },
+          { name: "street / house", desc: "כתובת (דורש settlement), מתורגמת לגוש-חלקה" },
+          { name: "neighbourhood", desc: "שכונה (דורש settlement), מתוך /api/deals/areas. מתורגמת לגוש-חלקה לפי שכבת העסקאות של GovMap ורשימת הכתובות; קיימת בכ-90 יישובים" },
+          { name: "stat_area", desc: "אזור סטטיסטי של הלמ\"ס, חלוקת 2022 (דורש settlement), מתוך /api/deals/areas. חלקה שייכת לאזור שמרכזה נופל בו" },
           { name: "nature", desc: "מהות העסקה, מתוך /api/deals/natures" },
           { name: "date_from / date_to", desc: "טווח תאריכים בפורמט YYYY-MM-DD" },
           { name: "min_amount / max_amount", desc: "טווח שווי מדווח בשקלים" },
@@ -517,6 +521,13 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
         path: "/api/deals/natures",
         description: "סוגי העסקאות (47 במאגר), עם מספר העסקאות וחציון השווי בכל סוג.",
         example: "/api/deals/natures",
+      },
+      {
+        path: "/api/deals/areas",
+        description:
+          "השכונות והאזורים הסטטיסטיים של יישוב אחד — הערכים שהמסננים neighbourhood ו-stat_area מקבלים. אף אחד מהם אינו עמודה במאגר: כל אחד הוא רשימת חלקות, ו-parcels אומר כמה. לכל אזור סטטיסטי מצורפים מספר התושבים, הייעוד העיקרי והשכונה שרוב החלקות שלו נמצאות בה. רשימת שכונות ריקה פירושה שאין מקור שמשייך חלקות לשכונות ביישוב הזה, לא שאין בו שכונות.",
+        params: [{ name: "settlement", desc: "שם היישוב כפי שמופיע ב-/api/deals/settlements" }],
+        example: "/api/deals/areas?settlement=תל אביב -יפו",
       },
       {
         path: "/api/deals/parcel/{gush}/{helka}",
@@ -999,21 +1010,20 @@ export default function ApiPage() {
 
       <div className="container" style={{ paddingTop: "1.5rem", paddingBottom: "3rem" }}>
       <PlainSummary>
-        העמוד הזה מסביר איך לקבל את הנתונים של האתר ישירות לתוכנה שלכם (<Abbr>API</Abbr>), בלי לעבור דרך הדפדפן. אין צורך בהרשמה או במפתח. כל כתובת בעמוד מחזירה נתונים בפורמט שתוכנות קוראות; אפשר להעתיק אותה ולהדביק בדפדפן כדי לראות מה מגיע.
+        העמוד הזה מסביר איך לקבל את הנתונים של האתר ישירות לתוכנה שלכם (<Abbr>API</Abbr>), בלי לעבור דרך הדפדפן. אין צורך בהרשמה או במפתח, חוץ משאילתות SQL חופשיות, שדורשות התחברות. כל כתובת בעמוד מחזירה נתונים בפורמט שתוכנות קוראות; אפשר להעתיק אותה ולהדביק בדפדפן כדי לראות מה מגיע.
       </PlainSummary>
 
         <div className="api-base-card">
           <p>
             {t(
               "api.intro",
-              "כל ה-endpoints הם ציבוריים (רובם GET) — אין צורך באימות, אין מפתח API, ו-CORS פתוח כך שאפשר לקרוא להם ישירות מדפדפן. לכל מקור קידומת כתובת משלו: OVER תחת /api/v1 (מטא-דאטה) ו-/api/append (שורות), הלמ״ס תחת /api/cbs, הכנסת תחת /api/knesset-db ו-/api/knesset-protocols, ויומן לעם תחת /api/ocal. מעליהם כולם יושב /api/tables — SQL חופשי לקריאה בלבד על כל הטבלאות באתר, כולל שכבות ממ״ג עם PostGIS ופלט GeoJSON לפי מלבן.",
+              "כל ה-endpoints הם ציבוריים (רובם GET) — אין צורך באימות, אין מפתח API, ו-CORS פתוח כך שאפשר לקרוא להם ישירות מדפדפן. היוצא מן הכלל הוא SQL חופשי (‎/api/append/{id}/sql, ‏/api/append/{id}/datastore_search_sql, ‏/api/tables/sql, ‏/api/tables/export.csv, ‏/api/knesset-db/sql): הוא דורש התחברות (Authorization: Bearer) ועונה 401 בלעדיה. לכל מקור קידומת כתובת משלו: OVER תחת /api/v1 (מטא-דאטה) ו-/api/append (שורות), הלמ״ס תחת /api/cbs, הכנסת תחת /api/knesset-db ו-/api/knesset-protocols, ויומן לעם תחת /api/ocal. מעליהם כולם יושב /api/tables — SQL חופשי לקריאה בלבד על כל הטבלאות באתר, כולל שכבות ממ״ג עם PostGIS ופלט GeoJSON לפי מלבן.",
             )}
           </p>
           <p>
-            {t(
-              "api.intro_2",
-              "השימוש פתוח לחוקרים, עיתונאים, פעילי שקיפות ופרויקטים אזרחיים. אם אתם בונים אינטגרציה רחבה — נא להימנע ממיליוני קריאות מקבילות ולשמור מטמון מקומי.",
-            )}
+            {/* No audience list here: an "open for researchers, journalists…"
+                line read as a restriction on who may use the API. */}
+            <Trans i18nKey="api.intro_2" components={{ 1: <Link to="/about#no-terms" /> }} />
           </p>
           <p>
             {t(
@@ -1024,6 +1034,9 @@ export default function ApiPage() {
             {" · "}
             <a href="/redoc" target="_blank" rel="noopener noreferrer" dir="ltr">/redoc<span className="sr-only"> (נפתח בחלון חדש)</span></a>
             .
+          </p>
+          <p id="limits">
+            {t("api.intro_limits", "מגבלות קצב: לכל נקודת קצה מגבלה לדקה, לכל כתובת IP (בדרך כלל 30–120 קריאות לדקה), ולכל נקודות הקצה של נדל״ן לעם יחד 300 לדקה. חריגה מחזירה 429 עם Retry-After. לאיסוף בהיקף גדול: התחברו ושלחו Authorization: Bearer — המגבלות לחשבון מחובר גבוהות פי 10; או משכו טבלה שלמה בבת אחת (download.csv, קובצי Parquet או SQL ב-/data) במקום פריט-פריט.")}
           </p>
         </div>
 
