@@ -360,12 +360,25 @@ class _Conn:
         self.params.append(params)
         return 0
 
+    async def execute(self, sql, *params):
+        # SET LOCAL statement_timeout from append_store.public_read; not a read.
+        return "SET"
+
+    def transaction(self, readonly=False):
+        class _Txn:
+            async def __aenter__(self):
+                return None
+
+            async def __aexit__(self, *exc):
+                return False
+        return _Txn()
+
 
 class _Pool:
     def __init__(self, conn):
         self.conn = conn
 
-    def acquire(self):
+    def acquire(self, timeout=None):
         pool = self
 
         class _Ctx:

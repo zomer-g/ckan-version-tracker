@@ -243,6 +243,58 @@ async def readonly_txn(timeout: str = _READONLY_STATEMENT_TIMEOUT):
             yield conn
 
 
+class PublicReadBusy(Exception):
+    """A public archive read could not get a connection in time, or ran past its
+    statement_timeout. The API answers 503 with Retry-After (see app.main)."""
+
+
+# Public archive reads (rows page, datastore_search, item history, CSV
+# download) used to borrow from get_pool(): the WRITE pool, five connections,
+# no statement_timeout and no acquire timeout. Five slow ILIKE searches over
+# the 3.8M-row deals table were enough to stall the worker's push-version and
+# every other archive read behind them. They now run on the read-only pool
+# (separate connections from the writers) inside a READ ONLY transaction with a
+# statement_timeout, and wait at most PUBLIC_READ_ACQUIRE_S for a connection.
+PUBLIC_READ_TIMEOUT = "20s"
+PUBLIC_CSV_TIMEOUT = "15min"
+PUBLIC_READ_ACQUIRE_S = 10.0
+
+
+@asynccontextmanager
+async def public_read(timeout: str = PUBLIC_READ_TIMEOUT):
+    """Yield a connection for an app-built PUBLIC read, bounded in time.
+
+    Uses the read-only pool when it is provisioned. Without it (local dev,
+    tests) it falls back to the write pool, still inside a READ ONLY
+    transaction with the same statement_timeout: the SQL here is built by the
+    app, not by the visitor, so the fallback is about pool isolation, not
+    privilege.
+    """
+    if not re.fullmatch(r"\d+(?:ms|s|min)?", timeout or ""):
+        raise ValueError(f"invalid statement_timeout: {timeout!r}")
+    if (settings.append_readonly_database_url or "").strip():
+        pool = await get_readonly_pool()
+    else:
+        pool = await get_pool()
+    acq = pool.acquire(timeout=PUBLIC_READ_ACQUIRE_S)
+    try:
+        conn = await acq.__aenter__()
+    except asyncio.TimeoutError as e:
+        raise PublicReadBusy("no archive connection available") from e
+    try:
+        async with conn.transaction(readonly=True):
+            await conn.execute(f"SET LOCAL statement_timeout = '{timeout}'")
+            try:
+                yield conn
+            except asyncpg.exceptions.QueryCanceledError as e:
+                raise PublicReadBusy("archive query ran past its time limit") from e
+    except BaseException as e:
+        if not await acq.__aexit__(type(e), e, e.__traceback__):
+            raise
+    else:
+        await acq.__aexit__(None, None, None)
+
+
 def table_name(ds) -> str:
     """Stable, readable, unique table name for a tracked dataset.
 
@@ -2709,8 +2761,7 @@ async def query(
     select_cols = ", ".join(_qi(c) for c in cols)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
-    pool = await get_pool()
-    async with pool.acquire() as conn:
+    async with public_read() as conn:
         total = int(await conn.fetchval(f'SELECT count(*) FROM {source}{where}', *params))
         rows = await conn.fetch(
             f'SELECT {select_cols} FROM {source}{where} '
@@ -2862,8 +2913,7 @@ async def datastore_search(
     source = latest_source(table, all_cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
 
-    pool = await get_pool()
-    async with pool.acquire() as conn:
+    async with public_read() as conn:
         total = None
         if include_total:
             total = int(await conn.fetchval(f"SELECT count(*) FROM {source}{where}", *params))
@@ -2931,11 +2981,9 @@ async def iter_csv(
     _csv.writer(head).writerow(cols)
     yield ("﻿" + head.getvalue()).encode("utf-8")
 
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            async for rec in conn.cursor(sql, *params):
-                yield _row_to_csv([rec[c] for c in cols])
+    async with public_read(PUBLIC_CSV_TIMEOUT) as conn:
+        async for rec in conn.cursor(sql, *params):
+            yield _row_to_csv([rec[c] for c in cols])
 
 
 async def iter_csv_open(table: str, *, open_column: str | None = None):

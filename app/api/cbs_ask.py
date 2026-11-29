@@ -26,8 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.cbs_parse import GEO_LADDER, geo_matrix, parse_question
 from app.api.cbs_search_util import RESULT_COLS, build_search
 from app.config import settings
-from app.database import get_db
+from app.database import get_db, release_connection
 from app.rate_limit import limiter
+from app.services import llm_clients
 from app.services.llm_budget import reserve_llm_call
 
 logger = logging.getLogger(__name__)
@@ -119,21 +120,17 @@ def _user_prompt(q: str, facets: dict) -> str:
 
 
 async def _parse_anthropic(q: str, facets: dict) -> dict | None:
-    from anthropic import AsyncAnthropic
-
-    client = AsyncAnthropic(api_key=settings.anthropic_api_key)
-    resp = await client.messages.create(
+    client = llm_clients.anthropic_client()
+    resp = await llm_clients.deadline(client.messages.create(
         model=ANTHROPIC_MODEL, max_tokens=1024, system=_SYSTEM,
         tools=[_PARSE_TOOL], tool_choice={"type": "tool", "name": "cbs_query"},
         messages=[{"role": "user", "content": _user_prompt(q, facets)}],
-    )
+    ))
     return next((b.input for b in resp.content if getattr(b, "type", None) == "tool_use"), None)
 
 
 async def _parse_deepseek(q: str, facets: dict) -> dict | None:
-    from openai import AsyncOpenAI
-
-    client = AsyncOpenAI(api_key=settings.deepseek_api_key, base_url=DEEPSEEK_BASE_URL)
+    client = llm_clients.deepseek_client(DEEPSEEK_BASE_URL)
     # DeepSeek JSON mode: needs the word "json" in the prompt + the exact shape.
     schema_hint = (
         "החזר JSON יחיד בלבד עם המפתחות: "
@@ -141,7 +138,7 @@ async def _parse_deepseek(q: str, facets: dict) -> dict | None:
         "year_from (integer, 0 אם אין), year_to (integer, 0 אם אין), answer (string). "
         "geo/file_type/section חייבים להיות ערך מדויק מתוך הרשימות (או מחרוזת ריקה)."
     )
-    resp = await client.chat.completions.create(
+    resp = await llm_clients.deadline(client.chat.completions.create(
         model=DEEPSEEK_MODEL,
         temperature=0,
         max_tokens=1024,
@@ -150,7 +147,7 @@ async def _parse_deepseek(q: str, facets: dict) -> dict | None:
             {"role": "system", "content": _SYSTEM + " " + schema_hint},
             {"role": "user", "content": _user_prompt(q, facets)},
         ],
-    )
+    ))
     content = resp.choices[0].message.content or ""
     try:
         data = json.loads(content)
@@ -230,6 +227,8 @@ async def _parse_question(db: AsyncSession, q: str) -> tuple[str, dict]:
     if not provider:
         raise HTTPException(status_code=503, detail="natural-language search is not configured")
     facets = await _facets(db)
+    # Return the pooled connection before the (slow, external) model call.
+    await release_connection(db)
     try:
         parsed = await (_parse_deepseek(q, facets) if provider == "deepseek"
                         else _parse_anthropic(q, facets))

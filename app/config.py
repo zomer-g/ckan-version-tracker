@@ -521,6 +521,13 @@ class Settings(BaseSettings):
     # returns 503 (feature off). Set the VALUE in the Render dashboard.
     deepseek_api_key: str = ""
     anthropic_api_key: str = ""
+    # Hard ceilings for the PUBLIC LLM calls (nl_query, cbs/ask). The SDK
+    # defaults are a 600s timeout and 2 retries, and a request waiting that long
+    # holds its slot; ten of them during a provider slowdown took every route
+    # down. One retry, and an overall deadline that covers it.
+    llm_request_timeout_s: float = 30.0
+    llm_max_retries: int = 1
+    llm_call_deadline_s: float = 45.0
 
     # ── יומן לעם (Ocal) Stage-3 AI-NER (LLM entity extraction) ──
     # The legacy Ocal pipeline ran the two FREE stages (owner-link + participant

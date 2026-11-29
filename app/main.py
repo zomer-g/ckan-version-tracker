@@ -417,6 +417,8 @@ async def lifespan(app: FastAPI):
     from app.database import async_session
     from app.services import source_registry
     asyncio.create_task(source_registry.warm_cache(async_session))
+    from app.services import ocoi_db as _ocoi_db
+    asyncio.create_task(_ocoi_db.revoke_private_from_console())
     from app.services import union_views
     asyncio.create_task(union_views.ensure_views_safely())
     # Tables moved to the cold tier (docs/history-phase4-plan.md), held in
@@ -450,6 +452,20 @@ app = FastAPI(
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+
+async def _public_read_busy(request: Request, exc: Exception):
+    # A public archive read that could not get a connection, or ran past its
+    # statement_timeout (append_store.public_read). Busy, not broken: 503 and
+    # a short Retry-After instead of a 500 or a request hanging on the pool.
+    return JSONResponse(
+        {"detail": "The archive is busy or the query took too long. "
+                   "Narrow the search or try again shortly."},
+        status_code=503, headers={"Retry-After": "30"})
+
+
+from app.services.append_store import PublicReadBusy as _PublicReadBusy
+app.add_exception_handler(_PublicReadBusy, _public_read_busy)
 
 # Per-IP data budget for the bulk public API (/api/v1, /api/append): blocks a
 # single client from siphoning an unreasonable VOLUME of data (cost guard) on
