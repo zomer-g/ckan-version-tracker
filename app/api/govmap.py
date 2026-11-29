@@ -28,6 +28,7 @@ stale); each is stored as the app's own layer link,
 ``https://www.atlas.gov.il/?lay=<id>``. See docs/atlas-source.md.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -82,6 +83,7 @@ ATLAS_INFO_URL = "https://www.atlas.gov.il/backend-assets/he/layers.json"
 ATLAS_POLL_INTERVAL = MONTHLY
 _ATLAS_TTL_S = 3600
 _atlas_cache: tuple[float, list[dict]] | None = None
+_atlas_lock = asyncio.Lock()
 
 
 # Atlas layers are GovMap layers (source_type "govmap", the GovMap pipeline),
@@ -143,6 +145,16 @@ async def fetch_atlas_layers() -> list[dict]:
     now = time.monotonic()
     if _atlas_cache and now - _atlas_cache[0] < _ATLAS_TTL_S:
         return _atlas_cache[1]
+    # Single-flight: when the cache expires, concurrent requests wait for one
+    # fetch instead of each going to GovMap.
+    async with _atlas_lock:
+        if _atlas_cache and time.monotonic() - _atlas_cache[0] < _ATLAS_TTL_S:
+            return _atlas_cache[1]
+        return await _load_atlas_layers(now)
+
+
+async def _load_atlas_layers(now: float) -> list[dict]:
+    global _atlas_cache
     headers = {"User-Agent": "Mozilla/5.0 (compatible; over.org.il)",
                "Accept": "application/json"}
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
@@ -178,6 +190,7 @@ async def warm_site_titles(urls) -> None:
 # serves every group lookup for a while. Failures are never cached.
 _CATALOG_TTL_S = 3600
 _catalog_cache: tuple[float, dict] | None = None
+_catalog_lock = asyncio.Lock()
 
 
 class ParsedGovmap(BaseModel):
@@ -327,6 +340,14 @@ async def _fetch_catalog() -> dict:
     now = time.monotonic()
     if _catalog_cache and now - _catalog_cache[0] < _CATALOG_TTL_S:
         return _catalog_cache[1]
+    async with _catalog_lock:  # single-flight, as for the Atlas layers
+        if _catalog_cache and time.monotonic() - _catalog_cache[0] < _CATALOG_TTL_S:
+            return _catalog_cache[1]
+        return await _load_catalog(now)
+
+
+async def _load_catalog(now: float) -> dict:
+    global _catalog_cache
     from app.services.govmap_coverage import CATALOG_URL, _catalog_headers
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:

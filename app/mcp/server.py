@@ -24,6 +24,10 @@ from app.models.tracked_dataset import TrackedDataset
 from app.models.version_index import VersionIndex
 from app.services import dataset_facets
 
+# OFFSET reads and throws away every row before it; past this, page with a
+# narrower filter instead.
+MAX_OFFSET = 100_000
+
 SERVER_NAME = "over-mcp"
 SERVER_VERSION = "0.1.0"
 DEFAULT_PROTOCOL = "2025-06-18"
@@ -151,7 +155,7 @@ def _as_list(v) -> list:
 
 async def _tool_search_datasets(request, db, user, a) -> tuple[dict, int]:
     limit = min(int(a.get("limit") or 20), 50)
-    offset = max(int(a.get("offset") or 0), 0)
+    offset = min(max(int(a.get("offset") or 0), 0), MAX_OFFSET)
     stmt = select(TrackedDataset).where(TrackedDataset.status == "active")
     if a.get("source_type"):
         stmt = stmt.where(TrackedDataset.source_type == a["source_type"])
@@ -275,7 +279,7 @@ async def _tool_query_dataset_rows(request, db, user, a) -> tuple[dict, int]:
     elif a.get("current"):
         validity["current"] = True
     from app.services import history_query
-    offset = max(int(a.get("offset") or 0), 0)
+    offset = min(max(int(a.get("offset") or 0), 0), MAX_OFFSET)
     at = validity.get("as_of")
     parts = await history_query.cold_parts_for(chosen["table"]) if at is not None else []
     history_note = None

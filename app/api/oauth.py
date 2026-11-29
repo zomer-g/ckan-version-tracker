@@ -2,6 +2,7 @@
 
 import logging
 import base64
+import hmac
 import secrets
 import uuid
 from urllib.parse import quote, urlencode
@@ -65,6 +66,9 @@ def _safe_next(raw: str | None) -> str | None:
     return n
 
 
+_STATE_COOKIE = "over_sso_state"
+
+
 def _state_with_next(next_path: str | None) -> str:
     # token_urlsafe never emits ".", so it separates the random part from the
     # packed destination unambiguously.
@@ -103,7 +107,15 @@ async def google_login(request: Request, next_path: str = Query("", alias="next"
         "access_type": "offline",
         "prompt": "select_account",
     }
-    return RedirectResponse(url=f"{GOOGLE_AUTH_URL}?{urlencode(params)}")
+    resp = RedirectResponse(url=f"{GOOGLE_AUTH_URL}?{urlencode(params)}")
+    # Login CSRF: the callback accepts only the state this browser was sent
+    # off with, so a callback link minted by someone else (signing the victim
+    # into the attacker's account) is refused. Lax, so the top-level redirect
+    # back from Google still carries it.
+    resp.set_cookie(_STATE_COOKIE, state.partition(".")[0], max_age=600,
+                    httponly=True, secure=request.url.scheme == "https",
+                    samesite="lax", path="/api/auth/sso/google")
+    return resp
 
 
 @router.get("/google/callback")
@@ -118,6 +130,10 @@ async def google_callback(
     """Handle Google OAuth2 callback."""
     if error or not code:
         return RedirectResponse(url="/admin/login?error=google_denied")
+    expected = request.cookies.get(_STATE_COOKIE) or ""
+    if not expected or not hmac.compare_digest(expected, (state or "").partition(".")[0]):
+        logger.warning("Google sign-in refused: state does not match this browser")
+        return RedirectResponse(url="/admin/login?error=google_failed")
 
     try:
         # Exchange code for tokens
@@ -248,7 +264,7 @@ async def google_drive_connect(
         db,
         admin.id,
         auth_codes.PURPOSE_DRIVE,
-        next_path=body.next or "/",
+        next_path=_safe_next(body.next) or "/",
         ttl_seconds=auth_codes.DRIVE_TTL_SECONDS,
     )
     params = {
@@ -284,7 +300,9 @@ async def google_drive_callback(
         # Unknown / expired / replayed code — we can't trust the return path.
         return RedirectResponse(url="/admin/login?error=drive_unauthorized")
 
-    next_path = consumed.next_path or "/"
+    # Re-checked here too: a code minted before validation existed, or any
+    # other path into auth_codes, must not turn this into an open redirect.
+    next_path = _safe_next(consumed.next_path) or "/"
     sep = "&" if "?" in next_path else "?"
 
     if error or not code:

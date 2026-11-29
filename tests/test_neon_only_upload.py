@@ -54,8 +54,15 @@ CSV = "שם,גוש\nתוכנית א,30001\nתוכנית ב,30002\n".encode("utf-
 # ── plumbing ─────────────────────────────────────────────────────────────
 
 class _DB:
+    # What app.database.release_connection looks at: nothing pending, no
+    # open transaction.
+    new = dirty = deleted = ()
+
     def __init__(self, ds):
         self.ds = ds
+
+    def in_transaction(self):
+        return False
 
     async def execute(self, stmt):
         ds = self.ds

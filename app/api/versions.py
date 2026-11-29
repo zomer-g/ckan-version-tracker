@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -535,19 +536,36 @@ ZIP_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB of source bytes
 ZIP_MAX_FILE_BYTES = 300 * 1024 * 1024
 _ZIP_SLOTS = 2
 _zip_in_flight = 0
+# When each held slot was taken. The generator's finally frees a slot, but a
+# generator that is never started (the client gone before the first byte) has
+# no finally to run; such a slot is reclaimed once it is older than any real
+# download could be.
+_zip_reserved_at: list[float] = []
+_ZIP_SLOT_MAX_AGE_S = 60 * 60
 
 
 def _reserve_version_zip_slot() -> bool:
     global _zip_in_flight
     if _zip_in_flight >= _ZIP_SLOTS:
-        return False
+        now = time.monotonic()
+        stale = [t for t in _zip_reserved_at if now - t > _ZIP_SLOT_MAX_AGE_S]
+        for t in stale:
+            _zip_reserved_at.remove(t)
+            _zip_in_flight = max(0, _zip_in_flight - 1)
+        if stale:
+            logger.warning("version zip: reclaimed %d stale slot(s)", len(stale))
+        if _zip_in_flight >= _ZIP_SLOTS:
+            return False
     _zip_in_flight += 1
+    _zip_reserved_at.append(time.monotonic())
     return True
 
 
 def _release_version_zip_slot() -> None:
     global _zip_in_flight
     _zip_in_flight = max(0, _zip_in_flight - 1)
+    if _zip_reserved_at:
+        _zip_reserved_at.pop(0)
 
 
 class _ZipBuf:
@@ -774,6 +792,11 @@ async def download_version_zip(
             "הגרסה מכילה %d קבצים; המקסימום להורדת ZIP הוא %d. "
             "הורידו אותם אחד-אחד מעמוד הגרסה." % (len(entries), ZIP_MAX_FILES)))
 
+    # The ZIP streams from R2 for as long as the download takes; the pooled
+    # connection must not ride along with it. Released before the slot is
+    # taken, so nothing between taking the slot and handing the generator
+    # off can fail and strand it.
+    await release_connection(db)
     if not _reserve_version_zip_slot():
         raise HTTPException(status_code=429, detail=(
             "יותר מדי הורדות ZIP מתבצעות במקביל כרגע. נסו שוב בעוד רגע, "
@@ -784,9 +807,6 @@ async def download_version_zip(
     nice = _zip_safe((ds.title if ds and ds.title else "version"), "version")
     nice = nice + " - v" + str(version.version_number) + ".zip"
     ascii_name = "version-" + str(version.version_number) + ".zip"
-    # The ZIP streams from R2 for as long as the download takes; the pooled
-    # connection must not ride along with it.
-    await release_connection(db)
     disposition = ('attachment; filename="' + ascii_name + '"; '
                    "filename*=UTF-8''" + quote(nice))
     return StreamingResponse(

@@ -1733,7 +1733,10 @@ _SQL_DENY = _re.compile(
     # (a console query holding one stalls it); set_config changes settings of
     # a pooled server connection; the rest signal or reach other sessions.
     r"|pg_advisory\w*|pg_try_advisory\w*|set_config|pg_notify|dblink\w*"
-    r"|pg_cancel_backend|pg_terminate_backend)\b",
+    r"|pg_cancel_backend|pg_terminate_backend"
+    # Every visitor shares one console role, and Postgres shows a role the
+    # query text of its own other sessions: other visitors' SQL.
+    r"|pg_stat_activity|pg_stat_get_activity)\b",
     _re.IGNORECASE,
 )
 def _strip_sql_comments(s: str, *, blank_literals: bool = False) -> str:

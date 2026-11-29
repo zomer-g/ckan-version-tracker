@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -567,6 +568,23 @@ app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 # (clickjacking) while leaving our own embeds working: /about frames the story
 # decks and the OCOI pages frame /api/ocoi/documents/{id}/file, both same-origin.
 # setdefault, so a route that needs something else can say so itself.
+# Request bodies on public routes are small (a SQL query, a search, a form). A
+# multi-megabyte body is either a mistake or an attempt to make the single
+# process hold it, so it is refused before it is read. The worker fleet and the
+# admin panel upload real files and are authenticated; they are exempt.
+_MAX_PUBLIC_BODY = 2 * 1024 * 1024
+_BODY_EXEMPT = ("/api/worker/", "/api/admin/", "/api/admin")
+
+
+@app.middleware("http")
+async def _body_size_cap(request, call_next):
+    declared = request.headers.get("content-length")
+    if (declared and declared.isdigit() and int(declared) > _MAX_PUBLIC_BODY
+            and not request.url.path.startswith(_BODY_EXEMPT)):
+        return JSONResponse({"detail": "Request body too large"}, status_code=413)
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def _security_headers(request, call_next):
     response = await call_next(request)
@@ -678,6 +696,28 @@ async def _version_freeze(request, call_next):
         return JSONResponse({"detail": _FREEZE_DETAIL}, status_code=503,
                             headers={"Retry-After": "3600", "X-Over-Mode": "freeze"})
     return await call_next(request)
+
+
+@app.get("/readyz")
+async def readyz():
+    """Readiness: can this instance serve a request that needs the database?
+
+    /healthz answers "the process is up" even with the database gone; this
+    asks the database, briefly, and says 503 when it cannot answer.
+    """
+    from sqlalchemy import text as _text
+
+    from app.database import engine
+
+    async def _ping():
+        async with engine.connect() as conn:
+            await conn.execute(_text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(_ping(), timeout=3)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ready": False, "db": type(e).__name__}, status_code=503)
+    return {"ready": True}
 
 
 @app.get("/healthz")

@@ -19,7 +19,7 @@ from app.database import get_db
 from app.mcp import oauth
 from app.mcp.auth import McpUser, authenticate
 from app.mcp.config import sql_resource_metadata_url
-from app.mcp.routes import _cors, _preflight
+from app.mcp.routes import MCP_MAX_BATCH, _batch_refused, _cors, _preflight
 from app.mcp.sql_server import handle_message
 
 sql_mcp_router = APIRouter(prefix="/data/mcp", tags=["sql-mcp"])
@@ -62,6 +62,8 @@ async def _handle(request: Request, db: AsyncSession) -> Response:
         return _cors(JSONResponse(resp))
 
     if isinstance(payload, list):
+        if len(payload) > MCP_MAX_BATCH:
+            return _cors(_batch_refused())
         out = []
         for m in payload:
             if isinstance(m, dict):

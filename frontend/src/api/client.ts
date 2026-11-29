@@ -1,6 +1,8 @@
 import type { RegistrySourceView } from "../utils/sourceBadge";
 
 const BASE = "/api";
+// Above the server's own longest limits (60s CSV export, 45s model calls).
+const REQUEST_TIMEOUT_MS = 90_000;
 
 function getToken(): string | null {
   return localStorage.getItem("token");
@@ -92,7 +94,25 @@ async function request<T>(
     headers["Content-Type"] = "application/json";
   }
 
-  const resp = await fetch(`${BASE}${path}`, { ...options, headers });
+  // A request the server never answers would otherwise leave the page on its
+  // spinner forever. Callers that pass their own signal manage their own time.
+  const timeout = options.signal ? null : new AbortController();
+  const timer = timeout ? setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS) : null;
+  let resp: Response;
+  try {
+    resp = await fetch(`${BASE}${path}`, {
+      ...options,
+      headers,
+      ...(timeout ? { signal: timeout.signal } : {}),
+    });
+  } catch (e) {
+    if (timeout?.signal.aborted) {
+      throw new Error("השרת לא ענה בזמן. נסו שוב בעוד רגע.");
+    }
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   if (!resp.ok) {
     throw new Error(await failureMessage(resp, path));
