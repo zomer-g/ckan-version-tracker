@@ -33,7 +33,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.services import semantic_model, nl_templates
+from app.database import release_connection
+from app.services import llm_clients, semantic_model, nl_templates
 from app.services.semantic_model import SemanticError
 
 logger = logging.getLogger(__name__)
@@ -339,10 +340,8 @@ async def _ask_anthropic(question: str, entities: list[dict],
                          model: str | None = None, *,
                          correction: str | None = None,
                          previous: dict | None = None) -> tuple[dict | None, tuple[int, int]]:
-    from anthropic import AsyncAnthropic
-
-    client = AsyncAnthropic(api_key=settings.anthropic_api_key)
-    resp = await client.messages.create(
+    client = llm_clients.anthropic_client()
+    resp = await llm_clients.deadline(client.messages.create(
         model=model or settings.nl_query_anthropic_model,
         max_tokens=1500,
         # Tools render before system, so a breakpoint on the last system block
@@ -355,7 +354,7 @@ async def _ask_anthropic(question: str, entities: list[dict],
         messages=[{"role": "user",
                    "content": _user_prompt(question, entities,
                                             correction=correction, previous=previous)}],
-    )
+    ))
     usage = (int(getattr(resp.usage, "input_tokens", 0) or 0),
              int(getattr(resp.usage, "output_tokens", 0) or 0))
     out = next((b.input for b in resp.content if getattr(b, "type", None) == "tool_use"), None)
@@ -366,21 +365,19 @@ async def _ask_deepseek(question: str, entities: list[dict],
                         model: str | None = None, *,
                         correction: str | None = None,
                         previous: dict | None = None) -> tuple[dict | None, tuple[int, int]]:
-    from openai import AsyncOpenAI
-
-    client = AsyncOpenAI(api_key=settings.deepseek_api_key, base_url="https://api.deepseek.com")
+    client = llm_clients.deepseek_client()
     hint = ("החזר JSON יחיד עם המפתחות: entity (string), measures (array of string), "
             "dimensions (array of string), filters (array of {field, op, value}), "
             "enrich (array of string), order ({by, dir}), limit (integer), "
             "unanswerable (string, ריק אם יש תשובה).")
-    resp = await client.chat.completions.create(
+    resp = await llm_clients.deadline(client.chat.completions.create(
         model=model or DEEPSEEK_MODEL, temperature=0, max_tokens=1500,
         response_format={"type": "json_object"},
         messages=[{"role": "system", "content": _SYSTEM + "\n" + hint},
                   {"role": "user",
                    "content": _user_prompt(question, entities,
                                             correction=correction, previous=previous)}],
-    )
+    ))
     u = getattr(resp, "usage", None)
     usage = (int(getattr(u, "prompt_tokens", 0) or 0), int(getattr(u, "completion_tokens", 0) or 0))
     try:
@@ -536,6 +533,10 @@ async def answer(
                 candidates, attempts=attempted[:-1], usage=tuple(spent))
 
         ask = _ask_deepseek if name == "deepseek" else _ask_anthropic
+        # The call can take tens of seconds; don't hold a pooled DB connection
+        # idle-in-transaction for it. The session reopens one on next use.
+        if db is not None:
+            await release_connection(db)
         try:
             raw, usage = await ask(question, candidates, model_id)
         except Exception as e:  # noqa: BLE001 — provider/network failure
@@ -592,6 +593,8 @@ async def answer(
                 logger.info("nl_query: retrying %s after: %s", name, err)
                 if reserve is not None and not await reserve():
                     break
+                if db is not None:
+                    await release_connection(db)
                 try:
                     raw2, usage2 = await ask(question, candidates, model_id,
                                              correction=str(err), previous=parsed)

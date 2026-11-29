@@ -212,6 +212,48 @@ def decode_aliases(raw) -> list[str]:
     return []
 
 
+# Tables in schema ``ocoi`` that hold personal data from the public and must
+# NOT be readable through the /data SQL console. The console role was granted
+# SELECT on the whole schema (docs/ocoi-port-plan.md), which included the
+# anonymous correction form's ``submitter_email`` and free-text ``comment``.
+PRIVATE_TABLES = ("suggestions",)
+
+
+async def revoke_private_from_console() -> None:
+    """Take the console role's access to PRIVATE_TABLES away, and check it.
+
+    Re-asserted on every startup, not run once by hand: a later
+    ``GRANT SELECT ON ALL TABLES IN SCHEMA ocoi`` (or a re-provisioned role)
+    would quietly give it back. Admin paths read these tables on this module's
+    own pool, never on the console role. Failure is logged, never raised: a
+    missing role or table must not stop the site from starting.
+    """
+    from app.services.index_mirror import _readonly_role, _qi
+
+    role = _readonly_role()
+    if not role or not settings.ocoi_database_url:
+        return
+    try:
+        pool = await get_pool()
+        async with pool.acquire(timeout=10) as conn:
+            for t in PRIVATE_TABLES:
+                ref = f"ocoi.{_qi(t)}"
+                if await conn.fetchval("SELECT to_regclass($1)", ref) is None:
+                    continue
+                await conn.execute(f"REVOKE ALL ON {ref} FROM {_qi(role)}")
+                still = await conn.fetchval(
+                    "SELECT has_table_privilege($1, $2, 'SELECT')", role, ref)
+                if still:
+                    logger.critical(
+                        "SECURITY: console role %s can still SELECT %s after REVOKE "
+                        "(granted through PUBLIC or a parent role?)", role, ref)
+                else:
+                    logger.info("ocoi: %s is not readable by the console role", ref)
+    except Exception:  # noqa: BLE001
+        logger.warning("ocoi: could not revoke console access to private tables",
+                       exc_info=True)
+
+
 async def close_pool() -> None:
     global _pool
     if _pool is not None:

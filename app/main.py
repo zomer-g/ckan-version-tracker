@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -375,6 +376,17 @@ def _refuse_platform_bucket_as_archive() -> None:
 # Long-lived tasks the writers start (the pass sweep loop), held so they are not
 # garbage-collected mid-run and can be cancelled at shutdown.
 _writer_tasks: set = set()
+# Fire-and-forget boot tasks. The event loop keeps only a weak reference to a
+# task, so one nobody holds can be garbage-collected mid-run; and at shutdown
+# they are cancelled rather than left running against closed pools.
+_boot_tasks: set = set()
+
+
+def _spawn(coro):
+    t = asyncio.create_task(coro)
+    _boot_tasks.add(t)
+    t.add_done_callback(_boot_tasks.discard)
+    return t
 
 
 async def _start_writers() -> None:
@@ -387,12 +399,12 @@ async def _start_writers() -> None:
     # (no-op once populated). Non-blocking so it never delays boot. See
     # app/services/cbs_neon.py.
     from app.services import cbs_neon
-    asyncio.create_task(cbs_neon.backfill_if_empty())
+    _spawn(cbs_neon.backfill_if_empty())
     # One-time auto-activation of the MMM dataset's daily incremental archive
     # mode (guarded + idempotent — no-op once active or if the catalog isn't
     # synced yet). Non-blocking so it never delays boot. See mmm_activate.py.
     from app.services import mmm_activate
-    asyncio.create_task(mmm_activate.activate_mmm_archive_if_needed())
+    _spawn(mmm_activate.activate_mmm_archive_if_needed())
     # Row validity: pass tables left by a process that died mid-load
     # (append_store.PassTracker). NOT "everything, since nothing is mid-load at
     # boot": during a deploy the old container still is (2026-10-31), so the
@@ -444,8 +456,7 @@ async def lifespan(app: FastAPI):
     # they were created with in their body text; recreate any that name another.
     from app.services import postgis_functions
     if settings.writers_enabled:
-        import asyncio as _asyncio
-        _asyncio.create_task(postgis_functions.refresh_if_stale())
+        _spawn(postgis_functions.refresh_if_stale())
     import asyncio
     # The scheduler and the one-time boot writers below only run on an instance
     # allowed to write. A second instance (SCHEDULER_ENABLED=false) and a
@@ -475,32 +486,63 @@ async def lifespan(app: FastAPI):
     # are pushed by the worker; see app/services/source_registry.py.
     from app.database import async_session
     from app.services import source_registry
-    asyncio.create_task(source_registry.warm_cache(async_session))
+    _spawn(source_registry.warm_cache(async_session))
+    from app.services import ocoi_db as _ocoi_db
+    _spawn(_ocoi_db.revoke_private_from_console())
     from app.services import union_views
-    asyncio.create_task(union_views.ensure_views_safely())
+    _spawn(union_views.ensure_views_safely())
     # current.<table>: every append table's rows in force now (current_views.py).
     from app.services import current_views
-    asyncio.create_task(current_views.ensure_views_safely())
+    _spawn(current_views.ensure_views_safely())
     # Tables moved to the cold tier (docs/history-phase4-plan.md), held in
     # memory for the /data console's note. One catalog query; never raises.
     from app.services import history_query as _hq_cold
-    asyncio.create_task(_hq_cold.refresh_cold_tables())
+    _spawn(_hq_cold.refresh_cold_tables())
     # History query engine (docs/history-phase3-plan.md): install DuckDB's httpfs
     # and postgres extensions and probe the hot side once, on a thread, without
     # holding up boot. Off by default; the engine reports "disabled" then.
     if settings.history_query_enabled:
         from app.services import history_query
-        asyncio.create_task(asyncio.to_thread(history_query.ensure_extensions))
+        _spawn(asyncio.to_thread(history_query.ensure_extensions))
     yield
-    from app.services import api_access_log
-    await api_access_log.flush(final=True)
     shutdown_scheduler()
-    for t in list(_writer_tasks):
+    for t in list(_writer_tasks) + list(_boot_tasks):
         t.cancel()
     # After the scheduler stops, so the next instance never overlaps it; and
-    # as early as possible, since that instance is waiting on it to start.
+    # before anything slow (the log flush, closing pools), since the next
+    # instance is waiting on it to start.
     await leader.release()
+    from app.services import api_access_log
+    await api_access_log.flush(final=True)
+    await _close_pools()
     logger.info("Shutting down גרסאות לעם")
+
+
+async def _close_pools() -> None:
+    """Close every connection pool so the server sees clean disconnects.
+
+    Each step is bounded and independent: a pool that hangs on close must not
+    keep the others open or hold up the exit past uvicorn's graceful window.
+    """
+    from app.database import engine
+    from app.services import append_store, ocal_db, ocoi_db
+
+    async def _pool_close(pool):
+        if pool is not None:
+            await pool.close()
+
+    steps = [
+        ("ocoi", ocoi_db.close_pool()),
+        ("ocal", ocal_db.close_pool()),
+        ("append", _pool_close(getattr(append_store, "_pool", None))),
+        ("append-ro", _pool_close(getattr(append_store, "_ro_pool", None))),
+        ("app", engine.dispose()),
+    ]
+    for name, coro in steps:
+        try:
+            await asyncio.wait_for(coro, timeout=5)
+        except Exception:  # noqa: BLE001 — shutting down; log and go on
+            logger.warning("shutdown: closing the %s pool failed", name, exc_info=True)
 
 
 app = FastAPI(
@@ -512,6 +554,20 @@ app = FastAPI(
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+
+async def _public_read_busy(request: Request, exc: Exception):
+    # A public archive read that could not get a connection, or ran past its
+    # statement_timeout (append_store.public_read). Busy, not broken: 503 and
+    # a short Retry-After instead of a 500 or a request hanging on the pool.
+    return JSONResponse(
+        {"detail": "The archive is busy or the query took too long. "
+                   "Narrow the search or try again shortly."},
+        status_code=503, headers={"Retry-After": "30"})
+
+
+from app.services.append_store import PublicReadBusy as _PublicReadBusy
+app.add_exception_handler(_PublicReadBusy, _public_read_busy)
 
 
 def _is_internal_route(route) -> bool:
@@ -618,12 +674,40 @@ app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 # (clickjacking) while leaving our own embeds working: /about frames the story
 # decks and the OCOI pages frame /api/ocoi/documents/{id}/file, both same-origin.
 # setdefault, so a route that needs something else can say so itself.
+# Request bodies on public routes are small (a SQL query, a search, a form). A
+# multi-megabyte body is either a mistake or an attempt to make the single
+# process hold it, so it is refused before it is read. The worker fleet and the
+# admin panel upload real files and are authenticated; they are exempt.
+_MAX_PUBLIC_BODY = 2 * 1024 * 1024
+_BODY_EXEMPT = ("/api/worker/", "/api/admin/", "/api/admin")
+
+
+@app.middleware("http")
+async def _body_size_cap(request, call_next):
+    declared = request.headers.get("content-length")
+    if (declared and declared.isdigit() and int(declared) > _MAX_PUBLIC_BODY
+            and not request.url.path.startswith(_BODY_EXEMPT)):
+        return JSONResponse({"detail": "Request body too large"}, status_code=413)
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def _security_headers(request, call_next):
     response = await call_next(request)
     response.headers.setdefault("Referrer-Policy", "strict-origin")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    # A CSP that cannot break the page: no <base> hijack, no plugins, no
+    # framing by other sites. A script-src policy needs an inventory of the
+    # inline scripts, gtag and map tile hosts first, so it is not here yet.
+    response.headers.setdefault(
+        "Content-Security-Policy", "base-uri 'self'; object-src 'none'; frame-ancestors 'self'")
+    # HSTS only where the request really arrived over HTTPS (uvicorn runs with
+    # --proxy-headers, so the scheme reflects X-Forwarded-Proto). No
+    # includeSubDomains/preload: other services under the domain are not ours
+    # to commit.
+    if request.url.scheme == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     # robots.txt lets crawlers fetch /api/ (the SPA's content comes from there,
     # and Google's renderer needs it); this keeps the JSON itself out of search
     # results. See robots() in app/api/seo.py.
@@ -718,6 +802,28 @@ async def _version_freeze(request, call_next):
         return JSONResponse({"detail": _FREEZE_DETAIL}, status_code=503,
                             headers={"Retry-After": "3600", "X-Over-Mode": "freeze"})
     return await call_next(request)
+
+
+@app.get("/readyz")
+async def readyz():
+    """Readiness: can this instance serve a request that needs the database?
+
+    /healthz answers "the process is up" even with the database gone; this
+    asks the database, briefly, and says 503 when it cannot answer.
+    """
+    from sqlalchemy import text as _text
+
+    from app.database import engine
+
+    async def _ping():
+        async with engine.connect() as conn:
+            await conn.execute(_text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(_ping(), timeout=3)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ready": False, "db": type(e).__name__}, status_code=503)
+    return {"ready": True}
 
 
 @app.get("/healthz")

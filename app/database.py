@@ -108,6 +108,47 @@ def install_app_search_path(sync_engine, url: str) -> None:
             conn.exec_driver_sql(f"SET LOCAL search_path TO {APP_SEARCH_PATH}")
 
 
+def install_app_timeouts(sync_engine, url: str) -> None:
+    """Server-side ceilings for the APP engine's queries and open transactions.
+
+    Without them one slow query, or a request that read a row and then waited on
+    something else inside its transaction, held one of this engine's ten
+    connections for as long as it liked, and ten of those took every route down.
+    ``statement_timeout`` ends a runaway query; ``idle_in_transaction_session_
+    timeout`` ends a transaction left open while the request waits elsewhere.
+
+    Same delivery as install_app_search_path: a session SET on a direct
+    connection, SET LOCAL per transaction behind a transaction-mode pooler. A
+    path that legitimately needs longer sets its own ``SET LOCAL
+    statement_timeout``, which wins. Not installed on the alembic engine:
+    migrations may run long on purpose (they get lock_timeout instead).
+    """
+    st = int(settings.app_statement_timeout_ms)
+    idle = int(settings.app_idle_in_transaction_timeout_ms)
+    if not url.startswith("postgresql") or (st <= 0 and idle <= 0):
+        return
+    stmts = []
+    if st > 0:
+        stmts.append(f"statement_timeout = {st}")
+    if idle > 0:
+        stmts.append(f"idle_in_transaction_session_timeout = {idle}")
+    if app_search_path_applies(url):
+        @event.listens_for(sync_engine, "connect")
+        def _pin_app_timeouts(dbapi_connection, _connection_record):
+            previous = dbapi_connection.autocommit
+            dbapi_connection.autocommit = True
+            cursor = dbapi_connection.cursor()
+            for s_ in stmts:
+                cursor.execute(f"SET SESSION {s_}")
+            cursor.close()
+            dbapi_connection.autocommit = previous
+    else:
+        @event.listens_for(sync_engine, "begin")
+        def _pin_app_timeouts_per_transaction(conn):
+            for s_ in stmts:
+                conn.exec_driver_sql(f"SET LOCAL {s_}")
+
+
 def _prepare_db_url_and_args() -> tuple[str, dict]:
     """Strip sslmode from URL (asyncpg doesn't support it) and build connect_args."""
     url = settings.database_url
@@ -142,6 +183,7 @@ engine = create_async_engine(
     max_overflow=5,
 )
 install_app_search_path(engine.sync_engine, db_url)
+install_app_timeouts(engine.sync_engine, db_url)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 

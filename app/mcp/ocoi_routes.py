@@ -18,7 +18,7 @@ from app.mcp import oauth
 from app.mcp.auth import McpUser, authenticate
 from app.mcp.config import ocoi_resource_metadata_url
 from app.mcp.ocoi_server import handle_message
-from app.mcp.routes import _cors, _preflight
+from app.mcp.routes import MCP_MAX_BATCH, _batch_refused, _cors, _preflight
 
 ocoi_mcp_router = APIRouter(prefix="/ocoi/mcp", tags=["ocoi-mcp"])
 ocoi_mcp_wellknown_router = APIRouter(tags=["ocoi-mcp"])
@@ -60,6 +60,8 @@ async def _handle(request: Request, db: AsyncSession) -> Response:
         return _cors(JSONResponse(resp))
 
     if isinstance(payload, list):
+        if len(payload) > MCP_MAX_BATCH:
+            return _cors(_batch_refused())
         out = []
         for m in payload:
             if isinstance(m, dict):

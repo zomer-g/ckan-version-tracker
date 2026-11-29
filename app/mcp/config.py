@@ -62,10 +62,37 @@ MCP_STATE_TTL_SECONDS = 15 * 60                 # signed Google-roundtrip state
 GOOGLE_CALLBACK_PATH = "/mcp/oauth/google/callback"
 
 
+def _trusted_hosts() -> set[str]:
+    """The site's own host and its www/bare twin, from APP_BASE_URL."""
+    from urllib.parse import urlsplit
+
+    from app.config import settings
+
+    host = (urlsplit(settings.app_base_url or "").netloc or "").lower()
+    if not host or host.split(":", 1)[0] in ("localhost", "127.0.0.1"):
+        return set()  # dev / unset: nothing to pin against
+    twin = host[4:] if host.startswith("www.") else "www." + host
+    return {host, twin}
+
+
 def base_url(request: Request) -> str:
-    """scheme://host from the request, honoring Render's X-Forwarded-* headers."""
+    """scheme://host from the request, honoring the proxy's X-Forwarded-* headers.
+
+    These URLs go into OAuth metadata (issuer, endpoints, resource), so a
+    client-supplied X-Forwarded-Host must not be able to point them at another
+    site. Once APP_BASE_URL is set, only the site's own host (and its www/bare
+    twin) or localhost is accepted; anything else falls back to APP_BASE_URL.
+    """
+    from app.config import settings
+
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    if proto not in ("http", "https"):
+        proto = request.url.scheme
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    trusted = _trusted_hosts()
+    bare = host.lower().split(":", 1)[0]
+    if trusted and host.lower() not in trusted and bare not in ("localhost", "127.0.0.1", "test"):
+        return settings.app_base_url.rstrip("/")
     return f"{proto}://{host}"
 
 

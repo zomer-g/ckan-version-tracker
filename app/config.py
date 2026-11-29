@@ -532,6 +532,22 @@ class Settings(BaseSettings):
     # returns 503 (feature off). Set the VALUE in the Render dashboard.
     deepseek_api_key: str = ""
     anthropic_api_key: str = ""
+    # Hard ceilings for the PUBLIC LLM calls (nl_query, cbs/ask). The SDK
+    # defaults are a 600s timeout and 2 retries, and a request waiting that long
+    # holds its slot; ten of them during a provider slowdown took every route
+    # down. One retry, and an overall deadline that covers it.
+    llm_request_timeout_s: float = 30.0
+    llm_max_retries: int = 1
+    llm_call_deadline_s: float = 45.0
+
+    # Server-side ceilings on the APP engine (app/database.py
+    # install_app_timeouts). 0 turns one off. A path that needs longer sets its
+    # own SET LOCAL statement_timeout.
+    app_statement_timeout_ms: int = 120_000
+    app_idle_in_transaction_timeout_ms: int = 600_000
+    # Boot migrations (alembic/env.py): give up on a lock instead of queueing
+    # behind the old container's transactions during a deploy overlap.
+    migration_lock_timeout_ms: int = 15_000
 
     # ── יומן לעם (Ocal) Stage-3 AI-NER (LLM entity extraction) ──
     # The legacy Ocal pipeline ran the two FREE stages (owner-link + participant

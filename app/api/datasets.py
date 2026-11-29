@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import parse_uuid, require_http_url, sanitize_ckan_name, scraper_url_slug
 from app.auth.dependencies import get_admin_user, get_current_user, is_admin
-from app.database import get_db
+from app.database import get_db, release_connection
 from app.models.organization import Organization
 from app.models.tracked_dataset import TrackedDataset
 from app.models.user import User
@@ -2899,6 +2899,9 @@ async def submit_tracking_request(
     # each its own poll interval, its own versions page and its own NEON table
     # (a single tracked resource is what the SQL/append path wants anyway).
     if body.split_resources:
+        # data.gov.il can take tens of seconds; nothing is pending yet, so give
+        # the pooled connection back for the wait (it reopens on next use).
+        await release_connection(db)
         try:
             pkg = await ckan_client.package_show(body.ckan_id)
         except Exception:

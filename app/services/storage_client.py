@@ -339,6 +339,11 @@ class StorageClient:
                     signature_version="s3v4",
                     retries={"max_attempts": 4, "mode": "standard"},
                     max_pool_connections=MAX_POOL_CONNECTIONS,
+                    # botocore's defaults are 60s each, times 4 attempts, on the
+                    # shared thread pool. Connect fails fast; read is per socket
+                    # read (not the whole transfer), so big objects still stream.
+                    connect_timeout=10,
+                    read_timeout=60,
                 ),
             )
         return self._client

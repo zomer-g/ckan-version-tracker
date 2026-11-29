@@ -74,7 +74,8 @@
     "sso_google": "Continue with Google",
     "sso_denied": "Login was cancelled",
     "sso_failed": "Login failed, please try again",
-    "sso_no_email": "Could not get email from account"
+    "sso_no_email": "Could not get email from account",
+    "sso_unverified_email": "This Google account has not verified its email address"
   },
   "home": {
     "hero_title": "Versions for the People",

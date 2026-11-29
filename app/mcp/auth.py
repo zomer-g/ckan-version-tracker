@@ -136,4 +136,10 @@ async def authenticate(
     # address by joining api_users at read time, so the email is stored in
     # ONE table rather than copied into every request row.
     stamp_actor(request, "mcp_user", str(user.id), None)
-    return McpUser(id=user.id, email=user.email, tier=user.tier, client_id=claims.get("cid"))
+    out = McpUser(id=user.id, email=user.email, tier=user.tier, client_id=claims.get("cid"))
+    # The tool call that follows can run for a long time on other pools or
+    # outbound HTTP; end this read transaction so the pooled connection is not
+    # held idle for it. The session opens a fresh one if a handler needs it.
+    from app.database import release_connection
+    await release_connection(db)
+    return out

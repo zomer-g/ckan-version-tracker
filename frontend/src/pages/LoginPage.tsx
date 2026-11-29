@@ -32,6 +32,7 @@ export default function LoginPage() {
         google_denied: t("auth.sso_denied"),
         google_failed: t("auth.sso_failed"),
         no_email: t("auth.sso_no_email"),
+        unverified_email: t("auth.sso_unverified_email"),
       };
       setError(errorMap[err] || t("auth.sso_failed"));
     }

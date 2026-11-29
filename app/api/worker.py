@@ -22,7 +22,7 @@ from sqlalchemy import false, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.database import get_db
+from app.database import get_db, release_connection
 from app.models.scrape_task import ScrapeTask
 from app.models.source_registry import SourceRegistry
 from app.models.tracked_dataset import TrackedDataset
@@ -1554,6 +1554,9 @@ def _landed_resource_count(resource_mappings: dict) -> int:
 # this is a memory bound, not a policy one; every append corpus that arrives
 # pre-uploaded today is orders of magnitude below it.
 APPEND_MERGE_MAX_BYTES = 32 * 1024 * 1024
+# Ceiling for the R2 append_only cumulative CSV that each push reads whole and
+# re-parses in memory (see the R2 append branch of push-version).
+APPEND_CUMULATIVE_MAX_BYTES = 200 * 1024 * 1024
 
 
 def _split_doc_bundles(
@@ -1614,7 +1617,7 @@ async def _append_seed_from_snapshot(ds, latest) -> dict[str, list[dict]]:
             continue
         if not prev_bytes:
             continue
-        _fields, rows = parse_csv(prev_bytes)
+        _fields, rows = await asyncio.to_thread(parse_csv, prev_bytes)
         if rows:
             out[name] = rows
             logger.info("Append seed: %d row(s) carried forward for %s/%s",
@@ -2182,7 +2185,7 @@ async def push_version(
             if not (_archive_neon and csv_bytes):
                 return False
             try:
-                n_fields, n_records = parse_csv(csv_bytes)
+                n_fields, n_records = await asyncio.to_thread(parse_csv, csv_bytes)
                 raw_ids = [f["id"] for f in n_fields if f.get("id")]
                 # Same 63-BYTE identifier clip Postgres applies server-side, so
                 # colliding long Hebrew headers get disambiguated here instead of
@@ -2296,7 +2299,7 @@ async def push_version(
                 if size is not None and size <= APPEND_MERGE_MAX_BYTES:
                     raw = await storage_client.get_object_bytes(pre_uploaded)
                     if raw:
-                        _pf, _pr = parse_csv(raw)
+                        _pf, _pr = await asyncio.to_thread(parse_csv, raw)
                         res.records = _pr
                         res.fields = res.fields or _pf
                         pre_uploaded = None
@@ -2405,16 +2408,28 @@ async def push_version(
                     try:
                         cumulative: list[dict] = []
                         if storage.is_storage_value(existing):
+                            # The whole cumulative is read and re-parsed into
+                            # dicts (several times its size in memory). Past the
+                            # cap that risks OOM-killing the one process that
+                            # serves the site, so refuse it loudly instead.
+                            prev_size = await storage_client.object_size(existing)
+                            if prev_size and prev_size > APPEND_CUMULATIVE_MAX_BYTES:
+                                raise RuntimeError(
+                                    f"cumulative CSV is {prev_size} bytes, over the "
+                                    f"{APPEND_CUMULATIVE_MAX_BYTES}-byte in-memory "
+                                    "merge cap; move this dataset to the archive "
+                                    "(append table) instead")
                             prev_bytes = await storage_client.get_object_bytes(existing)
                             if prev_bytes:
-                                _f, cumulative = parse_csv(prev_bytes)
+                                _f, cumulative = await asyncio.to_thread(parse_csv, prev_bytes)
                         else:
                             # First push after a switch to append_only — the
                             # snapshot history IS the cumulative's starting
                             # point (see _append_seed_from_snapshot).
                             cumulative = list(append_seed.get(res.name) or [])
                         cumulative = list(cumulative) + new_rows
-                        csv_bytes = records_to_csv_bytes(res.fields, cumulative)
+                        csv_bytes = await asyncio.to_thread(
+                            records_to_csv_bytes, res.fields, cumulative)
                         # Stable key: reuse the existing object's key, or mint a
                         # fixed one under the dataset's appendonly/ prefix.
                         if storage.is_storage_value(existing):
@@ -2443,7 +2458,8 @@ async def push_version(
 
                 # --- full_snapshot: each version is its own immutable object.
                 try:
-                    csv_bytes = records_to_csv_bytes(res.fields, res.records)
+                    csv_bytes = await asyncio.to_thread(
+                        records_to_csv_bytes, res.fields, res.records)
                     key = storage.build_key(
                         str(ds.id), next_version, f"{res.name}.csv"
                     )
@@ -3479,6 +3495,10 @@ async def upload_csv(
         ))
 
     is_gzip = (compression or "").lower() == "gzip"
+    # The upload streams in and is decompressed and parsed below, which can take
+    # minutes; give the pooled connection back meanwhile (it reopens on the next
+    # query). Nothing is pending here: only the read above.
+    await release_connection(db)
 
     # ---- Stream the upload to a temp file on disk (no bytes held in memory) ----
     # Hesdermutne's 166MB plain CSV + 32k parsed dicts previously pushed the
@@ -3514,8 +3534,12 @@ async def upload_csv(
     if is_gzip:
         try:
             import gzip as _gzip
-            with _gzip.open(gz_path, "rb") as g_in, open(csv_path, "wb") as c_out:
-                shutil.copyfileobj(g_in, c_out, length=64 * 1024)
+
+            def _gunzip(src=gz_path, dst=csv_path):
+                with _gzip.open(src, "rb") as g_in, open(dst, "wb") as c_out:
+                    shutil.copyfileobj(g_in, c_out, length=64 * 1024)
+            # Off the event loop: a large upload froze every route, /healthz too.
+            await asyncio.to_thread(_gunzip)
             gz_size = os.path.getsize(gz_path)
             csv_size = os.path.getsize(csv_path)
             logger.info(
@@ -3677,10 +3701,13 @@ async def upload_csv(
         gz_size = 0
         try:
             import gzip as _gzip
-            with open(csv_path, "rb") as plain, _gzip.open(
-                gzipped_path, "wb", compresslevel=6
-            ) as gz_out:
-                shutil.copyfileobj(plain, gz_out, length=256 * 1024)
+
+            def _gzip_file(src=csv_path, dst=gzipped_path):
+                with open(src, "rb") as plain, _gzip.open(
+                    dst, "wb", compresslevel=6
+                ) as gz_out:
+                    shutil.copyfileobj(plain, gz_out, length=256 * 1024)
+            await asyncio.to_thread(_gzip_file)
             gz_size = os.path.getsize(gzipped_path)
             logger.info(
                 "Pre-upload gzip: %d MB CSV → %d MB .csv.gz (%.1fx)",

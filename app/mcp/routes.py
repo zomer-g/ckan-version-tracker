@@ -40,6 +40,19 @@ _CORS = {
 }
 
 
+# A JSON-RPC batch runs its calls one after another inside one HTTP request,
+# so its size multiplies everything the per-request limits bound.
+MCP_MAX_BATCH = 20
+
+
+def _batch_refused() -> Response:
+    return JSONResponse(status_code=400, content={
+        "jsonrpc": "2.0", "id": None,
+        "error": {"code": -32600,
+                  "message": f"Batch too large (at most {MCP_MAX_BATCH} messages)"},
+    })
+
+
 def _cors(resp: Response) -> Response:
     for k, v in _CORS.items():
         resp.headers[k] = v
@@ -125,6 +138,8 @@ async def _handle_mcp(request: Request, db: AsyncSession) -> Response:
 
     # Batch (array) — process each, drop notification (None) responses.
     if isinstance(payload, list):
+        if len(payload) > MCP_MAX_BATCH:
+            return _cors(_batch_refused())
         out = []
         for m in payload:
             if isinstance(m, dict):
