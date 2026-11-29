@@ -27,6 +27,9 @@ fi
 # xhostd renamed its variables (XHOST_* -> XHOSTD_*, 2026-10); with `set -u` the
 # old name alone made every boot fail. New name first, then the old, then PORT.
 HTTP_PORT="${XHOSTD_HTTP_PORT:-${XHOST_HTTP_PORT:-${PORT:-}}}"
+# --timeout-graceful-shutdown: finish in-flight requests for up to 20s on stop,
+# then exit, so the lifespan shutdown (leader release, pool close) still runs.
 exec python3 -m uvicorn app.main:app --host 0.0.0.0 --port "$HTTP_PORT" \
+  --timeout-graceful-shutdown 20 \
   --proxy-headers \
   --forwarded-allow-ips="127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"

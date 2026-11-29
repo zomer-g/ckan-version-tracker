@@ -328,6 +328,17 @@ def _refuse_platform_bucket_as_archive() -> None:
 # Long-lived tasks the writers start (the pass sweep loop), held so they are not
 # garbage-collected mid-run and can be cancelled at shutdown.
 _writer_tasks: set = set()
+# Fire-and-forget boot tasks. The event loop keeps only a weak reference to a
+# task, so one nobody holds can be garbage-collected mid-run; and at shutdown
+# they are cancelled rather than left running against closed pools.
+_boot_tasks: set = set()
+
+
+def _spawn(coro):
+    t = asyncio.create_task(coro)
+    _boot_tasks.add(t)
+    t.add_done_callback(_boot_tasks.discard)
+    return t
 
 
 async def _start_writers() -> None:
@@ -340,12 +351,12 @@ async def _start_writers() -> None:
     # (no-op once populated). Non-blocking so it never delays boot. See
     # app/services/cbs_neon.py.
     from app.services import cbs_neon
-    asyncio.create_task(cbs_neon.backfill_if_empty())
+    _spawn(cbs_neon.backfill_if_empty())
     # One-time auto-activation of the MMM dataset's daily incremental archive
     # mode (guarded + idempotent — no-op once active or if the catalog isn't
     # synced yet). Non-blocking so it never delays boot. See mmm_activate.py.
     from app.services import mmm_activate
-    asyncio.create_task(mmm_activate.activate_mmm_archive_if_needed())
+    _spawn(mmm_activate.activate_mmm_archive_if_needed())
     # Row validity: pass tables left by a process that died mid-load
     # (append_store.PassTracker). NOT "everything, since nothing is mid-load at
     # boot": during a deploy the old container still is (2026-10-31), so the
@@ -416,31 +427,60 @@ async def lifespan(app: FastAPI):
     # are pushed by the worker; see app/services/source_registry.py.
     from app.database import async_session
     from app.services import source_registry
-    asyncio.create_task(source_registry.warm_cache(async_session))
+    _spawn(source_registry.warm_cache(async_session))
     from app.services import ocoi_db as _ocoi_db
-    asyncio.create_task(_ocoi_db.revoke_private_from_console())
+    _spawn(_ocoi_db.revoke_private_from_console())
     from app.services import union_views
-    asyncio.create_task(union_views.ensure_views_safely())
+    _spawn(union_views.ensure_views_safely())
     # Tables moved to the cold tier (docs/history-phase4-plan.md), held in
     # memory for the /data console's note. One catalog query; never raises.
     from app.services import history_query as _hq_cold
-    asyncio.create_task(_hq_cold.refresh_cold_tables())
+    _spawn(_hq_cold.refresh_cold_tables())
     # History query engine (docs/history-phase3-plan.md): install DuckDB's httpfs
     # and postgres extensions and probe the hot side once, on a thread, without
     # holding up boot. Off by default; the engine reports "disabled" then.
     if settings.history_query_enabled:
         from app.services import history_query
-        asyncio.create_task(asyncio.to_thread(history_query.ensure_extensions))
+        _spawn(asyncio.to_thread(history_query.ensure_extensions))
     yield
-    from app.services import api_access_log
-    await api_access_log.flush()
     shutdown_scheduler()
-    for t in list(_writer_tasks):
+    for t in list(_writer_tasks) + list(_boot_tasks):
         t.cancel()
     # After the scheduler stops, so the next instance never overlaps it; and
-    # as early as possible, since that instance is waiting on it to start.
+    # before anything slow (the log flush, closing pools), since the next
+    # instance is waiting on it to start.
     await leader.release()
+    from app.services import api_access_log
+    await api_access_log.flush()
+    await _close_pools()
     logger.info("Shutting down גרסאות לעם")
+
+
+async def _close_pools() -> None:
+    """Close every connection pool so the server sees clean disconnects.
+
+    Each step is bounded and independent: a pool that hangs on close must not
+    keep the others open or hold up the exit past uvicorn's graceful window.
+    """
+    from app.database import engine
+    from app.services import append_store, ocal_db, ocoi_db
+
+    async def _pool_close(pool):
+        if pool is not None:
+            await pool.close()
+
+    steps = [
+        ("ocoi", ocoi_db.close_pool()),
+        ("ocal", ocal_db.close_pool()),
+        ("append", _pool_close(getattr(append_store, "_pool", None))),
+        ("append-ro", _pool_close(getattr(append_store, "_ro_pool", None))),
+        ("app", engine.dispose()),
+    ]
+    for name, coro in steps:
+        try:
+            await asyncio.wait_for(coro, timeout=5)
+        except Exception:  # noqa: BLE001 — shutting down; log and go on
+            logger.warning("shutdown: closing the %s pool failed", name, exc_info=True)
 
 
 app = FastAPI(
@@ -533,6 +573,17 @@ async def _security_headers(request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    # A CSP that cannot break the page: no <base> hijack, no plugins, no
+    # framing by other sites. A script-src policy needs an inventory of the
+    # inline scripts, gtag and map tile hosts first, so it is not here yet.
+    response.headers.setdefault(
+        "Content-Security-Policy", "base-uri 'self'; object-src 'none'; frame-ancestors 'self'")
+    # HSTS only where the request really arrived over HTTPS (uvicorn runs with
+    # --proxy-headers, so the scheme reflects X-Forwarded-Proto). No
+    # includeSubDomains/preload: other services under the domain are not ours
+    # to commit.
+    if request.url.scheme == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     # robots.txt lets crawlers fetch /api/ (the SPA's content comes from there,
     # and Google's renderer needs it); this keeps the JSON itself out of search
     # results. See robots() in app/api/seo.py.

@@ -1727,7 +1727,13 @@ import re as _re
 # write/DDL attempts early with a clear message.
 _SQL_STARTS_OK = _re.compile(r"^\s*(with|select)\b", _re.IGNORECASE)
 _SQL_DENY = _re.compile(
-    r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|copy|merge|call|do|vacuum|reindex)\b",
+    r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|copy|merge|call|do|vacuum|reindex"
+    # Read-only, but they reach outside the visitor's own query. Advisory locks
+    # are shared with the app and the workers' job queue on the same database
+    # (a console query holding one stalls it); set_config changes settings of
+    # a pooled server connection; the rest signal or reach other sessions.
+    r"|pg_advisory\w*|pg_try_advisory\w*|set_config|pg_notify|dblink\w*"
+    r"|pg_cancel_backend|pg_terminate_backend)\b",
     _re.IGNORECASE,
 )
 def _strip_sql_comments(s: str, *, blank_literals: bool = False) -> str:

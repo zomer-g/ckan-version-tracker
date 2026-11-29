@@ -529,6 +529,15 @@ class Settings(BaseSettings):
     llm_max_retries: int = 1
     llm_call_deadline_s: float = 45.0
 
+    # Server-side ceilings on the APP engine (app/database.py
+    # install_app_timeouts). 0 turns one off. A path that needs longer sets its
+    # own SET LOCAL statement_timeout.
+    app_statement_timeout_ms: int = 120_000
+    app_idle_in_transaction_timeout_ms: int = 600_000
+    # Boot migrations (alembic/env.py): give up on a lock instead of queueing
+    # behind the old container's transactions during a deploy overlap.
+    migration_lock_timeout_ms: int = 15_000
+
     # ── יומן לעם (Ocal) Stage-3 AI-NER (LLM entity extraction) ──
     # The legacy Ocal pipeline ran the two FREE stages (owner-link + participant
     # parse) on every auto-import, and only ran the paid LLM NER on ADMIN demand

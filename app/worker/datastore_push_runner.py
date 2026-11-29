@@ -356,6 +356,20 @@ async def cleanup_stuck_push_jobs() -> None:
             return
         for j in stale:
             age_min = int((now - (j.started_at or j.created_at)).total_seconds() / 60)
+            if (j.attempts or 0) >= MAX_ATTEMPTS:
+                # A job that keeps dying without a heartbeat (OOM-killed with
+                # the whole process, say) would otherwise be retried forever,
+                # taking the site down each time. Give up after MAX_ATTEMPTS.
+                j.status = "failed"
+                j.completed_at = now
+                j.updated_at = now
+                j.error = (
+                    f"Gave up after {j.attempts} attempts with no heartbeat for "
+                    f"{STUCK_HEARTBEAT_MINUTES}min (job age {age_min}min)"
+                )
+                logger.error("Push job %s failed for good after %d stuck attempts",
+                             j.id, j.attempts)
+                continue
             j.status = "pending"
             j.error = (
                 f"Auto-recovered after no heartbeat for "

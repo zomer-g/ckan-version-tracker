@@ -32,6 +32,7 @@ off until a data source is loaded — settings.ocal_mk_expenses_enabled) are OVE
 additions; ``owner=`` on /events and
 /calendar narrows to one owner's diaries. Admin: app/api/ocal_admin.py.
 """
+import asyncio
 import csv
 import io
 import re
@@ -622,6 +623,20 @@ async def stats(request: Request):
 _ent_cache: dict[str, tuple[list, float]] = {}
 _ENT_TTL = 5 * 60
 _ENT_ALL_TTL = 15 * 60
+# The key carries free-form dates and source lists, so without a ceiling every
+# distinct query a visitor (or crawler) makes stays in memory until restart.
+_ENT_CACHE_MAX = 500
+
+
+def _ent_cache_put(key: str, entities: list, expires: float) -> None:
+    if len(_ent_cache) >= _ENT_CACHE_MAX:
+        now = time.time()
+        for k in [k for k, (_v, exp) in _ent_cache.items() if exp <= now]:
+            _ent_cache.pop(k, None)
+        while len(_ent_cache) >= _ENT_CACHE_MAX:
+            # dicts keep insertion order: the first key is the oldest entry
+            _ent_cache.pop(next(iter(_ent_cache)))
+    _ent_cache[key] = (entities, expires)
 
 
 async def _query_entities_matview(type_filter) -> list[dict]:
@@ -698,7 +713,7 @@ async def list_entities(
     else:
         entities = await _query_entities_live(src, type, from_date, to_date)
 
-    _ent_cache[key] = (entities, time.time() + (_ENT_ALL_TTL if is_all else _ENT_TTL))
+    _ent_cache_put(key, entities, time.time() + (_ENT_ALL_TTL if is_all else _ENT_TTL))
     return Response(
         content=_json_bytes({"data": entities}),
         media_type="application/json",
@@ -1006,6 +1021,9 @@ _EXPORT_COLS = (
 )
 _HEBREW_HEADERS = ["כותרת", "תאריך", "שעת התחלה", "שעת סיום", "מיקום", "משתתפים", "מקור", "קישור לדאטסט"]
 _MAX_SOURCES_PER_BULK = 1000
+# The bulk ZIP is built in memory; a request for every diary over all time held
+# millions of rows at once. Past this it is refused with a hint to narrow it.
+_MAX_ROWS_PER_BULK = 500_000
 
 
 def _time_str(ts) -> str:
@@ -1155,9 +1173,15 @@ async def download_bulk(request: Request, body: BulkDownloadBody):
     ext = "json" if body.format == "json" else "csv"
     zip_buf = io.BytesIO()
     used: set[str] = set()
+    total_rows = 0
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for src in valid:
             rows = await _fetch_rows_for_source(str(src["id"]), body.from_date, body.to_date)
+            total_rows += len(rows)
+            if total_rows > _MAX_ROWS_PER_BULK:
+                raise HTTPException(413, (
+                    f"The selection holds more than {_MAX_ROWS_PER_BULK:,} events. "
+                    "Choose fewer diaries or a shorter date range."))
             base = _safe_name(src["name"]) or "diary"
             name = f"{base}.{ext}"
             n = 2
@@ -1165,8 +1189,9 @@ async def download_bulk(request: Request, body: BulkDownloadBody):
                 name = f"{base}_{n}.{ext}"
                 n += 1
             used.add(name)
-            data = _build_json(rows) if body.format == "json" else _build_csv(rows)
-            zf.writestr(name, data)
+            build = _build_json if body.format == "json" else _build_csv
+            data = await asyncio.to_thread(build, rows)
+            await asyncio.to_thread(zf.writestr, name, data)
 
     if len(valid) == 1:
         zip_name = f"{_safe_name(valid[0]['name']) or 'diary'}.zip"

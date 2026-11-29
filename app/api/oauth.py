@@ -148,6 +148,12 @@ async def google_callback(
 
         if not email:
             return RedirectResponse(url="/admin/login?error=no_email")
+        # The email decides who is an admin (ADMIN_EMAILS), so it must be one
+        # Google has verified. The v2 userinfo endpoint always returns
+        # verified_email; anything but True is refused, as in the MCP flow.
+        if userinfo.get("verified_email") is not True:
+            logger.warning("Google sign-in refused: unverified email")
+            return RedirectResponse(url="/admin/login?error=unverified_email")
 
         # Find or create user, then hand the SPA a ONE-TIME CODE (not the JWT)
         # in the redirect URL. The JWT never touches the query string / Referer /

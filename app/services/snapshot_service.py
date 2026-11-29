@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -10,6 +11,11 @@ from app.services.csv_parser import parse_csv
 from app.services.odata_client import odata_client
 
 logger = logging.getLogger(__name__)
+
+
+def _read_bytes(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
 
 # Formats that can be parsed as CSV and pushed to datastore
 TABULAR_FORMATS = {"csv", "tsv", "txt"}
@@ -186,8 +192,7 @@ async def create_version_snapshot(
                 # the temp file once. The size cap upstream keeps this
                 # from OOMing.
                 if content is None and file_path:
-                    with open(file_path, "rb") as fh:
-                        content = fh.read()
+                    content = await asyncio.to_thread(_read_bytes, file_path)
                 if content is None:
                     raise RuntimeError("no content or file_path provided for tabular resource")
                 result = await _push_to_datastore(
@@ -288,7 +293,7 @@ async def _push_to_datastore(
     fmt = (resource.get("format", "") or "CSV").upper()
 
     logger.info("Parsing CSV for datastore: %s (%d bytes)", name, len(content))
-    fields, records = parse_csv(content)
+    fields, records = await asyncio.to_thread(parse_csv, content)
 
     if not records:
         logger.warning("No records parsed from %s — uploading as file instead", name)

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from urllib.parse import quote
 
@@ -529,6 +530,9 @@ async def download_resource(
 # a time; the archive itself is never buffered.
 ZIP_MAX_FILES = 200
 ZIP_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB of source bytes
+# One member is read whole into memory before it is compressed; past this it is
+# left out (with a line in _errors.txt) rather than risk the process.
+ZIP_MAX_FILE_BYTES = 300 * 1024 * 1024
 _ZIP_SLOTS = 2
 _zip_in_flight = 0
 
@@ -585,6 +589,28 @@ def _zip_safe(name: str, fallback: str) -> str:
     return (out or fallback)[:120]
 
 
+class _TooBig(Exception):
+    def __init__(self, size: int):
+        super().__init__(
+            f"{size} bytes, over the {ZIP_MAX_FILE_BYTES}-byte per-file cap; "
+            "download it on its own from the version page")
+
+
+async def _get_capped(client, url: str, cap: int) -> bytes:
+    """GET ``url`` into memory, refusing a body larger than ``cap`` bytes."""
+    async with client.stream("GET", url) as resp:
+        resp.raise_for_status()
+        declared = resp.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > cap:
+            raise _TooBig(int(declared))
+        buf = bytearray()
+        async for chunk in resp.aiter_bytes():
+            buf += chunk
+            if len(buf) > cap:
+                raise _TooBig(len(buf))
+        return bytes(buf)
+
+
 async def _version_zip_stream(entries: list[dict], odata_pkg, slot_held: bool):
     """Stream a ZIP of a version's files, one member at a time.
 
@@ -620,16 +646,18 @@ async def _version_zip_stream(entries: list[dict], odata_pkg, slot_held: bool):
                     if e["stored"]:
                         # Straight from the object store: no HTTP hop, and no
                         # presigned URL that could expire mid-archive.
+                        size = await storage_client.object_size(e["value"])
+                        if size and size > ZIP_MAX_FILE_BYTES:
+                            raise _TooBig(size)
                         data = await storage_client.get_object_bytes(e["value"])
                         if data is None:
                             raise FileNotFoundError("object missing from storage")
                     else:
                         url = (settings.odata_url + "/dataset/" + str(odata_pkg)
                                + "/resource/" + str(e["value"]) + "/download")
-                        resp = await client.get(url)
-                        resp.raise_for_status()
-                        data = resp.content
-                    zf.writestr(name, data)
+                        data = await _get_capped(client, url, ZIP_MAX_FILE_BYTES)
+                    # Deflate runs in a thread: on the loop it froze every route.
+                    await asyncio.to_thread(zf.writestr, name, data)
                     total += len(data)
                     src = "storage" if e["stored"] else "odata"
                     manifest.write('"%s","%s",%d,%s\r\n' % (name, e["key"], len(data), src))
@@ -801,6 +829,8 @@ async def diff_versions(
     if not ds_result.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Dataset not found")
 
+    # Two outbound fetches follow; don't hold the pooled connection for them.
+    await release_connection(db)
     try:
         from app.services.snapshot_service import fetch_metadata_from_odata
         meta1 = await fetch_metadata_from_odata(v1.odata_metadata_resource_id)

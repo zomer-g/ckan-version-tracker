@@ -53,6 +53,30 @@ def do_run_migrations(connection):
         context.run_migrations()
 
 
+def _install_lock_timeout(sync_engine, url: str) -> None:
+    """Give up on a lock instead of queueing for it.
+
+    Migrations run at boot while the previous container is still serving. An
+    ALTER that waits for a lock also blocks every later query on that table
+    behind it, so the old container froze and the new one missed the 120-second
+    boot window. With a lock_timeout the migration fails fast, the deploy fails,
+    and the old container keeps serving; retry the deploy, or run the migration
+    by hand in a quiet moment. SET LOCAL, so it holds behind a transaction-mode
+    pooler too. MIGRATION_LOCK_TIMEOUT_MS=0 turns it off.
+    """
+    from sqlalchemy import event
+
+    from app.config import settings
+
+    ms = int(settings.migration_lock_timeout_ms)
+    if ms <= 0 or not url.startswith("postgresql"):
+        return
+
+    @event.listens_for(sync_engine, "begin")
+    def _lock_timeout(conn):
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {ms}")
+
+
 async def run_async_migrations() -> None:
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
@@ -61,6 +85,7 @@ async def run_async_migrations() -> None:
         connect_args=connect_args,
     )
     install_app_search_path(connectable.sync_engine, raw_url)
+    _install_lock_timeout(connectable.sync_engine, raw_url)
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await connectable.dispose()
