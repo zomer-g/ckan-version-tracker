@@ -130,6 +130,39 @@ TOOLS: list[dict] = [
             "required": ["table"],
         },
     },
+    {
+        "name": "search_engagements",
+        "description": (
+            "חיפוש בדוחות ההתקשרויות של משרדי הממשלה (דוחות רבעוניים מתוך 'מאגר התשובות' ב-gov.il), "
+            "מאוחדים לטבלה אחת public.over_engagements. כל שורה = שורת התקשרות בדוח: הספק ומספר ה-ח\"פ שלו, "
+            "מטרת ההתקשרות, ערך ההזמנה והמטבע, אופן הרכישה וסיבת הפטור, המשרד המפרסם ותקופת הדוח — "
+            "ולכל שורה קישור לקובץ האקסל המקורי ב-gov.il ולגרסה ב-גרסאות לעם, ומספר השורה בגיליון. "
+            "הדוחות מצטברים — אותה התקשרות חוזרת בכל רבעון עד שנסגרה — ולכן כברירת מחדל כל התקשרות "
+            "מוחזרת פעם אחת, מהדוח האחרון שבו היא מופיעה (appearances = בכמה דוחות הופיעה). "
+            "history=true מחזיר את כל ההופעות. "
+            "תשלומים לעורכי דין של הסנגוריה הציבורית והסיוע המשפטי נמצאים בטבלה public.over_lawyer_payments. "
+            "לשאילתות SQL חופשיות: הטבלה זמינה גם בקונסולת /data."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string", "description": "טקסט חופשי (ספק, מטרה, משרד…); כל מילה חייבת להופיע"},
+                "supplier": {"type": "string", "description": "שם ספק (חלקי)"},
+                "supplier_id": {"type": "string", "description": "ח\"פ / ת\"ז של הספק (מדויק)"},
+                "publisher": {"type": "string", "description": "המשרד / הגוף המפרסם (חלקי)"},
+                "exempt": {"type": "boolean", "description": "רק התקשרויות בפטור ממכרז"},
+                "year_from": {"type": "integer", "description": "שנת הדוח, מ-"},
+                "year_to": {"type": "integer", "description": "שנת הדוח, עד"},
+                "min_value": {"type": "number", "description": "ערך הזמנה מינימלי"},
+                "history": {"type": "boolean", "default": False,
+                            "description": "כל ההופעות בכל הדוחות, לא רק מהדוח האחרון"},
+                "sort": {"type": "string", "enum": ["value_desc", "value_asc", "date_desc", "date_asc", "period_desc"],
+                         "default": "value_desc"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+            },
+        },
+    },
 ]
 
 
@@ -383,6 +416,33 @@ async def _tool_get_table_profile(request, db, user, a) -> tuple[dict, int]:
     return prof, 1
 
 
+async def _tool_search_engagements(request, db, user, a) -> tuple[dict, int]:
+    from app.services import append_store, engagements
+    if not append_store.is_configured() or not await engagements.is_ready():
+        return {"error": "דוחות ההתקשרויות עדיין לא נטענו", "items": []}, 0
+    f = {k: a.get(k) for k in ("q", "supplier", "supplier_id", "publisher", "exempt",
+                                "year_from", "year_to", "min_value", "history")
+         if a.get(k) not in (None, "")}
+    if f.get("history") is not True:
+        f.pop("history", None)
+    for k in ("year_from", "year_to"):
+        if k in f:
+            try:
+                f[k] = int(f[k])
+            except (TypeError, ValueError):
+                f.pop(k)
+    if f.get("exempt") is not True:
+        f.pop("exempt", None)
+    res = await engagements.search(
+        f, limit=min(int(a.get("limit") or 20), 50),
+        offset=min(max(int(a.get("offset") or 0), 0), MAX_OFFSET),
+        sort=a.get("sort") or "value_desc")
+    items = [{**r, "page_url": f"{engagements.PAGE_URL}?row={r['id']}"} for r in res["rows"]]
+    return {"items": items, "total": res["total"], "total_capped": res["total_capped"],
+            "table": f"public.{engagements.ROWS_TABLE}", "dataset_url": engagements.VERSIONS_URL,
+            "caveats": engagements.CAVEATS, "source": "over.org.il"}, len(items)
+
+
 _IMPL = {
     "search_datasets": _tool_search_datasets,
     "get_dataset": _tool_get_dataset,
@@ -391,6 +451,7 @@ _IMPL = {
     "list_tags": _tool_list_tags,
     "get_stats": _tool_get_stats,
     "get_table_profile": _tool_get_table_profile,
+    "search_engagements": _tool_search_engagements,
 }
 
 

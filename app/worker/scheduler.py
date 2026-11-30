@@ -168,6 +168,33 @@ async def init_scheduler() -> None:
         replace_existing=True,
     )
 
+    # דוחות התקשרויות (app/services/engagements.py): the reports' Excel files,
+    # unified into public.over_engagements. Hourly, but a tick is one catalog
+    # read unless the dataset has a version that is not fully loaded yet; then
+    # only files with an unseen hash are parsed, 400 per tick at most so the
+    # first load is spread over a few hours instead of one long one.
+    async def engagements_job() -> None:
+        if not settings.append_database_url:
+            return
+        try:
+            from app.services import engagements
+            async with async_session() as db:
+                out = await engagements.load(db, limit=400)
+            if out.get("parsed") or not out.get("ok"):
+                logger.info("engagements tick: %s",
+                            {k: v for k, v in out.items() if k != "unmatched_members"})
+        except Exception:  # noqa: BLE001
+            logger.exception("engagements scheduled load failed")
+
+    scheduler.add_job(
+        engagements_job,
+        trigger=IntervalTrigger(minutes=60),
+        id="engagements_load",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=3600,
+    )
+
     # Table profiles (/data's per-table "ID card"): a sweep for tables with no
     # profile or a changed shape, 100 a run. The per-push hook profiles a
     # dataset as its version lands; this is the backstop and the backfill.

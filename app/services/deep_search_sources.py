@@ -351,6 +351,45 @@ def _n_cbs(r: dict) -> Card | None:
     )
 
 
+def _money(v, currency) -> str | None:
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    cur = (currency or "").strip().upper()
+    sym = {"ILS": "₪", "USD": "$", "EUR": "€"}.get(cur)
+    amount = f"{n:,.0f}"
+    return f"{sym}{amount}" if sym else (f"{amount} {cur}" if cur else amount)
+
+
+def _n_engagement(r: dict) -> Card | None:
+    """One row of a דוח התקשרויות. The heading is what was bought and from whom
+    — the question a reader brings — and the card links to the row's page on
+    OVER, which itself links to the Excel file on gov.il and the version."""
+    supplier = first_of(r, "supplier_name")
+    purpose = first_of(r, "purpose", "budget_item_desc")
+    if not (supplier or purpose):
+        return None
+    title = join_parts(purpose, supplier, sep=" — ") if purpose and supplier else (purpose or supplier)
+    period = None
+    if r.get("report_year"):
+        period = (f"רבעון {r['report_quarter']} {r['report_year']}" if r.get("report_quarter")
+                  else str(r["report_year"]))
+    return Card(
+        title=truncate(title, 160),
+        snippet=join_parts(r.get("publisher"), r.get("procurement_method"),
+                           r.get("exemption_reason"),
+                           f"ח\"פ {r['supplier_id']}" if r.get("supplier_id") else None),
+        url=r.get("page_url") or r.get("source_url"),
+        date=iso_date(r.get("order_date")),
+        badges=tuple(b for b in (
+            _money(r.get("order_value"), r.get("currency")),
+            f"הדוח האחרון: {period}" if period and (r.get("appearances") or 1) > 1 else period,
+            f"ב-{r['appearances']} דוחות" if (r.get("appearances") or 1) > 1 else None,
+        ) if b),
+    )
+
+
 def _n_odata(r: dict) -> Card | None:
     """One מידע לעם dataset.
 
@@ -1032,6 +1071,25 @@ SOURCES: tuple[Source, ...] = (
             **({"organization": f["organization"]} if f.get("organization") else {}),
         },
         normalize=_n_odata,
+    ),
+    Source(
+        id="engagements", name="דוחות התקשרויות", color="#7A3E00",
+        attribution={"text": "נתונים מעובדים: דוחות ההתקשרויות הרבעוניים של משרדי הממשלה "
+                             "(מאגר התשובות ב-gov.il), מאוחדים לטבלה אחת. כל שורה מקושרת "
+                             "לקובץ האקסל המקורי ולגרסה בגרסאות לעם.",
+                     "href": "https://www.over.org.il/projects/engagements"},
+        local="over", tool="search_engagements", results_path="items",
+        hint="מי קיבל כסף ממשרדי הממשלה, על מה, ובאיזה הליך",
+        filters=YEAR_RANGE + (Filter("publisher", "משרד מפרסם"),
+                              Filter("exempt", "רק בפטור ממכרז", "select", (
+                                  {"value": "", "label": "הכול"},
+                                  {"value": "1", "label": "רק בפטור"}))),
+        build_args=lambda q, limit, f: {
+            "q": q, "limit": limit, "sort": "value_desc", **year_args(f),
+            **({"publisher": f["publisher"]} if f.get("publisher") else {}),
+            **({"exempt": True} if f.get("exempt") else {}),
+        },
+        normalize=_n_engagement,
     ),
     Source(
         id="entities", name="תאגידים", color="#003647",

@@ -112,6 +112,11 @@ _STATIC: dict[str, PageMeta] = {
         description='פריטים בשכבות GovMap שנמצאים מחוץ לגבולות ישראל, איו"ש והמרחב הימי: לפי גוף מפרסם ושכבה, עם רשימה מלאה של הפריטים להורדה.',
         canonical_path="/projects/abroad",
     ),
+    "/projects/engagements": PageMeta(
+        title="דוחות התקשרויות — משרדי הממשלה בטבלה אחת",
+        description="דוחות ההתקשרויות הרבעוניים של משרדי הממשלה, מאוחדים מאלפי קובצי אקסל: ספק, מטרה, סכום, אופן רכישה ופטור ממכרז — עם קישור לקובץ המקורי.",
+        canonical_path="/projects/engagements",
+    ),
     "/projects/1933/request": PageMeta(
         title="פרויקט 1933 — הבקשה הרוחבית",
         description="בקשת חופש מידע של עמותת הצלחה לכל משרדי הממשלה: מה עשיתם כדי ליישם את החלטה 1933? התשובות, משרד אחר משרד.",
@@ -235,7 +240,7 @@ _SPA_ROUTES = tuple(re.compile(p) for p in (
     r"^/cbs/feedback$",
     r"^/data/(explore|guide|normalize)$",
     r"^/knesset/guide$",
-    r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|1933)$",
+    r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|engagements|1933)$",
     r"^/projects/1933/(decision|request)$",
     r"^/rationale/[^/]+$",
     r"^/admin(/.*)?$",

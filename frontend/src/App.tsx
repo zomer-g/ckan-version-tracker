@@ -36,6 +36,7 @@ const NadlanPage = lazyPage(() => import("./pages/NadlanPage"));
 const DealsPage = lazyPage(() => import("./pages/DealsPage"));
 const PricesPage = lazyPage(() => import("./pages/PricesPage"));
 const QuestionsPage = lazyPage(() => import("./pages/QuestionsPage"));
+const EngagementsPage = lazyPage(() => import("./pages/EngagementsPage"));
 const OrganizationsPage = lazyPage(() => import("./pages/OrganizationsPage"));
 const OrganizationDetailPage = lazyPage(() => import("./pages/OrganizationDetailPage"));
 const TagsPage = lazyPage(() => import("./pages/TagsPage"));
@@ -184,6 +185,7 @@ export default function App() {
               /projects/nadlan and were never property lookups. */}
           <Route path="/projects/deals" element={<DealsPage />} />
           <Route path="/projects/prices" element={<PricesPage />} />
+          <Route path="/projects/engagements" element={<EngagementsPage />} />
           {/* פרויקט 1933: three tabs (components/Project1933Layout.tsx). The
               rationale and the decision-1933 analysis used to live at
               /rationale and /rationale/1933; those addresses redirect here. */}
