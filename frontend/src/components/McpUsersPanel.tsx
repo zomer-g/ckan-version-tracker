@@ -13,7 +13,7 @@ const MCP_URL =
 const SERVER_LABELS: Record<string, string> = {
   over: "גרסאות לעם", cbs: "למ\"ס", knesset: "כנסת", ocal: "יומן לעם",
   ocoi: "ניגוד עניינים", odata: "מידע לעם", data: "SQL", elections: "מימון בחירות",
-  nadlan: "נדל\"ן לעם", deals: "עסקאות נדל\"ן", deep_search: "חיפוש עומק",
+  nadlan: "נדל\"ן לעם", deals: "עסקאות נדל\"ן", deep_search: "חיפוש עומק", questions: "שאלות לעם",
 };
 const serverLabel = (s: string | null) => (s ? SERVER_LABELS[s] ?? s : "לא ידוע");
 

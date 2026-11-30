@@ -42,6 +42,7 @@ from app.mcp.config import (
     knesset_mcp_url,
     ocal_mcp_url,
     odata_mcp_url,
+    questions_mcp_url,
     sql_mcp_url,
     mcp_jwt_secret,
     mcp_url,
@@ -212,6 +213,17 @@ def deals_protected_resource_metadata(request: Request) -> JSONResponse:
         "authorization_servers": [mcp_url(request)],
         "bearer_methods_supported": ["header"],
         "resource_documentation": f"{base_url(request)}/projects/deals",
+        "scopes_supported": ["mcp"],
+    })
+
+
+def questions_protected_resource_metadata(request: Request) -> JSONResponse:
+    """RFC 9728 metadata for the שאלות לעם MCP. Same authorization server."""
+    return JSONResponse({
+        "resource": questions_mcp_url(request),
+        "authorization_servers": [mcp_url(request)],
+        "bearer_methods_supported": ["header"],
+        "resource_documentation": f"{base_url(request)}/projects/questions",
         "scopes_supported": ["mcp"],
     })
 

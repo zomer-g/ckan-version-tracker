@@ -129,18 +129,48 @@ def year_args(f: dict) -> dict:
 
 # ── types ───────────────────────────────────────────────────────────────────
 
+# The value format each filter type accepts — published by /sources so an API
+# or MCP caller can build a valid request without reading this file, and
+# enforced by deep_search_filters.validate_value.
+FILTER_FORMATS = {
+    "text": "free text, up to 100 characters",
+    "date": "YYYY-MM-DD",
+    "number": "integer",
+    "select": "one of options[].value",
+}
+
+
 @dataclass(frozen=True)
 class Filter:
-    """One user-facing control, declared by the backend and rendered generically."""
+    """One user-facing control, declared by the backend and rendered generically.
+
+    ``strict`` applies to selects only: True means the value MUST be one of
+    ``options``; False means the options are a suggestion list and any value of
+    the same shape is accepted (the מידע לעם publisher list is read from the
+    live catalog, so a static list here can never be complete).
+    """
     id: str
     label: str
     type: str = "text"                       # text | date | number | select
     options: tuple[dict, ...] = ()           # [{"value","label"}] for select
+    strict: bool = True
+    help: str = ""
 
-    def as_dict(self) -> dict:
-        d = {"id": self.id, "label": self.label, "type": self.type}
+    def as_dict(self, source_id: str | None = None) -> dict:
+        d = {"id": self.id, "label": self.label, "type": self.type,
+             "format": FILTER_FORMATS.get(self.type, ""),
+             "param": f"f_{self.id}"}
+        if source_id:
+            # The namespaced spelling — needed when one request names several
+            # sources that declare the same filter id with different meanings
+            # (``dataset`` is a registry on תאגידים and a report type on מבקר).
+            d["scoped_param"] = f"f_{source_id}.{self.id}"
         if self.options:
             d["options"] = [dict(o) for o in self.options]
+        if self.type == "select":
+            d["strict"] = self.strict
+        if self.help:
+            d["help"] = self.help
         return d
 
 
@@ -286,7 +316,8 @@ class Source:
             "attribution": dict(self.attribution), "server": self.server,
             "local": self.local, "public": self.public, "configured": configured,
             "external": self.external, "hint": self.hint,
-            "filters": [f.as_dict() for f in self.filters] or None,
+            "native_operators": self.native_operators,
+            "filters": [f.as_dict(self.id) for f in self.filters] or None,
         }
 
 
@@ -821,7 +852,8 @@ ODATA_ORGS: tuple[dict, ...] = (
 
 ODATA_ORG_FILTER = Filter("organization", "גוף מפרסם", "select", tuple(
     [{"value": "", "label": "כל הגופים"}] + [dict(o) for o in ODATA_ORGS]
-))
+), strict=False, help="מזהה (slug) של הגוף המפרסם. /sources ממלא את הרשימה "
+                      "המלאה מהקטלוג החי; ערך שאינו ברשימה מתקבל אף הוא.")
 
 OBUDGET_FILTER = Filter("dataset", "מאגר", "select", tuple(
     [{"value": "", "label": "כל המאגרים"}]
@@ -873,7 +905,7 @@ SOURCES: tuple[Source, ...] = (
         id="datasets", name="מאגרי מידע במעקב", color="#044E66",
         attribution=_OVER_ATTR, local="over", tool="search_datasets",
         results_path="items", hint="מאגרים שגרסאות לעם עוקבת אחריהם",
-        filters=(SOURCE_TYPE, Filter("tag", "תגית")),
+        filters=(SOURCE_TYPE, Filter("tag", "תגית", help="שם תגית מדויק (ללא תלות ברישיות), למשל: כנסת 25")),
         build_args=lambda q, limit, f: {
             "query": q, "limit": limit,
             **({"source_type": f["source_type"]} if f.get("source_type") else {}),
@@ -887,7 +919,13 @@ SOURCES: tuple[Source, ...] = (
                      "href": "https://www.over.org.il/data"},
         local="sql", tool="list_tables", results_path="tables",
         hint="טבלאות שאפשר לתשאל ב-/data",
-        filters=(Filter("schema", "סכימה"), SOURCE_TYPE),
+        filters=(Filter("schema", "סכימה", "select", (
+            {"value": "", "label": "כל הסכימות"},
+            {"value": "public", "label": "public — מאגרים במעקב"},
+            {"value": "knesset", "label": "knesset — מראת הכנסת"},
+            {"value": "idx", "label": "idx — אינדקסי אוספים"},
+            {"value": "odata", "label": "odata — מידע לעם"},
+            {"value": "ocal", "label": "ocal — יומן לעם"})), SOURCE_TYPE),
         build_args=lambda q, limit, f: {
             "q": q, "limit": limit,
             **({"schema": f["schema"]} if f.get("schema") else {}),
@@ -901,7 +939,7 @@ SOURCES: tuple[Source, ...] = (
                      "href": "https://www.over.org.il/cbs"},
         local="cbs", tool="search", results_path="items",
         hint="פרסומים ולוחות של הלשכה המרכזית לסטטיסטיקה",
-        filters=YEAR_RANGE + (Filter("file_type", "סוג קובץ"),),
+        filters=YEAR_RANGE + (Filter("file_type", "סוג קובץ", help="סיומת קובץ, למשל xlsx או pdf"),),
         build_args=lambda q, limit, f: {
             "q": q, "limit": limit, **year_args(f),
             **({"file_type": f["file_type"]} if f.get("file_type") else {}),
@@ -914,7 +952,7 @@ SOURCES: tuple[Source, ...] = (
                      "href": "https://www.over.org.il/knesset"},
         local="knesset", tool="search_protocols", results_path="items",
         hint="ישיבות ועדה — מטא-דאטה וקישור לקובץ",
-        filters=(Filter("knesset_num", "מספר כנסת", "number"),) + DATE_RANGE,
+        filters=(Filter("knesset_num", "מספר כנסת", "number", help="למשל 25"),) + DATE_RANGE,
         build_args=lambda q, limit, f: {
             "q": q, "limit": limit, **date_args(f),
             **({"knesset_num": int(f["knesset_num"])} if str(f.get("knesset_num") or "").isdigit() else {}),
@@ -927,7 +965,7 @@ SOURCES: tuple[Source, ...] = (
                      "href": "https://www.over.org.il/knesset?tab=mmm"},
         local="knesset", tool="search_mmm", results_path="items",
         hint="מחקרי מרכז המחקר והמידע של הכנסת",
-        filters=YEAR_RANGE + (Filter("author", "מחבר"), Filter("doc_type", "סוג מסמך")),
+        filters=YEAR_RANGE + (Filter("author", "מחבר", help="שם מחבר או מאשר (חלקי)"), Filter("doc_type", "סוג מסמך", help="למשל: מסמך רקע")),
         build_args=lambda q, limit, f: {
             "q": q, "limit": limit, **year_args(f),
             **({"author": f["author"]} if f.get("author") else {}),
@@ -941,7 +979,7 @@ SOURCES: tuple[Source, ...] = (
                      "href": "https://www.over.org.il/projects/ocal"},
         local="ocal", tool="search_events", results_path="events",
         hint="פגישות מיומני נבחרי ציבור",
-        filters=DATE_RANGE + (Filter("location", "מיקום"), Filter("participants", "משתתפים")),
+        filters=DATE_RANGE + (Filter("location", "מיקום", help="מקום הפגישה (חלקי)"), Filter("participants", "משתתפים", help="שם משתתף (חלקי)")),
         build_args=lambda q, limit, f: {
             "q": q, "limit": limit, **date_args(f, "from_date", "to_date"),
             **({"location": f["location"]} if f.get("location") else {}),
@@ -1080,7 +1118,7 @@ SOURCES: tuple[Source, ...] = (
                      "href": "https://www.over.org.il/projects/engagements"},
         local="over", tool="search_engagements", results_path="items",
         hint="מי קיבל כסף ממשרדי הממשלה, על מה, ובאיזה הליך",
-        filters=YEAR_RANGE + (Filter("publisher", "משרד מפרסם"),
+        filters=YEAR_RANGE + (Filter("publisher", "משרד מפרסם", help="שם המשרד המפרסם (חלקי), למשל: משרד הבריאות"),
                               Filter("exempt", "רק בפטור ממכרז", "select", (
                                   {"value": "", "label": "הכול"},
                                   {"value": "1", "label": "רק בפטור"}))),

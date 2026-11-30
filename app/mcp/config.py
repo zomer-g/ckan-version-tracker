@@ -53,6 +53,10 @@ NADLAN_MCP_PREFIX = "/nadlan/mcp"
 # the MARKET ("where did prices move") rather than about one address, and they
 # are answered by aggregates that must be medians over a stated deal type.
 DEALS_MCP_PREFIX = "/deals/mcp"
+# Dedicated שאלות לעם MCP: the cross-source deep search as tools. One query
+# fanned out to every corpus the /projects/questions page reaches, with the
+# same per-source filters, operators and highlighting as its public API.
+QUESTIONS_MCP_PREFIX = "/questions/mcp"
 MCP_JWT_AUDIENCE = "over-mcp"
 MCP_ACCESS_TOKEN_TTL_SECONDS = 60 * 60          # 1 hour
 MCP_REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
@@ -207,6 +211,17 @@ def deals_resource_metadata_url(request: Request) -> str:
     """RFC 9728 location of the deals resource's protected-resource metadata:
     /.well-known/oauth-protected-resource/deals/mcp at the ROOT host."""
     return f"{base_url(request)}/.well-known/oauth-protected-resource{DEALS_MCP_PREFIX}"
+
+
+def questions_mcp_url(request: Request, path: str = "") -> str:
+    """The שאלות לעם MCP resource URL, e.g. https://www.over.org.il/questions/mcp."""
+    return f"{base_url(request)}{QUESTIONS_MCP_PREFIX}{path}"
+
+
+def questions_resource_metadata_url(request: Request) -> str:
+    """RFC 9728 location of the questions resource's protected-resource metadata:
+    /.well-known/oauth-protected-resource/questions/mcp at the ROOT host."""
+    return f"{base_url(request)}/.well-known/oauth-protected-resource{QUESTIONS_MCP_PREFIX}"
 
 
 def google_callback_url(request: Request) -> str:

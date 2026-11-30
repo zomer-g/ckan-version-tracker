@@ -47,7 +47,8 @@ _QUIET_EXACT = ("/api/worker", "/api/admin")
 # The MCP servers, by their route prefixes (app/mcp/*_routes.py). An exact list,
 # so an arbitrary "/whatever/mcp" path is not logged as MCP traffic.
 MCP_PREFIXES = ("/mcp", "/cbs/mcp", "/knesset/mcp", "/ocal/mcp", "/ocoi/mcp", "/odata/mcp",
-                "/elections/mcp", "/prices/mcp", "/data/mcp", "/nadlan/mcp", "/deals/mcp")
+                "/elections/mcp", "/prices/mcp", "/data/mcp", "/nadlan/mcp", "/deals/mcp",
+                "/questions/mcp")
 
 
 def should_log(method: str, path: str) -> bool:

@@ -998,6 +998,16 @@ from app.mcp.deals_routes import deals_mcp_router, deals_mcp_wellknown_router
 app.include_router(deals_mcp_wellknown_router)
 app.include_router(deals_mcp_router)
 
+# Dedicated שאלות לעם MCP at /questions/mcp (same OAuth server + api_users gate):
+# the cross-source deep search of /projects/questions as tools, over the same
+# catalog()/run_search() core as /api/deep-search. Registered before the SPA
+# fallback so /questions/mcp isn't swallowed by React.
+from app.mcp.questions_routes import (
+    questions_mcp_router, questions_mcp_wellknown_router,
+)
+app.include_router(questions_mcp_wellknown_router)
+app.include_router(questions_mcp_router)
+
 # Short links for shared /data console views: /s/<slug>. Registered before the
 # SPA fallback so the path resolves here rather than being swallowed as a React
 # route. This handler stays deliberately dumb — it does not touch the DB, it

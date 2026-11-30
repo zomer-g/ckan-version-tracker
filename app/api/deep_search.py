@@ -3,16 +3,22 @@
 Two endpoints:
 
 * ``GET /api/deep-search/sources`` — the registry: what can be searched, which
-  filters each corpus offers, and whether it is configured. The page calls this
-  first to draw its source chips.
+  filters each corpus offers (with type, format and allowed values), whether it
+  is configured, and a ``usage`` block (operators, limits, highlighting). The
+  page calls this first to draw its source chips.
 * ``GET /api/deep-search/search`` — run one query. The page issues ONE request
   per source (so each column paints the moment it lands, without SSE, which
   this app has nowhere), but the endpoint accepts any subset via ``sources``.
 
-Per-source filters arrive with an ``f_`` prefix — ``?f_source_type=ckan``.
-They are flat rather than namespaced per source, which is safe precisely
-BECAUSE the page sends one source per request; keep that invariant if you ever
-change the client.
+Per-source filters arrive with an ``f_`` prefix. ``?f_source_type=ckan`` goes to
+every chosen source that declares ``source_type`` (what the page sends: one
+source per request). ``?f_entities.dataset=…`` is the scoped spelling, for a
+request naming several sources whose filters share an id. Both are validated
+(deep_search_filters): an undeclared filter or a malformed value is a 400 that
+names what is allowed, never a silently unfiltered answer.
+
+The MCP server at /questions/mcp (app/mcp/questions_server.py) calls
+``catalog()`` and ``run_search()`` below, so the API and the MCP cannot drift.
 
 NOTE: no ``from __future__ import annotations`` — with the slowapi
 ``@limiter.limit`` wrapper it stringifies the endpoint hints and FastAPI then
@@ -24,13 +30,21 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.config import settings
 from app.rate_limit import limiter
-from app.services import deep_search, deep_search_sources
+from app.services import deep_search, deep_search_filters, deep_search_sources
+from app.services import deep_search_query as dsq
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/deep-search", tags=["deep-search"])
 
 MAX_QUERY_CHARS = 200
+DEFAULT_LIMIT = 15
+
+
+class SearchRequestError(ValueError):
+    """The request itself is wrong (blank query, unknown source, bad filter).
+    The message is user-facing Hebrew; the API maps it to 400, the MCP to an
+    error result."""
 
 
 def _require_enabled() -> None:
@@ -38,28 +52,60 @@ def _require_enabled() -> None:
         raise HTTPException(status_code=503, detail="החיפוש הרוחבי מושבת בשרת")
 
 
-def _parse_filters(request: Request) -> dict:
-    """Pull the ``f_<id>`` query params into a plain {id: value} dict."""
+def usage_notes() -> dict:
+    """How to call the search — published by /sources and by the MCP's
+    list_sources, so a client can discover every knob without the docs."""
     return {
-        k[2:]: v
-        for k, v in request.query_params.items()
-        if k.startswith("f_") and v is not None and str(v).strip() != ""
+        "query": {
+            "max_chars": MAX_QUERY_CHARS,
+            "operators": {
+                '"ביטוי מדויק"': "מירכאות: הביטוי כרצף",
+                "-מילה": "מינוס בתחילת מילה: החרגה",
+                "א OR ב": "OR באותיות גדולות: אחת מהשתיים",
+                "כמה מילים": "בלי אופרטור: כל המילים (AND)",
+            },
+            "operators_note": (
+                "מקור עם native_operators=true מפרסר את האופרטורים בעצמו ומחפש "
+                "בגוף המסמך. בשאר המקורות האופרטורים נאכפים על הכותרת והקטע "
+                "שמוצגים בתוצאה, ולכן total שם הוא מספר התוצאות ששרדו את הסינון."),
+        },
+        "limit": {"default": DEFAULT_LIMIT, "max": int(settings.deep_search_max_limit),
+                  "per": "source"},
+        "paging": ("אין עימוד: כל מקור מחזיר עד limit תוצאות מדורגות. "
+                   "לחיפוש ממוקד יותר צמצמו את השאילתה או הוסיפו מסננים."),
+        "filters": {
+            "flat": "f_<filter_id>=value: לכל מקור שנבחר ומצהיר על המסנן",
+            "scoped": "f_<source_id>.<filter_id>=value: למקור אחד בלבד, גובר על flat",
+            "validation": ("מסנן שאף מקור שנבחר אינו מצהיר עליו, או ערך שאינו "
+                           "בפורמט של המסנן (format / options), מחזיר 400."),
+        },
+        "highlight": {
+            "markers": [dsq.MARK_OPEN, dsq.MARK_CLOSE],
+            "note": "ההתאמה בכותרת ובקטע מוקפת ב-«…». highlight=false מסיר את הסימון.",
+        },
+        "merge": ("merge=true מוסיף רשימה אחת merged: סבב לפי סדר המקורות "
+                  "(תוצאה 1 מכל מקור, אחר כך 2...). זה אינו דירוג רלוונטיות בין מקורות."),
+        "total": ("total=null אינו אפס: הספירה לא בוצעה. מספר התוצאות שהוחזרו "
+                  "הוא אורך results."),
     }
+
+
+async def catalog() -> dict:
+    """The /sources payload. Only a ``configured`` boolean is exposed — never a
+    token value."""
+    out = [s.as_dict(configured=deep_search.is_configured(s))
+           for s in deep_search_sources.active_sources()]
+    await _describe_full_text_sources(out)
+    await _list_odata_publishers(out)
+    return {"sources": out, "usage": usage_notes()}
 
 
 @router.get("/sources")
 @limiter.limit("60/minute")
 async def list_sources(request: Request):
-    """The registry the page renders its chips and filter boxes from.
-
-    Only a ``configured`` boolean is exposed — never a token value.
-    """
+    """The registry the page renders its chips and filter boxes from."""
     _require_enabled()
-    out = [s.as_dict(configured=deep_search.is_configured(s))
-           for s in deep_search_sources.active_sources()]
-    await _describe_full_text_sources(out)
-    await _list_odata_publishers(out)
-    return {"sources": out}
+    return await catalog()
 
 
 async def _list_odata_publishers(sources: list[dict]) -> None:
@@ -128,31 +174,92 @@ async def _describe_full_text_sources(sources: list[dict]) -> None:
                                 if f["id"] not in ("date_from", "date_to")] or None
 
 
+def _strip_marks(text):
+    if not isinstance(text, str):
+        return text
+    return text.replace(dsq.MARK_OPEN, "").replace(dsq.MARK_CLOSE, "")
+
+
+def merge_interleaved(columns: list[dict]) -> list[dict]:
+    """The page's לאורך view: round-robin across columns in request order. The
+    same rule as mergeInterleaved in DeepSearchResults.tsx — NOT a relevance
+    score across sources (none exists)."""
+    lists = [(c["id"], c.get("results") or []) for c in columns]
+    longest = max((len(r) for _, r in lists), default=0)
+    out = []
+    for i in range(longest):
+        for sid, rows in lists:
+            if i < len(rows):
+                out.append({"source": sid, **rows[i]})
+    return out
+
+
+async def run_search(request, q: str, source_ids: list[str] | None, limit,
+                     flat: dict | None = None, scoped: dict | None = None, *,
+                     highlight: bool = True, merge: bool = False) -> dict:
+    """One validated search — the single path behind the API and the MCP.
+
+    Raises SearchRequestError for anything the caller got wrong; source
+    failures never raise (they become that column's ``error``).
+    """
+    query = (q or "").strip()
+    if not query:
+        raise SearchRequestError("חסר טקסט לחיפוש")
+    if len(query) > MAX_QUERY_CHARS:
+        raise SearchRequestError(f"השאילתה ארוכה מדי (עד {MAX_QUERY_CHARS} תווים)")
+    try:
+        n = int(limit) if limit is not None else DEFAULT_LIMIT
+    except (TypeError, ValueError):
+        raise SearchRequestError("limit חייב להיות מספר שלם") from None
+    n = max(1, min(n, int(settings.deep_search_max_limit)))
+
+    wanted = [s.strip() for s in (source_ids or []) if s and s.strip()]
+    known = {s.id for s in deep_search_sources.active_sources()}
+    unknown = [s for s in wanted if s not in known]
+    if unknown:
+        raise SearchRequestError(
+            f"מקורות לא מוכרים: {', '.join(unknown)}. "
+            f"מקורות זמינים: {', '.join(sorted(known))}")
+    chosen = deep_search_sources.resolve(wanted)
+    if not chosen:
+        raise SearchRequestError("לא נמצאו מקורות תואמים")
+    try:
+        by_source = deep_search_filters.resolve(chosen, flat, scoped)
+    except deep_search_filters.FilterError as e:
+        raise SearchRequestError(str(e)) from None
+
+    columns = await deep_search.fan_out(request, chosen, query, n, by_source=by_source)
+    for col in columns:
+        # Echo what each source actually received, so a caller can see that a
+        # flat filter reached the sources it meant (and only those).
+        col["filters"] = by_source.get(col["id"], {})
+        if not highlight:
+            for card in col.get("results") or []:
+                card["title"] = _strip_marks(card.get("title"))
+                card["snippet"] = _strip_marks(card.get("snippet"))
+    out = {"query": query, "limit": n, "sources": columns}
+    if merge:
+        out["merged"] = merge_interleaved(columns)
+    return out
+
+
 @router.get("/search")
 @limiter.limit("60/minute")
 async def search(
     request: Request,
-    q: str = Query(..., description="טקסט חופשי לחיפוש בכל המקורות"),
+    q: str = Query(..., description="טקסט חופשי לחיפוש בכל המקורות, כולל אופרטורים"),
     sources: str = Query("", description="רשימת מזהי מקורות מופרדת בפסיקים; ריק ⇒ הכול"),
-    limit: int = Query(15, ge=1, le=50),
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=50, description="תוצאות לכל מקור"),
+    highlight: bool = Query(True, description="false ⇒ בלי סימוני «…» סביב ההתאמה"),
+    merge: bool = Query(False, description="true ⇒ גם רשימה מאוחדת merged (סבב בין המקורות)"),
 ):
     # No `db` dependency on purpose: each local source opens its own session in
     # deep_search._local_caller, because several may run concurrently and an
     # AsyncSession is not safe to share across a gather.
     _require_enabled()
-    query = (q or "").strip()
-    if not query:
-        raise HTTPException(status_code=400, detail="חסר טקסט לחיפוש")
-    if len(query) > MAX_QUERY_CHARS:
-        raise HTTPException(
-            status_code=400, detail=f"השאילתה ארוכה מדי (עד {MAX_QUERY_CHARS} תווים)")
-
-    limit = min(int(limit), int(settings.deep_search_max_limit))
-    wanted = [s for s in (sources or "").split(",") if s.strip()]
-    chosen = deep_search_sources.resolve(wanted)
-    if not chosen:
-        raise HTTPException(status_code=400, detail="לא נמצאו מקורות תואמים")
-
-    columns = await deep_search.fan_out(
-        request, chosen, query, limit, _parse_filters(request))
-    return {"query": query, "sources": columns}
+    flat, scoped = deep_search_filters.split_query_params(request.query_params.multi_items())
+    try:
+        return await run_search(request, q, (sources or "").split(","), limit,
+                                flat, scoped, highlight=highlight, merge=merge)
+    except SearchRequestError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
