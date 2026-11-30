@@ -24,6 +24,7 @@ branch_labels = None
 depends_on = None
 
 API_KEY_USER_ID = "00000000-0000-4000-8000-000000000002"
+SEED_TIER = "service"
 
 
 def upgrade() -> None:
@@ -55,9 +56,13 @@ def upgrade() -> None:
     op.create_index("ix_mcp_usage_events_api_key_id", "mcp_usage_events", ["api_key_id"],
                     schema="auth",
                     postgresql_where=sa.text("api_key_id IS NOT NULL"))
+    # tier must satisfy ck_api_users_tier ('beta','free','pro','service' since
+    # migration 024). 'service' is the machine-principal tier the gateway row
+    # already uses; nothing gates on it. (The first deploy of this migration
+    # used 'api_key' and was refused by that constraint.)
     op.execute(f"""
         INSERT INTO auth.api_users (id, email, is_active, tier, created_at, updated_at)
-        VALUES ('{API_KEY_USER_ID}', 'api-keys@over.org.il', true, 'api_key', now(), now())
+        VALUES ('{API_KEY_USER_ID}', 'api-keys@over.org.il', true, '{SEED_TIER}', now(), now())
         ON CONFLICT (id) DO NOTHING
     """)
 
