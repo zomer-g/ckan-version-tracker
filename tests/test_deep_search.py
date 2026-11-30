@@ -899,13 +899,15 @@ def test_declared_filter_reaches_build_args(stub_local):
     assert args["source_type"] == "ckan"
 
 
-def test_undeclared_filter_is_ignored(stub_local):
+def test_undeclared_filter_is_refused_and_never_reaches_a_tool(stub_local):
+    # It used to be dropped silently, which also meant a misspelled filter
+    # returned unfiltered results with no sign anything was wrong.
     stub_local["payloads"]["search_datasets"] = {"items": []}
-    _client().get("/api/deep-search/search",
-                  params={"q": "x", "sources": "datasets", "f_run_sql": "DROP TABLE x"})
-    _, args = stub_local["calls"][-1]
-    assert "run_sql" not in args
-    assert "DROP TABLE x" not in str(args)
+    r = _client().get("/api/deep-search/search",
+                      params={"q": "x", "sources": "datasets", "f_run_sql": "DROP TABLE x"})
+    assert r.status_code == 400
+    assert "run_sql" in r.json()["detail"]
+    assert stub_local["calls"] == []
 
 
 def test_limit_is_clamped(stub_local):

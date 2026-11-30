@@ -4059,6 +4059,14 @@ export interface DeepFilter {
   label: string;
   type: "text" | "date" | "number" | "select";
   options?: { value: string; label: string }[];
+  /** Human-readable value format, e.g. "YYYY-MM-DD". */
+  format?: string;
+  /** The query param that carries it: f_<id>, or f_<source>.<id> scoped. */
+  param?: string;
+  scoped_param?: string;
+  /** select only: false ⇒ options are suggestions, other values accepted. */
+  strict?: boolean;
+  help?: string;
 }
 export interface DeepSource {
   id: string;
@@ -4072,6 +4080,8 @@ export interface DeepSource {
   /** Someone else's corpus (TAG-IT, מפתח התקציב) — surfaced as a marker. */
   external: boolean;
   hint: string;
+  /** The backend parses "phrases", -exclusions and OR itself (full text). */
+  native_operators?: boolean;
   filters: DeepFilter[] | null;
 }
 export interface DeepColumn {
@@ -4082,8 +4092,11 @@ export interface DeepColumn {
   server: string;
   configured: boolean;
   error: string | null;
+  external?: boolean;
   total: number;
   results: DeepCard[];
+  /** The filters this source actually received. */
+  filters?: Record<string, string>;
 }
 
 export const deepSearch = {

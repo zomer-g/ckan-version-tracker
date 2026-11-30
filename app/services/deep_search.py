@@ -156,7 +156,7 @@ def _local_caller(request, source: Source):
 
     from app.database import async_session
     from app.mcp.auth import _service_user
-    from app.mcp.usage import log_usage
+    from app.mcp.usage import current_server, log_usage
 
     mod_path = LOCAL_MODULES.get(source.local or "")
     if not mod_path:
@@ -175,6 +175,11 @@ def _local_caller(request, source: Source):
         if impl is None:
             raise SourceError(f"הכלי {tool} אינו קיים בשרת {source.local}")
         started = time.time()
+        # Gateway rows are the service principal's, tagged deep_search. When
+        # the caller is itself an MCP server (/questions/mcp) the request has
+        # already stamped current_server — clear it for these inner calls so
+        # they are not counted as that server's traffic a second time.
+        server_token = current_server.set(None)
         try:
             async with async_session() as db:
                 payload, count = await impl(request, db, user, args or {})
@@ -185,11 +190,14 @@ def _local_caller(request, source: Source):
                 result_bytes=None, latency_ms=int((time.time() - started) * 1000),
                 status="error", error_message=str(e)[:1000])
             raise
-        await log_usage(
-            api_user_id=user.id, client_id=None, session_id=_USAGE_SESSION,
-            tool_name=tool, request_params=args, result_count=count,
-            result_bytes=None, latency_ms=int((time.time() - started) * 1000),
-            status="ok", error_message=None)
+        else:
+            await log_usage(
+                api_user_id=user.id, client_id=None, session_id=_USAGE_SESSION,
+                tool_name=tool, request_params=args, result_count=count,
+                result_bytes=None, latency_ms=int((time.time() - started) * 1000),
+                status="ok", error_message=None)
+        finally:
+            current_server.reset(server_token)
         return payload if isinstance(payload, dict) else {}
 
     return call
@@ -420,6 +428,7 @@ def _column(source: Source, *, configured: bool = True, error: str | None = None
         "id": source.id, "name": source.name, "color": source.color,
         "attribution": dict(source.attribution), "server": source.server,
         "configured": configured, "error": error,
+        "external": source.external,
         "total": resolved,
         "results": [c.as_dict() if isinstance(c, Card) else c for c in cards],
     }
@@ -560,19 +569,26 @@ async def run_source(request, source: Source, q: str, limit: int,
 
 
 async def fan_out(request, sources: list[Source], q: str, limit: int,
-                  filters: dict | None = None) -> list[dict]:
+                  filters: dict | None = None, *,
+                  by_source: dict[str, dict] | None = None) -> list[dict]:
     """Every requested source, concurrently, in registry order.
 
     The page normally asks for ONE source per request (so each column paints as
     soon as it lands), but the endpoint accepts any subset — hence the
     semaphore, which keeps a "search everything in one call" from opening seven
     append-DB queries at once.
+
+    ``by_source`` carries validated per-source filters
+    (deep_search_filters.resolve); when given it replaces the flat ``filters``
+    dict, so a filter id that means different things on two sources reaches
+    each with its own value.
     """
     sem = asyncio.Semaphore(4)
 
     async def one(s: Source) -> dict:
+        f = by_source.get(s.id, {}) if by_source is not None else filters
         async with sem:
-            return await run_source(request, s, q, limit, filters)
+            return await run_source(request, s, q, limit, f)
 
     settled = await asyncio.gather(*(one(s) for s in sources), return_exceptions=True)
     out: list[dict] = []

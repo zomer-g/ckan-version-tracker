@@ -665,6 +665,8 @@ function FilterControl({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label={filter.label}
+      placeholder={filter.help}
+      title={filter.help}
       style={{ ...inputStyle, minWidth: 130 }}
     />
   );
