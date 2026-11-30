@@ -1,0 +1,268 @@
+"""דוחות התקשרויות — header mapping, value parsing, provenance and the filter.
+
+The layouts below are copied from real files in the dataset's version 11
+(2026-11-24), cut to a few columns each.
+"""
+import io
+from datetime import date, datetime
+from decimal import Decimal
+
+import openpyxl
+import pytest
+
+from app.services import engagements as eng
+from app.services import engagements_parse as ep
+
+
+# ── the synonym table ────────────────────────────────────────────────────────
+
+def test_no_header_is_a_synonym_of_two_fields():
+    seen = {}
+    for key, spellings in ep.SYNONYMS.items():
+        assert key in ep.FIELD_KIND, f"synonym for unknown field {key}"
+        for s in spellings:
+            n = ep.norm_header(s)
+            assert seen.get(n, key) == key, f"{s!r} maps to {seen[n]} and {key}"
+            seen[n] = key
+
+
+def test_every_field_has_at_least_one_header():
+    assert set(ep.SYNONYMS) == set(ep.FIELD_KEYS)
+
+
+def test_header_matching_ignores_quote_style_spacing_and_colons():
+    assert ep.field_for('מספר ח״פ') == "supplier_id"
+    assert ep.field_for('מספר  ח"פ :') == "supplier_id"
+    assert ep.field_for("ביצוע חשבוניות  מצטבר כולל מע\"מ והצמדות") == "invoiced_total"
+    assert ep.field_for("מס' פנייה במנו\"ף/ מנור\"") == "tender_ref"
+    assert ep.field_for("סתם כותרת") is None
+
+
+def test_a_bare_supplier_header_is_the_code_not_the_name():
+    """The 2026 layout has "ספק" (code) and "שם ספק" (name) side by side; read
+    "ספק" as the name and the real name lands in extra."""
+    hm = ep.map_header_row(["מספר הזמנה", "ספק", "שם ספק", "ערך הזמנה כולל מע\"מ", "מטרת התקשרות",
+                            "תקנה תקציבית"], 1)
+    assert hm.fields[1] == "supplier_code"
+    assert hm.fields[2] == "supplier_name"
+
+
+def test_repeated_currency_is_the_invoice_currency():
+    hm = ep.map_header_row(["מטבע", "ערך ההזמנה", "מטבע"], 1)
+    assert hm.fields == {0: "currency", 1: "order_value", 2: "invoice_currency"}
+
+
+def test_repeated_unmapped_headers_do_not_overwrite_each_other():
+    """SAP clips headers to ten characters: two columns arrive as "סכום אופצי"."""
+    hm = ep.map_header_row(["שם הספק", "סכום אופצי", "סכום אופצי"], 1)
+    assert sorted(hm.extra.values()) == ["סכום אופצי", "סכום אופצי (2)"]
+
+
+def test_a_second_column_for_a_taken_field_is_kept_as_extra():
+    hm = ep.map_header_row(["תיאור", "תאור של ארגון רכש", "שם הספק"], 1)
+    assert hm.fields[0] == "purchasing_org"
+    assert hm.extra[1] == "תאור של ארגון רכש"
+    assert hm.duplicates == ["תאור של ארגון רכש"]
+
+
+def test_a_title_block_or_summary_sheet_is_not_a_header():
+    assert ep.find_header([["דוח התקשרויות רבעון 3 2022"], ["סיבת הפטור", "ערך הזמנה כולל מע\"מ"]]) is None
+
+
+def test_the_header_is_found_below_a_title_block():
+    rows = [["רשימת הזמנות מידע מרוכז"], [], [],
+            ["תאריך הזמנה", "מספר הזמנה", "שם ספק", "מספר מוטב ספק", "שם מזמין", "שם קמפיין",
+             "סכום כולל מע\"מ"]]
+    hm = ep.find_header(rows)
+    assert hm and hm.row == 4
+    assert set(hm.fields.values()) >= {"order_date", "order_number", "supplier_name", "order_value"}
+
+
+# ── values ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("raw,expected", [
+    (datetime(2024, 7, 3), date(2024, 7, 3)),
+    (45270, date(2023, 12, 10)),
+    ("45270", date(2023, 12, 10)),
+    ("2024-01-31", date(2024, 1, 31)),
+    ("31/01/2024", date(2024, 1, 31)),
+    ("3.7.24", date(2024, 7, 3)),
+    ("", None), ("לא ידוע", None), (12, None),
+    (datetime(1899, 12, 31), None),
+])
+def test_to_date(raw, expected):
+    assert ep.to_date(raw) == expected
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (3167000.0, Decimal("3167000.0")),
+    ("         0.00", Decimal("0.00")),
+    ("1,234.50", Decimal("1234.50")),
+    ("₪ 500", Decimal("500")),
+    ("120-", Decimal("-120")),
+    ("#N/A", None), ("", None), ("abc", None), (True, None),
+])
+def test_to_num(raw, expected):
+    assert ep.to_num(raw) == expected
+
+
+def test_identifiers_lose_the_float_artifact():
+    assert ep.coerce("supplier_id", 514804830.0) == "514804830"
+    assert ep.coerce("supplier_id", "000070002") == "000070002"
+
+
+@pytest.mark.parametrize("texts,expected", [
+    (("דו\"ח התקשרויות רבעון 3 לשנת 2026",), (2026, 3)),
+    (("דוח התקשרויות רבעון ראשון 2023",), (2023, 1)),
+    (("התקשרויות רבעונים 3 ו-4 לשנת 2021- שירות בתי הסוהר.xlsx",), (2021, 4)),
+    (("דוח התקשרויות רבעונים 3-4 שנת 2025 - המרכז הרפואי זיו.xlsx",), (2025, 4)),
+    (("מספר 3 בטבלה 2020",), (2020, None)),
+    (("התקשרויות שנת 2024 - שירות התעסוקה.xlsx",), (2024, None)),
+    ((None, "שעמ רבעון 2 2018.xlsx"), (2018, 2)),
+])
+def test_report_period(texts, expected):
+    assert ep.report_period(*texts) == expected
+
+
+# ── a whole workbook ────────────────────────────────────────────────────────
+
+def _xlsx(sheets: dict[str, list[list]]) -> bytes:
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for name, rows in sheets.items():
+        ws = wb.create_sheet(name)
+        for r in rows:
+            ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+HEADER_2019 = ["הזמנה רגישה", "שם חברה", "תאור של ארגון רכש", "שם אתר", "תקנה תקציבית",
+               "תיאור תקנה תקציבית", "הזמנת רכש", "מטרת התקשרות", "תאריך יצירת ההזמנה",
+               "סיום תקופת תוקף", "קוד ספק", "שם הספק", "מספר ח\"פ", "ערך ההזמנה כולל מע\"מ", "מטבע",
+               "אופן רכישה מקור", "סיבת פטור", "עמודה פרטית"]
+ROW_2019 = ["לא", "הנהלת בתי הדין הרבניים", "בתי דין רבניים", "בתי דין רבניים", "22030112",
+            "הוצאות תפעול", "4501005598", "דמי ניהול בי\"ד צפת", datetime(2015, 1, 14),
+            datetime(2015, 12, 31), "40243011", "ב.ש. צפת אחזקות בע\"מ", "513423640", 82197.69,
+            "ILS", "פטור ממכרז", "תקנה 3ג - מימוש זכות ברירה", "ערך פרטי", None, "תא בלי כותרת"]
+
+
+def test_parse_workbook_maps_keeps_extras_and_row_numbers():
+    blob = _xlsx({
+        "סיכום": [["סיבת הפטור", "ערך הזמנה כולל מע\"מ"], ["תקנה 3(1)", 100]],
+        "גיליון1": [["דוח התקשרויות"], HEADER_2019, ROW_2019, [None] * 5,
+                    ["סה\"כ", None, None, None, None, None, None, None, None, None, None, None, None, 999]],
+    })
+    kind, sheets = ep.parse_workbook(blob, "x.xlsx")
+    assert kind == "xlsx"
+    summary, data = sheets
+    assert summary.header is None and summary.rows == []
+    assert data.header.row == 2
+    assert len(data.rows) == 1, "blank and total rows are skipped"
+    row_no, f, extra = data.rows[0]
+    assert row_no == 3
+    assert f["supplier_name"] == "ב.ש. צפת אחזקות בע\"מ"
+    assert f["supplier_id"] == "513423640"
+    assert f["order_value"] == Decimal("82197.69")
+    assert f["order_date"] == date(2015, 1, 14)
+    assert f["exemption_reason"] == "תקנה 3ג - מימוש זכות ברירה"
+    assert extra == {"עמודה פרטית": "ערך פרטי", "עמודה 20": "תא בלי כותרת"}
+    assert data.header.original["supplier_id"] == "מספר ח\"פ"
+
+
+def test_a_file_that_is_not_a_workbook_is_reported_not_raised():
+    kind, sheets, err = eng.parse_member(b"<html>not excel</html>", "x.xlsx")
+    assert kind is None and sheets == [] and err is None
+    rep = eng.file_report(kind, sheets)
+    assert rep["status"] == "not_excel"
+
+
+def test_file_report_lists_unmapped_headers_and_status():
+    blob = _xlsx({"Sheet1": [HEADER_2019, ROW_2019]})
+    kind, sheets = ep.parse_workbook(blob, "x.xlsx")
+    rep = eng.file_report(kind, sheets)
+    assert rep["status"] == "loaded" and rep["rows"] == 1
+    assert rep["unmapped"] == ["עמודה פרטית"]
+    assert rep["header_map"]["order_value"] == "ערך ההזמנה כולל מע\"מ"
+    assert rep["sheets"][0]["header_row"] == 1
+
+
+# ── the item list and provenance ────────────────────────────────────────────
+
+ITEMS_CSV = (
+    "Data.Office,Data.Info,Data.Topic,Data.Date,Data.Des.DescriptionHtmlString,"
+    "Data.Des.Description_text,Data.Des.DescriptionBlankTextString,Description,UrlName,"
+    "Data.Title,attachment_filename,attachment_url\n"
+    '18,1,8,2026-11-21T22:00:00Z,,"דו""ח התקשרויות רבעון 1 שנת 2026",,,galilrep1,,'
+    "דו_ח התקשרויות רבעון 1 שנת 2026.XLSX,"
+    "https://www.gov.il/BlobFolder/dynamiccollectorresultitem/galilrep1/he/"
+    "repository-of-answers_galilee-medical-center_galilrep1.XLSX\n"
+    '24,1,8,2026-11-18T22:00:00Z,,רבעונים,,,ziv_2_3_2026,,'
+    '"א.xlsx; ב.xlsx",'
+    '"https://www.gov.il/x/repository-of-answers_ziv-medical-center_ziv_2_3_2026.xlsx; '
+    'https://www.gov.il/x/repository-of-answers_ziv-medical-center_ziv_2_3_2026_1.xlsx"\n'
+)
+
+
+def test_item_index_pairs_each_attachment_with_its_url():
+    idx = eng.item_index(ITEMS_CSV)
+    g = idx["דו_ח התקשרויות רבעון 1 שנת 2026.XLSX"]
+    assert g["item_url_name"] == "galilrep1"
+    assert g["office_slug"] == "galilee-medical-center"
+    assert g["item_date"] == date(2026, 11, 21)
+    assert idx["ב.xlsx"]["attachment_url"].endswith("ziv_2_3_2026_1.xlsx")
+    assert idx["א.xlsx"]["office_slug"] == "ziv-medical-center"
+
+
+def test_publisher_prefers_the_file_name_then_the_rows():
+    assert eng.publisher_of("דוח התקשרויות רבעון 3 שנת 2026 - משרד החקלאות.xlsx", []) == "משרד החקלאות"
+    rows = [{"purchasing_org": "נתיב"}, {"purchasing_org": "נתיב"}, {"purchasing_org": "אחר"}]
+    assert eng.publisher_of("שעמ רבעון 2 2018.xlsx", rows) == "נתיב"
+    assert eng.publisher_of("x.xlsx", [{"company_name": "רוה\"מ"}]) == "רוה\"מ"
+
+
+def test_row_record_matches_the_column_list():
+    prov = {"file_sha256": "a" * 64, "dataset_id": None, "version_id": None, "version_number": 11,
+            "file_name": "f.xlsx", "publisher": "פ", "office_slug": "s", "report_year": 2026,
+            "report_quarter": 3, "item_url_name": "u", "attachment_url": "https://x"}
+    rec = eng._row_record({"supplier_name": "ספק"}, prov=prov, sheet="Sheet1", row_no=7,
+                          extra={"x": 1})
+    assert len(rec) == len(eng.ROW_COLUMNS)
+    cols = dict(zip(eng.ROW_COLUMNS, rec))
+    assert cols["source_row"] == 7 and cols["sheet"] == "Sheet1"
+    assert cols["supplier_name"] == "ספק"
+    assert cols["extra"] == '{"x": 1}'
+    assert "ספק" in cols["search_text"] and "פ" in cols["search_text"]
+
+
+def test_version_files_finds_the_csv_and_zip_parts():
+    m = {"_hashes": {"scraper": "x"},
+         "_zip_parts": ["r2:datasets/d/v1/a_part-1.zip"],
+         "_resource_ids": [],
+         "נתוני הסורק": "r2:datasets/d/v11/b_file.csv"}
+    assert eng._version_files(m) == ("r2:datasets/d/v11/b_file.csv", ["r2:datasets/d/v1/a_part-1.zip"])
+
+
+# ── the filter ──────────────────────────────────────────────────────────────
+
+def test_build_where_binds_every_value_and_never_interpolates():
+    where, args = eng.build_where({
+        "q": 'ייעוץ "משרד עורכי דין"', "publisher": "החקלאות", "supplier_id": "513423640",
+        "year_from": 2024, "min_value": 1000, "exempt": True, "date_from": "2024-01-01",
+    })
+    assert "עורכי" not in where and "החקלאות" not in where
+    assert args[0] == "%ייעוץ%" and args[1] == "%משרד עורכי דין%"
+    # the publisher condition binds one value three times
+    assert where.count("$4") == 3 and args[3] == "%החקלאות%"
+    assert date(2024, 1, 1) in args and Decimal("1000") in args
+
+
+def test_like_escapes_wildcards():
+    where, args = eng.build_where({"supplier": "100%_x"})
+    assert args == ["%100\\%\\_x%"]
+
+
+def test_query_terms():
+    assert eng.query_terms('a "שני מילים" ג׳ ספק') == ["שני מילים", "ג׳", "ספק"]
+    assert eng.query_terms(None) == []

@@ -274,6 +274,9 @@ _OVER_TITLES = {
     "over_israel_boundary_parts": "גרסאות לעם — מפת ישראל, מחולקת לחלקים קטנים (לבדיקות מרחביות מהירות)",
     "over_govmap_abroad": "גרסאות לעם — שכבות GovMap: כמה פריטים בישראל, באיו\"ש, בים ובחו\"ל",
     "over_govmap_abroad_features": "גרסאות לעם — פריטי GovMap שמחוץ לגבולות המדינה (אלמנטים בחו\"ל)",
+    # דוחות התקשרויות (app/services/engagements.py).
+    "over_engagements": "דוחות התקשרויות — כל שורות הדוחות הרבעוניים של משרדי הממשלה, בפורמט אחיד",
+    "over_engagement_files": "דוחות התקשרויות — קבצי המקור ומיפוי הכותרות של כל קובץ",
 }
 
 #: `over_*` tables kept OUT of the public /data catalog.

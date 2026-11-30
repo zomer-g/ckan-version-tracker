@@ -4694,3 +4694,133 @@ export const govmapAbroad = {
   downloadCsv: (f: { dataset_id?: string; publisher?: string }, filename: string) =>
     downloadCsv("/govmap-abroad/features.csv?" + abroadQuery(f), filename),
 };
+
+// ── דוחות התקשרויות (/api/engagements) ──────────────────────────────────────
+
+export interface EngagementRow {
+  id: number;
+  publisher: string | null;
+  report_year: number | null;
+  report_quarter: number | null;
+  purchasing_org: string | null;
+  company_name: string | null;
+  order_number: string | null;
+  purpose: string | null;
+  order_date: string | null;
+  valid_until: string | null;
+  supplier_name: string | null;
+  supplier_id: string | null;
+  order_value: number | null;
+  currency: string | null;
+  invoiced_total: number | null;
+  procurement_method: string | null;
+  exemption_reason: string | null;
+  tender_ref: string | null;
+  budget_item_desc: string | null;
+  file_name: string;
+  sheet: string;
+  source_row: number;
+  file_sha256: string;
+  version_id: string | null;
+  version_number: number | null;
+  attachment_url: string | null;
+  version_url: string;
+  source_url: string | null;
+}
+
+export interface EngagementField {
+  key: string;
+  label: string;
+  value: unknown;
+  original_header: string | null;
+}
+
+export interface EngagementRowDetail extends EngagementRow {
+  item_title: string | null;
+  member_path: string | null;
+  in_latest: boolean;
+  extra: Record<string, unknown> | null;
+  fields: EngagementField[];
+}
+
+export interface EngagementFilters {
+  q?: string;
+  supplier?: string;
+  supplier_id?: string;
+  publisher?: string;
+  procurement_method?: string;
+  exempt?: boolean;
+  year_from?: number;
+  year_to?: number;
+  quarter?: number;
+  min_value?: number;
+  max_value?: number;
+  date_from?: string;
+  date_to?: string;
+  currency?: string;
+  file?: string;
+}
+
+export interface EngagementSearch {
+  rows: EngagementRow[];
+  total: number | null;
+  total_capped: boolean;
+  limit: number;
+  offset: number;
+  sort: string;
+  caveats: string[];
+}
+
+export interface EngagementStats {
+  rows: number;
+  files: number;
+  files_loaded: number;
+  publishers: number;
+  year_min: number | null;
+  year_max: number | null;
+  version_number: number | null;
+  loaded_at: string | null;
+  by_status: { status: string; files: number; rows: number | null }[];
+  caveats: string[];
+  dataset_url: string;
+  source_url: string;
+}
+
+export interface EngagementFile {
+  file_sha256: string;
+  file_name: string;
+  publisher: string | null;
+  office_slug: string | null;
+  report_year: number | null;
+  report_quarter: number | null;
+  status: string;
+  error: string | null;
+  rows_loaded: number;
+  unmapped_headers: string[] | null;
+  sheets: { name: string; total_rows: number; header_row: number | null; rows: number; mapped?: Record<string, string>; unmapped?: string[] }[];
+  header_map: Record<string, string> | null;
+  in_latest: boolean;
+  version_number: number | null;
+  first_version_number: number | null;
+  version_url: string;
+  source_url: string | null;
+  item_title: string | null;
+}
+
+export const engagementsApi = {
+  stats: () => request<EngagementStats>("/engagements/stats"),
+  search: (f: EngagementFilters, sort = "value_desc", limit = 50, offset = 0) =>
+    request<EngagementSearch>(`/engagements/search${aqs({ ...f, sort, limit, offset } as Record<string, unknown>)}`),
+  row: (id: number) => request<{ row: EngagementRowDetail }>(`/engagements/row/${id}`),
+  publishers: () =>
+    request<{ data: { publisher: string; files: number; rows: number; year_min: number | null; year_max: number | null }[] }>(
+      "/engagements/publishers",
+    ),
+  files: (p: { status?: string; q?: string; limit?: number; offset?: number }) =>
+    request<{ files: EngagementFile[]; total: number }>(`/engagements/files${aqs(p as Record<string, unknown>)}`),
+  unmapped: () => request<{ headers: { header: string; files: number }[] }>("/engagements/unmapped"),
+  schema: () =>
+    request<{ columns: { name: string; type: string; label: string }[]; synonyms: { field: string; label: string; headers: string[] }[] }>(
+      "/engagements/schema",
+    ),
+};

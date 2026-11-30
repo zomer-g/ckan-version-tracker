@@ -68,6 +68,7 @@ _USAGE_SESSION = "deep-search"
 ALLOWED_TOOLS = frozenset({
     "search_datasets", "query_dataset_rows", "list_tables",
     "search", "search_protocols", "search_mmm", "search_events",
+    "search_engagements",
 })
 
 # Remote transport: retry a cold/booting upstream, but on a far shorter leash

@@ -4369,6 +4369,41 @@ li > a:only-child,
   color: var(--tint-bad-fg);
 }
 
+/* ── דוחות התקשרויות (/projects/engagements) ─────────────────────────────────
+   Built on the abroad page's grid, counts and tables; these add the search
+   form, the tabs and the row panel. */
+.eng-tabs { display: flex; gap: 0.3rem; flex-wrap: wrap; border-bottom: 2px solid var(--border); }
+.eng-tab {
+  background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px;
+  padding: 0.5rem 0.9rem; font: inherit; cursor: pointer; color: var(--text-muted);
+}
+.eng-tab.is-active { color: var(--text); border-bottom-color: var(--primary-700); font-weight: 600; }
+.eng-tab:focus-visible { outline: 2px solid var(--primary-700); outline-offset: 2px; }
+.eng-form { display: grid; gap: 0.6rem; }
+.eng-form-main { display: flex; gap: 0.5rem; align-items: flex-end; }
+.eng-form-main .eng-field { flex: 1; }
+.eng-field { display: grid; gap: 0.2rem; font-size: 0.85rem; min-width: 0; }
+.eng-field > span { color: var(--text-muted); }
+.eng-field input, .eng-field select { width: 100%; min-width: 0; }
+.eng-sort { width: auto; }
+.eng-more summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+.eng-grid {
+  display: grid; gap: 0.6rem; margin-top: 0.6rem; align-items: end;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+.eng-table td, .eng-table th { vertical-align: top; }
+.eng-table tbody th { max-width: 28ch; }
+.eng-nowrap { white-space: nowrap; }
+.eng-links { display: inline-flex; flex-wrap: wrap; gap: 0 0.6rem; }
+.eng-detail { display: grid; gap: 0.6rem; }
+.eng-prov { margin: 0; line-height: 1.7; }
+.eng-h3 { font-size: 1rem; margin: 0.4rem 0 0; }
+.eng-sheet { margin: 0.4rem 0; }
+.eng-pager { display: flex; gap: 0.75rem; align-items: center; justify-content: center; margin-top: 0.75rem; }
+@media (max-width: 640px) {
+  .eng-form-main { flex-direction: column; align-items: stretch; }
+}
+
 /* ── נדל"ן לעם: a property's tiles ──────────────────────────────────────────
    The same card as the home page's dataset cards, in one grid. An open tile
    spans the row and shows its rows as a table underneath. */
