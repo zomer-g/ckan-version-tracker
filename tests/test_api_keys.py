@@ -494,3 +494,26 @@ def test_admin_edits_and_revokes(store, tmp_path):
     assert c.patch(f"/api/admin/api-keys/{kid}", json={"label": "c"}).status_code == 409
     opts = c.get("/api/admin/api-keys/options").json()
     assert {s["id"] for s in opts["scopes"]} == set(K.SCOPES)
+
+
+def test_the_seeded_key_principal_satisfies_the_api_users_tier_check():
+    """Migration 080 seeds an api_users row; its tier must pass ck_api_users_tier
+    (the first deploy failed at boot because it did not)."""
+    import importlib.util
+    import pathlib
+    import re
+
+    versions = pathlib.Path(__file__).resolve().parents[1] / "alembic" / "versions"
+    spec = importlib.util.spec_from_file_location("m080", versions / "080_api_keys.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    # The newest migration's definition wins; within a file the first one is
+    # upgrade() (downgrade() restores the older set further down).
+    allowed = None
+    for f in sorted(versions.glob("*.py")):
+        found = re.findall(r'"ck_api_users_tier",\s*"api_users",\s*"tier IN \(([^)]*)\)"',
+                           f.read_text(encoding="utf-8"))
+        if found:
+            allowed = {v.strip(" '") for v in found[0].split(",")}
+    assert allowed and m.SEED_TIER in allowed, (m.SEED_TIER, allowed)
+    assert m.API_KEY_USER_ID == str(API_KEY_USER_ID)
