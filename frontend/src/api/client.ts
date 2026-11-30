@@ -2265,6 +2265,29 @@ export interface McpUser {
   self_registered: boolean;
 }
 
+// Personal API key (auth.api_keys). The key itself is only in ApiKeyCreated.
+export interface ApiKey {
+  id: string;
+  label: string;
+  key_prefix: string;
+  scopes: string[];
+  tier: string;
+  status: "active" | "revoked" | "expired";
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+  rest_calls_30d: number;
+  mcp_calls_30d: number;
+  mcp_calls_total: number;
+}
+export interface ApiKeyCreated extends ApiKey { key: string }
+export interface ApiKeyOptions {
+  scopes: { id: string; label: string; rest: string[]; mcp: string[] }[];
+  tiers: { id: string; multiplier: number; mcp_per_minute: number }[];
+  default_tier: string;
+}
+
 // Activity-log event types (mirror app/models/activity_log.py).
 export type ActivityEvent =
   | "requested"
@@ -2578,6 +2601,14 @@ export const admin = {
   mcpUpdateUser: (id: string, data: { tier?: string; is_active?: boolean; monthly_quota?: number | null }) =>
     request<McpUser>(`/admin/mcp-users/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   mcpDisableUser: (id: string) => request<void>(`/admin/mcp-users/${id}`, { method: "DELETE" }),
+  // Personal API keys: minted here, shown once.
+  apiKeys: () => request<ApiKey[]>("/admin/api-keys"),
+  apiKeyOptions: () => request<ApiKeyOptions>("/admin/api-keys/options"),
+  apiKeyCreate: (data: { label: string; scopes: string[]; tier: string; expires_in_days?: number | null }) =>
+    request<ApiKeyCreated>("/admin/api-keys", { method: "POST", body: JSON.stringify(data) }),
+  apiKeyUpdate: (id: string, data: { label?: string; scopes?: string[]; tier?: string; clear_expiry?: boolean }) =>
+    request<ApiKey>(`/admin/api-keys/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  apiKeyRevoke: (id: string) => request<ApiKey>(`/admin/api-keys/${id}/revoke`, { method: "POST" }),
   scrapeTasks: () => request<ScrapeQueueResponse>("/admin/scrape-tasks"),
   govmapCoverageStatus: () =>
     request<GovmapCoverageStatus>("/admin/govmap-coverage/status"),

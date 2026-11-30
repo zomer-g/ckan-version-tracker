@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models import api_key as _api_key  # noqa: F401 — the api_key_id FK target
 
 
 def _now() -> datetime:
@@ -86,6 +87,9 @@ class McpUsageEvent(Base):
     tool_name: Mapped[str] = mapped_column(Text, nullable=False)
     # Which MCP server served the call ("over", "deals", ...; migration 067).
     mcp_server: Mapped[str | None] = mapped_column(String(40))
+    # The personal API key that made the call, when one did (migration 080).
+    api_key_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("auth.api_keys.id", ondelete="SET NULL"))
     request_params: Mapped[dict | None] = mapped_column(JSONB)
     result_count: Mapped[int | None] = mapped_column(Integer)
     result_bytes: Mapped[int | None] = mapped_column(Integer)

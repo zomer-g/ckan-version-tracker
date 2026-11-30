@@ -20,6 +20,11 @@ logger = logging.getLogger(__name__)
 # runs), so the ten servers' own log_usage calls need not name themselves.
 current_server: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "mcp_server", default=None)
+# The personal API key behind the current request, when one was used (set by
+# authenticate alongside current_server), so every server's log_usage records
+# it without each of them passing it along.
+current_api_key: contextvars.ContextVar[uuid.UUID | None] = contextvars.ContextVar(
+    "mcp_api_key", default=None)
 # The in-process deep search dispatches tools without an MCP request and logs
 # under this fixed session id (app/services/deep_search.py:_USAGE_SESSION).
 _DEEP_SEARCH_SESSION = "deep-search"
@@ -53,6 +58,7 @@ async def log_usage(
                 tool_name=tool_name[:200],
                 mcp_server=current_server.get() or (
                     "deep_search" if session_id == _DEEP_SEARCH_SESSION else None),
+                api_key_id=current_api_key.get(),
                 request_params=request_params,
                 result_count=result_count,
                 result_bytes=result_bytes,

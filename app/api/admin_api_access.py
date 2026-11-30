@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_admin_user
 from app.config import settings
 from app.database import get_db
+from app.models.api_key import ApiKey
 from app.models.mcp import ApiUser
 from app.models.user import User
 from app.rate_limit import limiter
@@ -27,13 +28,17 @@ TZ = "Asia/Jerusalem"
 # users lives in schema `auth` (065), outside the app search_path: name it in full.
 _USERS = User.__table__.fullname
 _API_USERS = ApiUser.__table__.fullname
+_API_KEYS = ApiKey.__table__.fullname
 # Who an actor is, resolved at READ time from the one table that holds the
 # address (site users or MCP users), so the log rows themselves carry an id and
 # no email (app/mcp/auth.py stamps the id only).
 _ACTOR_JOINS = f"""
         LEFT JOIN {_USERS} u ON l.actor_kind = 'user' AND u.id::text = l.actor_id
-        LEFT JOIN {_API_USERS} au ON l.actor_kind = 'mcp_user' AND au.id::text = l.actor_id"""
-_ACTOR_LABEL = "coalesce(u.email, au.email, l.actor_label)"
+        LEFT JOIN {_API_USERS} au ON l.actor_kind = 'mcp_user' AND au.id::text = l.actor_id
+        LEFT JOIN {_API_KEYS} ak ON l.actor_kind = 'api_key' AND ak.id::text = l.actor_id"""
+# A personal API key shows as "🔑 <label> (over_AbCd…)", its CURRENT label.
+_ACTOR_LABEL = ("coalesce(u.email, au.email, "
+                "'🔑 ' || ak.label || ' (' || ak.key_prefix || '…)', l.actor_label)")
 
 
 def _where(

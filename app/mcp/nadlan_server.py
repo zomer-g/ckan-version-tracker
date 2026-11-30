@@ -31,10 +31,11 @@ from starlette.requests import Request
 
 from app.mcp.auth import McpUser
 from app.mcp.usage import log_usage
-from app.services import michrazim, nadlan_query, nadlan_text
+from app.services import (michrazim, nadlan_layers, nadlan_query, nadlan_search,
+                          nadlan_sources, nadlan_text)
 
 SERVER_NAME = "over-nadlan-mcp"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 
 SERVER_INSTRUCTIONS = (
@@ -67,7 +68,13 @@ SERVER_INSTRUCTIONS = (
     "שנה, יח\"ד, הזוכה, סכום הזכייה והוצאות הפיתוח. גוש וחלקה הם כפי שהיו בעת "
     "השיווק, וכרבע מהם שונו מאז בפרצלציה. במכרזי מחיר למ\"ר (amount_basis = "
     "per_sqm_suspected) הסכום הוא מחיר מ\"ר דירה ולא מחיר הקרקע. מגמות והשוואות "
-    "של מחירי מכרזים — בשרת עסקאות נדל\"ן (tender_price_series)."
+    "של מחירי מכרזים — בשרת עסקאות נדל\"ן (tender_price_series).\n\n"
+    "קוביות מידע (שכבות GIS): layer_catalog מפרט את כל הקוביות (תב\"ע, מכרזים, "
+    "פשיעה, מקלטים, רעש ועוד); parcel_layers מחזיר אותן לחלקה אחת עם מספר "
+    "הפריטים בכל אחת; parcel_layer פותח קובייה אחת לחלקה. parcel_source מחזיר "
+    "את השורות המקוריות של מקור אחד (גזטיר, שכבת החלקות, מיקוד, אזור סטטיסטי). "
+    "search הוא תיבת החיפוש הכללית: כתובת, גוש/חלקה, מיקוד, נקודה, מספר מכרז "
+    "או מספר תכנית — כל הפירושים זה לצד זה."
 )
 
 MAX_LIMIT = nadlan_query.MAX_LIMIT
@@ -120,6 +127,11 @@ TOOLS: list[dict] = [
                 "include_addresses": {
                     "type": "boolean",
                     "description": "לצרף את רשימת הכתובות המקושרות (ברירת מחדל: כן)",
+                },
+                "include_geometry": {
+                    "type": "boolean",
+                    "description": "לצרף את פוליגון החלקה (GeoJSON) לכל תוצאה "
+                                   "(ברירת מחדל: לא — כבד)",
                 },
                 "limit": {"type": "integer", "description": f"מספר חלקות בתשובה (1-{MAX_LIMIT})"},
             },
@@ -205,6 +217,80 @@ TOOLS.append({
 })
 
 
+_GH = {"gush": {"type": "integer", "description": "מספר גוש"},
+       "helka": {"type": "integer", "description": "מספר חלקה"},
+       "suffix": {"type": "integer", "description": "תת-גוש (ברירת מחדל: הראשון שנמצא)"}}
+
+TOOLS += [
+    {
+        "name": "layer_catalog",
+        "description": (
+            "כל קוביות המידע (שכבות GIS ומאגרים) שאפשר לפתוח לחלקה: תב\"ע, "
+            "מגרשים, מכרזי רמ\"י, נתוני פשיעה, מקלטים, רעש ועוד — עם קבוצה, "
+            "כותרת, אופן הקישור לחלקה (grain) והאם הקובייה זמינה בשרת הזה."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "parcel_layers",
+        "description": (
+            "קוביות המידע של חלקה אחת: הקטלוג המלא, ולכל קובייה כמה פריטים "
+            "היא תחזיר לחלקה הזו (hits). זול — רק ספירות; את התוכן פותחים עם "
+            "parcel_layer."
+        ),
+        "inputSchema": {"type": "object", "properties": dict(_GH),
+                        "required": ["gush", "helka"]},
+    },
+    {
+        "name": "parcel_layer",
+        "description": (
+            "קובייה אחת לחלקה אחת: הפריטים של שכבת ה-GIS שבתוכם (או סביבם) "
+            "נמצאת החלקה, עם כל העמודות שפורסמו וכותרות בעברית; לקוביית "
+            "הפשיעה — האזור הסטטיסטי מול היישוב והארץ לכל 1,000 תושבים; "
+            "למכרזי רמ\"י — המתחמים ששווקו על החלקה. cube_id מתוך layer_catalog."
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {**_GH,
+                                       "cube_id": {"type": "string",
+                                                   "description": "מזהה קובייה מ-layer_catalog"},
+                                       "year": {"type": "string",
+                                                "description": "שנה (רק לקוביית הפשיעה), "
+                                                               "למשל 2024"}},
+                        "required": ["gush", "helka", "cube_id"]},
+    },
+    {
+        "name": "parcel_source",
+        "description": (
+            "השורות המקוריות של מקור אחד עבור חלקה, כפי שפורסמו ועם כותרות "
+            "בעברית: gazetteer (גזטיר הנכסים — הנכסים בחלקה אחד-אחד), parcels "
+            "(השורה המלאה בשכבת החלקות), postal (המיקודים), stat_area (האזור "
+            "הסטטיסטי). lookup_property נותן רק סיכום; זה הפירוט, בעמודים."
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {**_GH,
+                                       "source": {"type": "string",
+                                                  "enum": list(nadlan_sources.SOURCES)},
+                                       "limit": {"type": "integer",
+                                                 "description": f"1-{nadlan_sources.MAX_ROWS}"},
+                                       "offset": {"type": "integer"}},
+                        "required": ["gush", "helka", "source"]},
+    },
+    {
+        "name": "search",
+        "description": (
+            "תיבת החיפוש הכללית של נדל\"ן לעם: כל פירוש של q זה לצד זה — נכסים "
+            "(כתובת, גוש/חלקה, מיקוד, נקודה), מכרזי רמ\"י (מספר מכרז), תכניות "
+            "(מבא\"ת וגבולות תב\"ע) ורחובות. לשימוש כשלא ברור מה הוקלד."
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {"q": {"type": "string",
+                                             "description": "כתובת, גוש/חלקה, מיקוד, "
+                                                            "נקודה, מספר מכרז או תכנית"}},
+                        "required": ["q"]},
+    },
+]
+
+
 # ── helpers ────────────────────────────────────────────────────────────────
 
 def _clamp(v, lo: int, hi: int, default: int) -> int:
@@ -260,9 +346,12 @@ async def _tool_lookup(request, db, user, a) -> tuple[dict, int]:
         mode = {"mode": "zip", "zip": zip_code}
         addrs, parcels = await nadlan_query.by_zip(zip_code)
     elif a.get("lat") is not None and a.get("lon") is not None:
+        # Same as /api/nadlan/point: a radius of 0 that finds nothing widens
+        # once, and says so, because parcels do not tile the country.
+        parcels, used = await nadlan_query.by_point_or_near(
+            float(a["lat"]), float(a["lon"]), radius, limit)
         mode = {"mode": "point", "lat": float(a["lat"]), "lon": float(a["lon"]),
-                "radius_m": radius}
-        parcels = await nadlan_query.by_point(float(a["lat"]), float(a["lon"]), radius, limit)
+                "radius_m": radius, "radius_used": used, "widened": used > radius}
     elif (a.get("q") or "").strip():
         sniff = nadlan_text.sniff_mode(a["q"])
         m, parsed = sniff["mode"], sniff["parsed"]
@@ -287,10 +376,20 @@ async def _tool_lookup(request, db, user, a) -> tuple[dict, int]:
     data = await nadlan_query.property_envelope(
         parcels[:limit], addresses=addrs,
         include_addresses=_flag(a.get("include_addresses")),
+        with_geometry=_flag(a.get("include_geometry"), False),
         with_stat_area=_flag(a.get("include_stat_area")),
         with_deals=_flag(a.get("include_deals")))
-    return {**SOURCE_NOTE, "query": mode, "properties": data,
-            "count": len(data), "caveats": _caveats()}, len(data)
+    out = {**SOURCE_NOTE, "query": mode, "properties": data,
+           "count": len(data), "caveats": _caveats()}
+    if mode["mode"] == "address":
+        # The same two steps /api/nadlan/address takes: put the parcel the
+        # better-placed rows point to first, and explain an empty answer.
+        if a.get("number"):
+            out["properties"] = nadlan_query.rank_address_results(data)
+        if not data:
+            out["miss"] = await nadlan_query.explain_address_miss(
+                city, street, addrs, number=a.get("number"))
+    return out, len(data)
 
 
 def _caveats() -> list[str]:
@@ -357,7 +456,81 @@ async def _tool_parcel_tenders(request, db, user, a) -> tuple[dict, int]:
             "caveats": michrazim.CAVEATS}, len(res["lots"])
 
 
+# ── parcel detail: the GIS cubes and each source's own rows ───────────────────
+# The same service functions as /api/nadlan/layers, /parcel/{g}/{h}/layers,
+# /parcel/{g}/{h}/layer/{id} and /parcel/{g}/{h}/source/{source}.
+
+async def _parcel(a: dict) -> dict:
+    await _require_ready()
+    gush, helka = int(a["gush"]), int(a["helka"])
+    suffix = int(a["suffix"]) if a.get("suffix") is not None else None
+    parcel = await nadlan_layers.parcel_row(gush, helka, suffix)
+    if not parcel:
+        raise ValueError(f"לא נמצאה חלקה {gush}/{helka}"
+                         + (f" (תת-גוש {suffix})" if suffix is not None else ""))
+    return parcel
+
+
+async def _tool_layer_catalog(request, db, user, a) -> tuple[dict, int]:
+    await _require_ready()
+    cat = await nadlan_layers.catalog()
+    return {**SOURCE_NOTE, "cubes": cat,
+            "note": "פתחו קובייה לחלקה עם parcel_layer; parcel_layers מוסיף "
+                    "לכל קובייה את מספר הפריטים בחלקה מסוימת."}, len(cat)
+
+
+async def _tool_parcel_layers(request, db, user, a) -> tuple[dict, int]:
+    parcel = await _parcel(a)
+    cat = await nadlan_layers.parcel_catalog(parcel)
+    return {**SOURCE_NOTE, "parcel_key": parcel["parcel_key"], "cubes": cat,
+            "note": "hits = מספר הפריטים שהקובייה תחזיר לחלקה הזו; null = לא "
+                    "נספר (לא אפס)."}, len(cat)
+
+
+async def _tool_parcel_layer(request, db, user, a) -> tuple[dict, int]:
+    cube_id = str(a.get("cube_id") or "").strip()
+    if not nadlan_layers.cube(cube_id):
+        raise ValueError(f"קובייה לא מוכרת: {cube_id!r} — ראו layer_catalog")
+    year = str(a["year"]).strip() if a.get("year") is not None else None
+    if year is not None and not (len(year) == 4 and year.isdigit()):
+        raise ValueError("year חייב להיות שנה בת ארבע ספרות")
+    parcel = await _parcel(a)
+    body = await nadlan_layers.parcel_cube(cube_id, parcel, year)
+    n = len(body.get("features") or body.get("lots") or body.get("rows") or [])
+    return {**SOURCE_NOTE, **body}, n
+
+
+async def _tool_parcel_source(request, db, user, a) -> tuple[dict, int]:
+    source = str(a.get("source") or "").strip()
+    if source not in nadlan_sources.SOURCES:
+        raise ValueError(f"source חייב להיות אחד מ: {', '.join(nadlan_sources.SOURCES)}")
+    parcel = await _parcel(a)
+    res = await nadlan_sources.source_rows(
+        source, parcel,
+        limit=_clamp(a.get("limit"), 1, nadlan_sources.MAX_ROWS, 50),
+        offset=_clamp(a.get("offset"), 0, 100_000, 0))
+    # A source's own rows, as published: not the processed crosswalk.
+    return {"source": "שורות המקור כפי שפורסמו, דרך נדל\"ן לעם (over.org.il)",
+            "page_url": SOURCE_NOTE["page_url"], "processed": False,
+            "parcel_key": parcel["parcel_key"], **res}, len(res.get("rows") or [])
+
+
+async def _tool_search(request, db, user, a) -> tuple[dict, int]:
+    await _require_ready()
+    q = str(a.get("q") or "").strip()
+    if not q:
+        raise ValueError("נדרש q")
+    res = await nadlan_search.search(q[:200])
+    n = sum(len(res.get(k) or []) for k in ("properties", "tenders", "plans", "streets"))
+    return {**SOURCE_NOTE, **res, "caveats": _caveats()}, n
+
+
 _IMPL = {
+    "layer_catalog": _tool_layer_catalog,
+    "parcel_layers": _tool_parcel_layers,
+    "parcel_layer": _tool_parcel_layer,
+    "parcel_source": _tool_parcel_source,
+    "search": _tool_search,
     "parcel_tenders": _tool_parcel_tenders,
     "lookup_property": _tool_lookup,
     "parcel_deals": _tool_parcel_deals,

@@ -9,6 +9,7 @@ from app.client_ip import client_ip_key
 from app.config import settings
 
 USER_KEY_PREFIX = "u:"
+API_KEY_PREFIX = "k:"   # "k:<tier>:<key id>" — app/services/api_keys.ApiKeyPrincipal.rate_key
 
 
 def rate_limit_key(request: Request) -> str:
@@ -19,7 +20,13 @@ def rate_limit_key(request: Request) -> str:
     gets the signed-in tier (see TieredLimiter). Everyone else is counted by the
     REAL client IP (app/client_ip.py), never slowapi's get_remote_address, which
     behind a proxy collapses every limit into one global bucket.
+
+    A personal API key, already verified and scope-checked by
+    app/api_key_middleware.py, is counted per KEY at the key's tier.
     """
+    principal = getattr(request.state, "api_key", None)
+    if principal is not None:
+        return principal.rate_key
     auth = request.headers.get("authorization") or ""
     if auth[:7].lower() == "bearer ":
         token = auth[7:].strip()
@@ -62,6 +69,9 @@ class TieredLimiter(Limiter):
 
     def _tiered(self, limit_value):
         def provider(key: str) -> str:
+            if key.startswith(API_KEY_PREFIX):
+                from app.services.api_keys import tier_multiplier
+                return scale_limit(limit_value, tier_multiplier(key.split(":", 2)[1]))
             if key.startswith(USER_KEY_PREFIX):
                 return scale_limit(limit_value, int(settings.signed_in_rate_multiplier or 1))
             return limit_value
@@ -108,12 +118,14 @@ limiter = TieredLimiter(key_func=rate_limit_key, key_style="endpoint")
 # Sent with every 429, so a collector that hits a limit learns the sanctioned
 # ways to get data at scale instead of rotating addresses.
 BULK_HINT = {
-    "he": "לאיסוף בהיקף גדול: התחברו לאתר ושלחו Authorization: Bearer <token> — "
-          "המגבלות לחשבון מחובר גבוהות פי כמה; או משכו טבלה שלמה בבת אחת "
+    "he": "לאיסוף בהיקף גדול: התחברו לאתר ושלחו Authorization: Bearer <token>, "
+          "או בקשו מפתח API אישי ושלחו X-API-Key — המגבלות גבוהות פי כמה; "
+          "או משכו טבלה שלמה בבת אחת "
           "(‎/api/append/{id}/download.csv, קובצי Parquet, או SQL ב-/data) "
           "במקום פריט-פריט. פירוט: https://over.org.il/api#limits",
-    "en": "For bulk collection: sign in and send Authorization: Bearer <token> "
-          "(signed-in limits are several times higher), or pull a whole table at "
+    "en": "For bulk collection: sign in and send Authorization: Bearer <token>, "
+          "or ask for a personal API key and send X-API-Key (limits are several "
+          "times higher), or pull a whole table at "
           "once (/api/append/{id}/download.csv, Parquet files, or SQL at /data) "
           "instead of item by item. See https://over.org.il/api#limits",
 }
@@ -152,8 +164,10 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSO
     status, same headers, but a Hebrew ``detail`` that says how long to wait.
     """
     retry_after = _retry_after_seconds(request)
-    who = "מהחשבון שלכם" if rate_limit_key(request).startswith(USER_KEY_PREFIX) \
-        else "מכתובת ה-IP שלכם"
+    rk = rate_limit_key(request)
+    who = ("ממפתח ה-API שלכם" if rk.startswith(API_KEY_PREFIX)
+           else "מהחשבון שלכם" if rk.startswith(USER_KEY_PREFIX)
+           else "מכתובת ה-IP שלכם")
     detail = (
         f"יותר מדי בקשות {who} — הגעתם למגבלת הקצב של הפעולה הזו "
         f"({exc.detail}). נסו שוב בעוד {_humanize(retry_after)}."

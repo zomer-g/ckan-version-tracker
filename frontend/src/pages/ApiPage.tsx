@@ -461,6 +461,21 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
         description: "מוני העל של הפרויקט ואחוזי הכיסוי בפועל — כמה כתובות עם נקודה, כמה משויכות לחלקה, כמה עם מיקוד ברמת הכתובת.",
         example: "/api/nadlan/stats",
       },
+      {
+        path: "/api/nadlan/search",
+        description: "תיבת החיפוש הכללית: כל פירוש של q זה לצד זה — נכסים (כתובת, גוש/חלקה, מיקוד, נקודה), מכרזי רמ\"י, תכניות ורחובות.",
+        example: "/api/nadlan/search?q=גוש 6319 חלקה 225",
+      },
+      {
+        path: "/api/nadlan/layers · /parcel/{gush}/{helka}/layers · /parcel/{gush}/{helka}/layer/{cube_id}",
+        description: "קוביות המידע (שכבות GIS ומאגרים: תב\"ע, מגרשים, מכרזי רמ\"י, פשיעה, מקלטים, רעש ועוד): הקטלוג, הקטלוג לחלקה אחת עם מספר הפריטים בכל קובייה, וקובייה אחת לחלקה. year — שנה לקוביית הפשיעה.",
+        example: "/api/nadlan/parcel/6319/225/layers",
+      },
+      {
+        path: "/api/nadlan/parcel/{gush}/{helka}/source/{source}",
+        description: "השורות המקוריות של מקור אחד לחלקה, כפי שפורסמו (processed=false), בעמודים: gazetteer, parcels, postal או stat_area.",
+        example: "/api/nadlan/parcel/6319/225/source/gazetteer?limit=50",
+      },
     ],
   },
   {
@@ -753,7 +768,7 @@ const MCP_SERVERS: {
     path: "/nadlan/mcp",
     purpose:
       "שואלים בשפה חופשית על נכס — \"מה יש בגוש 6319 חלקה 225\", \"מה הכתובת הזו\" — ומקבלים את כל צורות הזיהוי האחרות: גוש, חלקה ותת-גוש, יישוב ומחוז, כתובות ומיקודים, הנקודה על המפה, האזור הסטטיסטי (א\"ס) עם אוכלוסייה ומדד חברתי-כלכלי, וסיכום עסקאות מיסוי מקרקעין. השרת יודע את המלכודות שמפילות תשובה שנראית נכונה: צמד גוש-חלקה עמום, שיוך כתובת שהוא ספציאלי ולא השוואת מחרוזות, ומדד חברתי-כלכלי שמתפרסם על חלוקת אזורים אחרת.",
-    tools: ["lookup_property", "parcel_deals", "parcel_tenders", "suggest_streets", "parcel_geometry", "coverage_stats"],
+    tools: ["lookup_property", "search", "parcel_deals", "parcel_tenders", "parcel_layers", "parcel_layer", "layer_catalog", "parcel_source", "suggest_streets", "parcel_geometry", "coverage_stats"],
   },
   {
     key: "deals",
@@ -958,6 +973,148 @@ function LookerCard() {
   );
 }
 
+// Personal API keys (app/services/api_keys.py). Tier multiples and scopes are
+// mirrored from TIERS / SCOPES there; the nadlan family limit is 300/min anonymous.
+const KEY_TIERS: { id: string; label: string; mult: number }[] = [
+  { id: "basic", label: "basic", mult: 10 },
+  { id: "standard", label: "standard (ברירת מחדל)", mult: 20 },
+  { id: "high", label: "high", mult: 50 },
+];
+
+function ApiKeysCard() {
+  const base = typeof window !== "undefined" ? window.location.origin : "https://www.over.org.il";
+  const pre = { background: "var(--surface)", padding: "0.6rem 0.8rem", borderRadius: "6px", overflowX: "auto" as const, fontSize: "0.8rem", margin: "0.4rem 0 0" };
+  const curl = `curl -H "X-API-Key: $OVER_API_KEY" \\
+  "${base}/api/nadlan/lookup?gush=6319&helka=225&fields=identity,zip,stat_area,deals"`;
+  const mcpCall = `curl -X POST "${base}/nadlan/mcp" \\
+  -H "Authorization: Bearer $OVER_API_KEY" \\
+  -H "Content-Type: application/json" -H "Accept: application/json" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
+       "params":{"name":"parcel_layers","arguments":{"gush":6319,"helka":225}}}'`;
+  const mcpConfig = `{
+  "mcpServers": {
+    "over-nadlan": {
+      "type": "http",
+      "url": "${base}/nadlan/mcp",
+      "headers": { "Authorization": "Bearer \${OVER_API_KEY}" }
+    }
+  }
+}`;
+  return (
+    <section id="api-keys" className="api-mcp-card" aria-labelledby="api-keys-title">
+      <div className="api-mcp-header">
+        <h2 id="api-keys-title" className="api-mcp-title">מפתח API אישי — לשרת שלכם</h2>
+      </div>
+      <p className="api-mcp-lead">
+        ה-API פתוח בלי מפתח. מפתח אישי נועד למי שמזרים נתונים לאתר או לשירות משלו:
+        מגבלות קצב גבוהות יותר שנספרות למפתח ולא לכתובת ה-IP, גישה לשרת ה-MCP בלי
+        התחברות Google, ומעקב שימוש. המפתח נפתח רק למשפחות ה-API שהוגדרו לו
+        (נדל״ן לעם, עסקאות נדל״ן ומכרזי רמ״י, מחירים, שאלות לעם) ולשרתי ה-MCP
+        שלהן — לעולם לא ל-SQL החופשי ולא לממשק הניהול.
+      </p>
+
+      <div className="api-mcp-subcard">
+        <h3 className="api-mcp-subtitle">איך מקבלים מפתח</h3>
+        <p style={{ margin: 0 }}>
+          פנו אלינו (פרטי הקשר בעמוד <Link to="/about">אודות</Link>) וספרו לאיזה שימוש. המפתח
+          מונפק בממשק הניהול, מוצג פעם אחת בלבד ונשמר אצלנו רק כגיבוב (hash) — אם
+          אבד, מנפיקים חדש ומבטלים את הישן. למפתח יכול להיות תאריך תפוגה, והוא ניתן
+          לביטול בכל רגע.
+        </p>
+      </div>
+
+      <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
+        <h3 className="api-mcp-subtitle">שימוש — REST</h3>
+        <p style={{ margin: 0 }}>
+          שלחו את המפתח בכותרת <code dir="ltr">X-API-Key</code> או{" "}
+          <code dir="ltr">Authorization: Bearer over_…</code> — לעולם לא בכתובת (URL).
+          מפתח שבוטל, שפג תוקפו או שאינו מוכר מקבל 401 (ולא נענה כאנונימי); מפתח
+          על נתיב מחוץ להרשאותיו מקבל 403.
+        </p>
+        <pre dir="ltr" style={pre}><code>{curl}</code></pre>
+      </div>
+
+      <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
+        <h3 className="api-mcp-subtitle">שימוש — MCP</h3>
+        <p style={{ margin: 0 }}>
+          אותו מפתח פותח את שרת ה-MCP של כל משפחה שבהרשאותיו (למשל{" "}
+          <code dir="ltr">/nadlan/mcp</code>), בלי זרימת OAuth. כל כלי שבשרת זמין גם
+          בקריאת JSON-RPC ישירה:
+        </p>
+        <pre dir="ltr" style={pre}><code>{mcpCall}</code></pre>
+        <p style={{ margin: "0.6rem 0 0" }}>או בהגדרת לקוח MCP שתומך בכותרות:</p>
+        <pre dir="ltr" style={pre}><code>{mcpConfig}</code></pre>
+      </div>
+
+      <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
+        <h3 className="api-mcp-subtitle">מגבלות לפי רמה</h3>
+        <p style={{ margin: "0 0 0.4rem" }}>
+          כל מגבלה לדקה של נקודת קצה מוכפלת לפי רמת המפתח, ונספרת למפתח עצמו.
+          ב-MCP: {60} קריאות לדקה כפול אותו מכפיל (קריאה במנה — batch — נספרת לכל הודעה).
+        </p>
+        <div className="scroll-region" style={{ overflowX: "auto" }}>
+          <table style={{ borderCollapse: "collapse", fontSize: "0.85rem" }}>
+            <thead>
+              <tr style={{ textAlign: "right" }}>
+                <th scope="col" style={{ padding: "0.3rem 0.6rem" }}>רמה</th>
+                <th scope="col" style={{ padding: "0.3rem 0.6rem" }}>מכפיל</th>
+                <th scope="col" style={{ padding: "0.3rem 0.6rem" }}>נדל״ן לעם, כל הנתיבים יחד</th>
+                <th scope="col" style={{ padding: "0.3rem 0.6rem" }}>MCP</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style={{ padding: "0.3rem 0.6rem" }}>ללא מפתח (לכל IP)</td>
+                <td style={{ padding: "0.3rem 0.6rem" }}>×1</td>
+                <td style={{ padding: "0.3rem 0.6rem" }}>300 לדקה</td>
+                <td style={{ padding: "0.3rem 0.6rem" }}>—</td>
+              </tr>
+              <tr>
+                <td style={{ padding: "0.3rem 0.6rem" }}>משתמש מחובר</td>
+                <td style={{ padding: "0.3rem 0.6rem" }}>×10</td>
+                <td style={{ padding: "0.3rem 0.6rem" }}>3,000 לדקה</td>
+                <td style={{ padding: "0.3rem 0.6rem" }}>—</td>
+              </tr>
+              {KEY_TIERS.map((t) => (
+                <tr key={t.id}>
+                  <td style={{ padding: "0.3rem 0.6rem" }}>מפתח {t.label}</td>
+                  <td style={{ padding: "0.3rem 0.6rem" }}>×{t.mult}</td>
+                  <td style={{ padding: "0.3rem 0.6rem" }}>{(300 * t.mult).toLocaleString()} לדקה</td>
+                  <td style={{ padding: "0.3rem 0.6rem" }}>{(60 * t.mult).toLocaleString()} לדקה</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p style={{ margin: "0.4rem 0 0" }}>
+          חריגה מחזירה 429 עם <code dir="ltr">Retry-After</code>. לכל נתיב יש גם מגבלה
+          משלו (למשל פוליגון החלקה: 30 לדקה ללא מפתח), שמוכפלת באותו אופן.
+        </p>
+      </div>
+
+      <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
+        <h3 className="api-mcp-subtitle">בצד השרת בלבד</h3>
+        <p style={{ margin: 0 }}>
+          המפתח הוא סוד: שמרו אותו במשתנה סביבה בשרת שלכם, ותנו לדפדפן לפנות לשרת
+          שלכם (proxy) ולא ישירות אלינו. מפתח שמוטמע בקוד JavaScript של דף אינטרנט
+          גלוי לכל מבקר, וכל אחד יוכל להשתמש בו ולכלות את המגבלות שלכם. מדפדפן
+          אפשר לקרוא ל-API הפתוח בלי מפתח.
+        </p>
+      </div>
+
+      <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
+        <h3 className="api-mcp-subtitle">לנתונים בהיקף גדול — בלי מפתח בכלל</h3>
+        <p style={{ margin: 0 }}>
+          במקום לעבור פריט-פריט, משכו טבלה שלמה בבת אחת:{" "}
+          <code dir="ltr">/api/append/{"{id}"}/download.csv</code>, קובצי Parquet, או SQL
+          חופשי ב-<a href="/data">/data</a> (דורש התחברות). זה מהיר יותר עבורכם וזול
+          יותר עבורנו.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 function EndpointCard({ ep }: { ep: ApiEndpoint }) {
   const baseUrl = typeof window !== "undefined" ? window.location.origin : "";
   const method = ep.method ?? "GET";
@@ -1049,10 +1206,11 @@ export default function ApiPage() {
             .
           </p>
           <p id="limits">
-            {t("api.intro_limits", "מגבלות קצב: לכל נקודת קצה מגבלה לדקה, לכל כתובת IP (בדרך כלל 30–120 קריאות לדקה), ולכל נקודות הקצה של נדל״ן לעם יחד 300 לדקה. חריגה מחזירה 429 עם Retry-After. לאיסוף בהיקף גדול: התחברו ושלחו Authorization: Bearer — המגבלות לחשבון מחובר גבוהות פי 10; או משכו טבלה שלמה בבת אחת (download.csv, קובצי Parquet או SQL ב-/data) במקום פריט-פריט.")}
+            {t("api.intro_limits", "מגבלות קצב: לכל נקודת קצה מגבלה לדקה, לכל כתובת IP (בדרך כלל 30–120 קריאות לדקה), ולכל נקודות הקצה של נדל״ן לעם יחד 300 לדקה. חריגה מחזירה 429 עם Retry-After. לאיסוף בהיקף גדול: התחברו ושלחו Authorization: Bearer — המגבלות לחשבון מחובר גבוהות פי 10; לשרת משלכם — מפתח API אישי (ראו למטה, פי 10–50); או משכו טבלה שלמה בבת אחת (download.csv, קובצי Parquet או SQL ב-/data) במקום פריט-פריט.")}
           </p>
         </div>
 
+        <ApiKeysCard />
         <McpCard />
         <LookerCard />
 

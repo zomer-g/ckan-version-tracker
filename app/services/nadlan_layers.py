@@ -822,3 +822,35 @@ async def crime_cube(parcel: dict, year: str | None = None) -> dict:
         "groups": groups,
         "notes": notes,
     }
+
+
+# ── what the REST routes and the MCP tools both serve ─────────────────────────
+# /api/nadlan/parcel/{g}/{h}/layers and /layer/{id} on one side, the
+# parcel_layers / parcel_layer MCP tools on the other: the same two functions,
+# so the two surfaces cannot answer one parcel differently.
+
+async def parcel_catalog(parcel: dict) -> list[dict]:
+    """The cube catalog for ONE parcel, each cube carrying how many features it
+    would return (``hits``). One UNION of GiST probes; nothing else is read."""
+    cat, hits = await asyncio.gather(catalog(), probe(parcel))
+    # Every probed table answers a row even at zero (an aggregate without
+    # GROUP BY), so a missing key means "not counted", never "none there".
+    for c in cat:
+        c["hits"] = hits.get(c["id"])
+    return cat
+
+
+async def parcel_cube(cube_id: str, parcel: dict, year: str | None = None) -> dict | None:
+    """One cube for one parcel: ``{cube, parcel_key, ...body}``, or None when
+    ``cube_id`` is not a cube."""
+    c = cube(cube_id)
+    if not c:
+        return None
+    if c["grain"] == "stat_area":
+        body = await crime_cube(parcel, year)
+    elif c["grain"] == "gush_helka":
+        body = await tenders_cube(parcel)
+    else:
+        body = await spatial_cube(c, parcel)
+    meta = {k: v for k, v in c.items() if k != "datasets"}
+    return {"cube": meta, "parcel_key": parcel["parcel_key"], **body}

@@ -75,6 +75,7 @@ from app.api.tags import router as tags_router
 from app.api.tags import admin_router as admin_tags_router
 from app.api.admin_mcp_users import router as admin_mcp_users_router
 from app.api.admin_api_access import router as admin_api_access_router
+from app.api.admin_api_keys import router as admin_api_keys_router
 from app.api.page_content import router as page_content_router
 from app.api.page_content import admin_router as admin_page_content_router
 from app.api.decision_analysis import router as decision_analysis_router
@@ -156,6 +157,7 @@ SENSITIVE_TABLES = frozenset({
     "mcp_oauth_codes",
     "mcp_usage_events",
     "mcp_refresh_tokens",
+    "api_keys",
 })
 
 # Built-in roles the console role must not hold: each reaches past table grants
@@ -618,6 +620,12 @@ app.openapi = _public_openapi
 # Per-IP data budget for the bulk public API (/api/v1, /api/append): blocks a
 # single client from siphoning an unreasonable VOLUME of data (cost guard) on
 # top of the per-minute request limiter. See app/api_budget_middleware.py.
+# Personal API keys (X-API-Key / Bearer over_…) on the scoped REST families:
+# refuses a bad or out-of-scope key, and hands a good one to the rate limiter.
+# Innermost of these, so CORS and the access log wrap its 401/403.
+from app.api_key_middleware import ApiKeyMiddleware
+app.add_middleware(ApiKeyMiddleware)
+
 from app.api_budget_middleware import ApiBudgetMiddleware
 app.add_middleware(ApiBudgetMiddleware)
 
@@ -910,6 +918,7 @@ app.include_router(admin_tags_router)
 app.include_router(v1_router)
 app.include_router(admin_mcp_users_router)
 app.include_router(admin_api_access_router)
+app.include_router(admin_api_keys_router)
 app.include_router(page_content_router)
 app.include_router(admin_page_content_router)
 app.include_router(decision_analysis_router)
