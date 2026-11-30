@@ -205,6 +205,8 @@ _MCP_PREFIXES = (
     config.SQL_MCP_PREFIX,
     config.ELECTIONS_MCP_PREFIX,
     config.PRICES_MCP_PREFIX,
+    config.NADLAN_MCP_PREFIX,
+    config.DEALS_MCP_PREFIX,
     config.QUESTIONS_MCP_PREFIX,
 )
 

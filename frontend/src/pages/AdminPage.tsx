@@ -37,6 +37,7 @@ import HealthChecksPanel from "../components/HealthChecksPanel";
 import CopyListButton from "../components/CopyListButton";
 import McpUsersPanel from "../components/McpUsersPanel";
 import ApiAccessPanel from "../components/ApiAccessPanel";
+import ApiKeysPanel from "../components/ApiKeysPanel";
 import NlQueryAdminPanel from "../components/NlQueryAdminPanel";
 import PageContentPanel from "../components/PageContentPanel";
 import DecisionAnalysisPanel from "../components/DecisionAnalysisPanel";
@@ -1829,7 +1830,7 @@ export default function AdminPage() {
 
       {tab === "mcp" && <McpUsersPanel />}
 
-      {tab === "api" && <ApiAccessPanel />}
+      {tab === "api" && (<><ApiKeysPanel /><ApiAccessPanel /></>)}
 
       {tab === "content" && <PageContentPanel />}
 

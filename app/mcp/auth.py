@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse, Response
 from app.mcp.config import (
     MCP_JWT_AUDIENCE, mcp_jwt_secret, mcp_service_token, mcp_url,
 )
-from app.mcp.usage import current_server, server_from_path
+from app.mcp.usage import current_api_key, current_server, server_from_path
 from app.services.api_access_log import stamp_actor
 from app.models.mcp import ApiUser
 
@@ -30,6 +30,10 @@ from app.models.mcp import ApiUser
 # events (mcp_usage_events.api_user_id → api_users.id, NOT NULL FK) still log
 # for service traffic. MUST stay in lockstep with that migration's insert.
 SERVICE_USER_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+# The api_users principal every personal-API-key call is logged under (seeded
+# by migration 080, for the same NOT NULL FK). The key itself is recorded in
+# mcp_usage_events.api_key_id. MUST stay in lockstep with that migration.
+API_KEY_USER_ID = uuid.UUID("00000000-0000-4000-8000-000000000002")
 
 
 @dataclass
@@ -38,6 +42,46 @@ class McpUser:
     email: str
     tier: str
     client_id: str | None
+    api_key_id: uuid.UUID | None = None
+
+
+def _batch_cost(request: Request) -> int:
+    """How many JSON-RPC messages this request carries (a batch counts each)."""
+    body = getattr(request, "_json", None)
+    return len(body) if isinstance(body, list) else 1
+
+
+async def _authenticate_key(request: Request, key: str, challenge_fn) -> McpUser | Response:
+    """A personal API key on an MCP server: valid, in scope, under its limit."""
+    from app.services import api_keys
+    try:
+        p = await api_keys.verify(key)
+    except api_keys.KeyRefused as e:
+        stamp_actor(request, "bearer_invalid", None, f"api-key:{e.reason}")
+        return challenge_fn("invalid_token", f"API key {e.reason}")
+    stamp_actor(request, "api_key", str(p.id), p.label)
+    server = current_server.get()
+    if not p.allows_mcp(server):
+        resp = challenge_fn("insufficient_scope",
+                            f"This API key does not open the {server} MCP server")
+        resp.status_code = 403
+        return resp
+    # Peek at the body (Starlette caches it for the route) so a batch is
+    # charged per message, not as one call.
+    try:
+        await request.json()
+    except Exception:  # noqa: BLE001 — the route answers a parse error itself
+        pass
+    wait = api_keys.check_mcp_rate(p, _batch_cost(request))
+    if wait is not None:
+        return JSONResponse(
+            status_code=429, headers={"Retry-After": str(wait)},
+            content={"error": "rate_limited",
+                     "error_description": f"API key over its MCP limit "
+                                          f"({api_keys.mcp_limit_for(p)}); retry in {wait}s"})
+    current_api_key.set(p.id)
+    return McpUser(id=API_KEY_USER_ID, email=f"api-key:{p.prefix}", tier=f"key:{p.tier}",
+                   client_id=None, api_key_id=p.id)
 
 
 def _service_user() -> "McpUser":
@@ -78,6 +122,16 @@ async def authenticate(
 
     # Stamp the server for this request's usage rows (app/mcp/usage.py).
     current_server.set(server_from_path(request.url.path))
+    current_api_key.set(None)
+
+    # ── personal API key (X-API-Key, or Bearer over_…) ──
+    # Checked first: a key is never a JWT and never the service token. Opens
+    # only the servers its scopes name (app/services/api_keys.SCOPES) — never
+    # the SQL console, which is in no scope.
+    from app.services.api_keys import extract_key
+    key = extract_key(request.headers)
+    if key is not None:
+        return await _authenticate_key(request, key, _challenge)
 
     header = request.headers.get("authorization") or ""
     if not header.lower().startswith("bearer "):

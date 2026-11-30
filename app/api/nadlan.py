@@ -38,8 +38,6 @@ The data here is DERIVED — the crosswalk between four sources, not any one of
 them — so every response carries ``processed: true`` and the coverage caveats
 travel with it rather than being left for the UI to remember.
 """
-import asyncio
-
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 
 from app.rate_limit import limiter
@@ -237,13 +235,8 @@ async def nadlan_parcel_layers(
     is read until a cube is opened."""
     await _require_ready()
     parcel = await _parcel_or_404(gush, helka, suffix)
-    cat, hits = await asyncio.gather(nadlan_layers.catalog(),
-                                     nadlan_layers.probe(parcel))
-    # Every probed table answers a row even at zero (an aggregate without
-    # GROUP BY), so a missing key means "not counted", never "none there".
-    for c in cat:
-        c["hits"] = hits.get(c["id"])
-    return {"parcel_key": parcel["parcel_key"], "data": cat, "processed": True}
+    return {"parcel_key": parcel["parcel_key"],
+            "data": await nadlan_layers.parcel_catalog(parcel), "processed": True}
 
 
 @router.get("/parcel/{gush}/{helka}/layer/{cube_id}")
@@ -262,19 +255,11 @@ async def nadlan_parcel_layer(
     lookup, because there are dozens of cubes and a lookup returns up to 200
     parcels."""
     await _require_ready()
-    c = nadlan_layers.cube(cube_id)
-    if not c:
+    if not nadlan_layers.cube(cube_id):
         raise HTTPException(status_code=404, detail="קובייה לא מוכרת")
     parcel = await _parcel_or_404(gush, helka, suffix)
-    if c["grain"] == "stat_area":
-        body = await nadlan_layers.crime_cube(parcel, year)
-    elif c["grain"] == "gush_helka":
-        body = await nadlan_layers.tenders_cube(parcel)
-    else:
-        body = await nadlan_layers.spatial_cube(c, parcel)
-    meta = {k: v for k, v in c.items() if k != "datasets"}
-    return {"cube": meta, "parcel_key": parcel["parcel_key"], **body,
-            "processed": True}
+    body = await nadlan_layers.parcel_cube(cube_id, parcel, year)
+    return {**body, "processed": True}
 
 
 @router.get("/point")
