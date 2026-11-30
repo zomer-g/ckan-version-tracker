@@ -1,14 +1,14 @@
-"""מפת מחירים — the Tax Authority register's median price per sqm, per area.
+"""מפת מחירים: the Tax Authority register's median price per sqm, per area.
 
     GET /api/deals/price-map/{level}/{z}/{x}/{y}.geojson?kind=apt&years=3
 
 One map tile of areas, each with the median normalised price per sqm of the
 deals inside it and the change against the period before. Four divisions:
 
-* ``hood``   — neighbourhoods (Survey of Israel, GovMap layer 22), tile z 12
-* ``stat``   — CBS 2022 statistical areas, tile z 12
-* ``gush``   — registration blocks (sub-gush shapes), tile z 13
-* ``parcel`` — parcels (Survey of Israel cadastre), tile z 15
+* ``hood``: neighbourhoods (Survey of Israel, GovMap layer 22), tile z 12
+* ``stat``: CBS 2022 statistical areas, tile z 12
+* ``gush``: registration blocks (sub-gush shapes), tile z 13
+* ``parcel``: parcels (Survey of Israel cadastre), tile z 15
 
 Each level answers at one zoom only, so a tile is a stable URL that caches. An
 area that crosses a tile edge comes back whole in every tile it touches, with
