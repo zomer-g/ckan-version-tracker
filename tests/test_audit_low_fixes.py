@@ -103,3 +103,33 @@ def test_the_fdw_debug_route_is_gone():
 def test_readyz_is_registered():
     from app.main import app
     assert any(getattr(r, "path", "") == "/readyz" for r in app.routes)
+
+
+# ── login starts on the callback's host, so the state cookie reaches it ──────
+def _login_request(host, query="next=%2Fdata"):
+    return types.SimpleNamespace(
+        headers={"host": host},
+        url=types.SimpleNamespace(scheme="https", path="/api/auth/sso/google", query=query))
+
+
+@pytest.mark.parametrize("base,host,expected", [
+    ("https://over.org.il", "www.over.org.il",
+     "https://over.org.il/api/auth/sso/google?next=%2Fdata"),
+    ("https://www.over.org.il", "over.org.il",
+     "https://www.over.org.il/api/auth/sso/google?next=%2Fdata"),
+    ("https://over.org.il", "over.org.il", None),        # already there
+    ("https://over.org.il", "OVER.ORG.IL:443", None),   # same host, other spelling
+    ("https://over.org.il", "evil.example", None),       # not a variant: no hop
+])
+def test_login_hops_to_the_callback_host(monkeypatch, base, host, expected):
+    monkeypatch.setattr(settings, "app_base_url", base)
+    assert oauth._callback_host_hop(_login_request(host)) == expected
+
+
+def test_login_on_the_other_host_redirects_before_setting_a_cookie(monkeypatch):
+    monkeypatch.setattr(settings, "app_base_url", "https://over.org.il")
+    monkeypatch.setattr(settings, "google_client_id", "cid")
+    fn = getattr(oauth.google_login, "__wrapped__", oauth.google_login)
+    resp = asyncio.run(fn(_login_request("www.over.org.il", ""), next_path=""))
+    assert resp.headers["location"] == "https://over.org.il/api/auth/sso/google"
+    assert "set-cookie" not in resp.headers
