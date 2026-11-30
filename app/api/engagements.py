@@ -21,7 +21,6 @@ Each row links back to its source: ``version_url`` (the version on OVER it was
 loaded from) and ``source_url`` (the Excel file on gov.il), plus the file name,
 sheet and original row number.
 """
-from __future__ import annotations
 
 import logging
 
