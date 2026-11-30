@@ -47,6 +47,14 @@ def test_a_bare_supplier_header_is_the_code_not_the_name():
     assert hm.fields[2] == "supplier_name"
 
 
+def test_the_exemption_text_wins_over_its_code_column():
+    """2026 layout: "סיבת פטור" = "0", "סיבת פטור ממכרז תיאור" = the regulation."""
+    hm = ep.map_header_row(["שם ספק", "סיבת פטור", "סיבת פטור ממכרז תיאור"], 1)
+    assert hm.fields == {0: "supplier_name", 2: "exemption_reason"}
+    assert hm.extra == {1: "סיבת פטור"}
+    assert hm.original["exemption_reason"] == "סיבת פטור ממכרז תיאור"
+
+
 def test_repeated_currency_is_the_invoice_currency():
     hm = ep.map_header_row(["מטבע", "ערך ההזמנה", "מטבע"], 1)
     assert hm.fields == {0: "currency", 1: "order_value", 2: "invoice_currency"}
@@ -233,7 +241,12 @@ def test_row_record_matches_the_column_list():
     assert cols["source_row"] == 7 and cols["sheet"] == "Sheet1"
     assert cols["supplier_name"] == "ספק"
     assert cols["extra"] == '{"x": 1}'
-    assert "ספק" in cols["search_text"] and "פ" in cols["search_text"]
+
+
+def test_search_uses_the_indexed_expression():
+    where, _ = eng.build_where({"q": "ניקיון"})
+    assert where == f"({eng.SEARCH_EXPR}) ILIKE $1"
+    assert "coalesce(\"supplier_name\", '')" in eng.SEARCH_EXPR
 
 
 def test_version_files_finds_the_csv_and_zip_parts():
@@ -266,3 +279,123 @@ def test_like_escapes_wildcards():
 def test_query_terms():
     assert eng.query_terms('a "שני מילים" ג׳ ספק') == ["שני מילים", "ג׳", "ספק"]
     assert eng.query_terms(None) == []
+
+
+# ── the load, end to end, against a fake pool and fake storage ──────────────
+import asyncio
+import re as _re
+import types
+import uuid
+import zipfile
+
+
+class _FakeConn:
+    def __init__(self, log):
+        self.log = log
+
+    def _check(self, sql, args):
+        nums = [int(n) for n in _re.findall(r"\$(\d+)", sql)]
+        assert (max(nums) if nums else 0) == len(args), (sql[:80], len(args))
+        self.log.append((sql, args))
+
+    async def execute(self, sql, *args):
+        self._check(sql, args)
+
+    async def fetch(self, sql, *args):
+        self._check(sql, args)
+        return []
+
+    async def fetchval(self, sql, *args):
+        self._check(sql, args)
+        return True if "advisory_lock" in sql else None
+
+    async def copy_records_to_table(self, table, *, records, columns, schema_name):
+        assert all(len(r) == len(columns) for r in records)
+        self.log.append(("COPY", table, records))
+
+    def transaction(self):
+        class T:
+            async def __aenter__(s):
+                return s
+
+            async def __aexit__(s, *a):
+                return False
+        return T()
+
+
+class _Acq:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __await__(self):
+        async def get():
+            return self.conn
+        return get().__await__()
+
+    async def __aenter__(self):
+        return self.conn
+
+    async def __aexit__(self, *a):
+        return False
+
+
+class _FakePool:
+    def __init__(self):
+        self.log = []
+        self.conn = _FakeConn(self.log)
+
+    def acquire(self, **kw):
+        return _Acq(self.conn)
+
+    async def release(self, conn):
+        pass
+
+
+def test_load_end_to_end(monkeypatch, tmp_path):
+    from app.services import storage_client as sc
+
+    good = _xlsx({"Sheet1": [HEADER_2019, ROW_2019, ROW_2019]})
+    bad = _xlsx({"Sheet1": [["מס\"ד", "חשבון", "שם חשבון", "תקנה", "תשלום בש\"ח"], [1, "4", "x", "08", 5]]})
+    zpath = tmp_path / "part.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.writestr("מאגר התשובות/attachments/א.xlsx", good)
+        z.writestr("מאגר התשובות/attachments/ב.xlsx", bad)
+        z.writestr("מאגר התשובות/attachments/מסמך.pdf", b"%PDF")
+    csv_text = ITEMS_CSV.encode("utf-8")
+
+    pool = _FakePool()
+    monkeypatch.setattr(eng.append_store, "get_pool", lambda: asyncio.sleep(0, pool))
+    monkeypatch.setattr(sc.storage_client, "is_configured", lambda: True)
+
+    async def get_bytes(v):
+        return csv_text
+
+    async def download(v, dest):
+        with open(dest, "wb") as f, open(zpath, "rb") as src:
+            f.write(src.read())
+        return True
+    monkeypatch.setattr(sc.storage_client, "get_object_bytes", get_bytes)
+    monkeypatch.setattr(sc.storage_client, "download_to_file", download)
+
+    version = types.SimpleNamespace(
+        id=uuid.uuid4(), version_number=11,
+        resource_mappings={"_zip_parts": ["r2:datasets/d/v1/p.zip"], "נתוני הסורק": "r2:datasets/d/v11/f.csv"})
+
+    async def latest(db):
+        return version
+    monkeypatch.setattr(eng, "_latest_version", latest)
+
+    out = asyncio.run(eng.load(None))
+    assert out["ok"] and out["parsed"] == 2 and out["rows"] == 2, out
+    assert out["not_excel_members"] == 1
+    copies = [e for e in pool.log if e[0] == "COPY"]
+    assert len(copies) == 1 and len(copies[0][2]) == 2
+    rec = dict(zip(eng.ROW_COLUMNS, copies[0][2][0]))
+    assert rec["source_row"] == 2 and rec["version_number"] == 11
+    assert rec["file_name"] == "א.xlsx"
+    stmts = [e for e in pool.log if e[0] != "COPY"]
+    upserts = [a for s, a in stmts if "INSERT INTO" in s]
+    statuses = {a[1]: a[18] for a in upserts}
+    assert statuses == {"א.xlsx": "loaded", "ב.xlsx": "no_header"}
+    assert any("COMMENT ON TABLE" in s for s, _ in stmts)
+    assert any("pg_advisory_unlock" in s for s, _ in stmts)

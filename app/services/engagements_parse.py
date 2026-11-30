@@ -238,6 +238,14 @@ MIN_MAPPED = 5
 #: this field. Only where the reports are consistent about it.
 SECOND_OCCURRENCE = {"currency": "invoice_currency"}
 
+#: Headers that take their field over from a column that claimed it earlier in
+#: the row. The 2026 layout carries "סיבת פטור" as a CODE ("0") and the text in
+#: "סיבת פטור ממכרז תיאור"; the text is the field, the code stays in extra.
+PREFERRED = {norm_header(h) for h in (
+    "סיבת פטור ממכרז תיאור", "סיבת פטור ממכרז תיאור / אופן רכישה",
+    "תאור סיבת פטור", "תיאור סיבת פטור", "תיאור אופן רכישה", "אופן רכישה תיאור",
+)}
+
 
 def map_header_row(cells: list[Any], row_number: int) -> HeaderMap:
     fields: dict[int, str] = {}
@@ -254,6 +262,13 @@ def map_header_row(cells: list[Any], row_number: int) -> HeaderMap:
             # A repeated "מטבע": the first is the order's, the second the invoice's.
             fields[i] = SECOND_OCCURRENCE[key]
             original[SECOND_OCCURRENCE[key]] = _WS.sub(" ", str(c)).strip()
+        elif key in original and norm_header(c) in PREFERRED:
+            prev = next(ci for ci, k in fields.items() if k == key)
+            extra[prev] = original[key]
+            del fields[prev]
+            dups.append(original[key])
+            fields[i] = key
+            original[key] = _WS.sub(" ", str(c)).strip()
         elif key in original:
             # Two columns claim one field ("תיאור" beside "תאור של ארגון רכש").
             # The first wins; the second is kept, verbatim, as an extra.

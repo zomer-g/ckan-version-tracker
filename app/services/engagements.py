@@ -154,8 +154,7 @@ def _ddl() -> list[str]:
             id bigserial PRIMARY KEY,
 {prov},
 {canon},
-            extra jsonb,
-            search_text text
+            extra jsonb
         )
         """,
         f"CREATE INDEX IF NOT EXISTS over_engagements_file_idx ON public.{_qi(ROWS_TABLE)} (file_sha256)",
@@ -176,12 +175,15 @@ async def ensure_tables() -> None:
     async with pool.acquire() as conn:
         for stmt in _ddl():
             await conn.execute(stmt)
-        # Substring search over ~a million rows needs a trigram index. pg_trgm
-        # is optional: without it search still works, by sequential scan.
+        # Substring search over ~4M rows needs a trigram index. It is an
+        # EXPRESSION index over SEARCH_EXPR rather than a stored text column:
+        # the column would add ~280 bytes to every row (~1.2 GB) to say what
+        # the row already says. pg_trgm is optional: without it search still
+        # works, by sequential scan.
         try:
             await conn.execute(
                 f"CREATE INDEX IF NOT EXISTS over_engagements_search_trgm "
-                f"ON public.{_qi(ROWS_TABLE)} USING gin (search_text gin_trgm_ops)")
+                f"ON public.{_qi(ROWS_TABLE)} USING gin (({SEARCH_EXPR}) gin_trgm_ops)")
             _trgm["ok"] = True
         except Exception:  # noqa: BLE001 — extension not installed / not ours to install
             _trgm["ok"] = False
@@ -268,14 +270,11 @@ def publisher_of(file_name: str, rows: list[dict]) -> str | None:
     return None
 
 
-_SEARCH_FIELDS = ("purpose", "supplier_name", "supplier_id", "purchasing_org", "company_name",
-                  "site_name", "budget_item_desc", "procurement_method", "exemption_reason",
-                  "order_number", "tender_ref")
-
-
-def search_text(publisher: str | None, f: dict) -> str:
-    parts = [publisher] + [f.get(k) for k in _SEARCH_FIELDS]
-    return " ".join(str(p) for p in parts if p)
+#: The columns free-text search reads, as ONE immutable expression — the same
+#: text in the trigram index and in every query, or the index is not used.
+SEARCH_FIELDS = ("publisher", "purpose", "supplier_name", "supplier_id", "purchasing_org",
+                 "company_name", "budget_item_desc", "exemption_reason", "procurement_method")
+SEARCH_EXPR = " || ' ' || ".join(f"coalesce({_qi(c)}, '')" for c in SEARCH_FIELDS)
 
 
 def file_report(kind, sheets: list[ep.SheetResult]) -> dict:
@@ -314,11 +313,10 @@ def _row_record(f: dict, *, prov: dict, sheet: str, row_no: int, extra: dict) ->
             prov["attachment_url"]]
     vals += [f.get(k) for k in ep.FIELD_KEYS]
     vals.append(json.dumps(extra, ensure_ascii=False, default=str) if extra else None)
-    vals.append(search_text(prov["publisher"], f))
     return tuple(vals)
 
 
-ROW_COLUMNS = [k for k, _, _ in PROVENANCE_COLS] + ep.FIELD_KEYS + ["extra", "search_text"]
+ROW_COLUMNS = [k for k, _, _ in PROVENANCE_COLS] + ep.FIELD_KEYS + ["extra"]
 
 
 def parse_member(blob: bytes, name: str) -> tuple[str | None, list[ep.SheetResult], str | None]:
@@ -333,6 +331,8 @@ def parse_member(blob: bytes, name: str) -> tuple[str | None, list[ep.SheetResul
 # ── the load ────────────────────────────────────────────────────────────────
 
 _state: dict = {"running": False, "last": None}
+#: pg advisory-lock key for the load ("engag" as a number; any constant will do).
+_LOCK_KEY = 0x656E676167
 
 
 async def _latest_version(db):
@@ -371,7 +371,17 @@ async def load(db, *, force: bool = False, limit: int | None = None) -> dict:
         return {"ok": False, "detail": "טעינה כבר רצה"}
     _state["running"] = True
     started = time.time()
+    # Across processes too: the admin trigger and the scheduler may sit in
+    # different workers, and two loads of one file would each delete and then
+    # insert its rows — twice. A session advisory lock on one held connection.
+    pool = lock_conn = None
+    locked = False
     try:
+        pool = await append_store.get_pool()
+        lock_conn = await pool.acquire()
+        locked = bool(await lock_conn.fetchval("SELECT pg_try_advisory_lock($1)", _LOCK_KEY))
+        if not locked:
+            return {"ok": False, "detail": "טעינה כבר רצה בתהליך אחר"}
         out = await _load(db, force=force, limit=limit)
         out["seconds"] = round(time.time() - started, 1)
         _state["last"] = {**out, "finished_at": datetime.now(timezone.utc).isoformat()}
@@ -379,6 +389,12 @@ async def load(db, *, force: bool = False, limit: int | None = None) -> dict:
         return out
     finally:
         _state["running"] = False
+        if lock_conn is not None:
+            try:
+                if locked:
+                    await lock_conn.execute("SELECT pg_advisory_unlock($1)", _LOCK_KEY)
+            finally:
+                await pool.release(lock_conn)
 
 
 async def _load(db, *, force: bool, limit: int | None) -> dict:
@@ -626,7 +642,7 @@ def build_where(f: dict) -> tuple[str, list]:
         conds.append(sql.replace("$?", f"${len(args)}"))
 
     for t in query_terms(f.get("q")):
-        add("search_text ILIKE $?", _like(t))
+        add(f"({SEARCH_EXPR}) ILIKE $?", _like(t))
     if f.get("supplier"):
         add("supplier_name ILIKE $?", _like(f["supplier"].strip()))
     if f.get("supplier_id"):
@@ -724,7 +740,6 @@ async def get_row(row_id: int) -> dict | None:
     if not rows:
         return None
     r = rows[0]
-    r.pop("search_text", None)
     for k in ("extra", "header_map"):
         if isinstance(r.get(k), str):
             try:

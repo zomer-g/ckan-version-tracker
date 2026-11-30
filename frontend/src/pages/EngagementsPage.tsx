@@ -75,6 +75,12 @@ function period(r: { report_year: number | null; report_quarter: number | null }
   return r.report_quarter ? `ר${r.report_quarter} ${r.report_year}` : String(r.report_year);
 }
 
+function showValue(v: unknown): string {
+  if (v == null || v === "") return "—";
+  if (typeof v === "number") return v.toLocaleString("he-IL", { maximumFractionDigits: 2 });
+  return String(v);
+}
+
 function ExtLink({ href, children }: { href: string; children?: React.ReactNode }) {
   return (
     <a href={href} target="_blank" rel="noopener noreferrer">
@@ -157,7 +163,7 @@ function RowDetail({ id, onClose }: { id: number; onClose: () => void }) {
                   .map((f) => (
                     <tr key={f.key}>
                       <th scope="row">{f.label}</th>
-                      <td>{f.value == null || f.value === "" ? "—" : String(f.value)}</td>
+                      <td><bdi>{showValue(f.value)}</bdi></td>
                       <td className="text-muted">{f.original_header || "—"}</td>
                     </tr>
                   ))}
@@ -171,7 +177,7 @@ function RowDetail({ id, onClose }: { id: number; onClose: () => void }) {
                 {extra.map(([k, v]) => (
                   <div key={k}>
                     <dt>{k}</dt>
-                    <dd>{String(v)}</dd>
+                    <dd><bdi>{showValue(v)}</bdi></dd>
                   </div>
                 ))}
               </dl>
@@ -347,14 +353,14 @@ function SearchTab({ stats }: { stats: EngagementStats | null }) {
                         aria-pressed={openRow === r.id}
                         onClick={() => update({ row: String(r.id) })}
                       >
-                        {r.purpose || r.budget_item_desc || "(ללא תיאור)"}
+                        <bdi>{r.purpose || r.budget_item_desc || "(ללא תיאור)"}</bdi>
                       </button>
                     </th>
                     <td>
-                      {r.supplier_name || "—"}
+                      <bdi>{r.supplier_name || "—"}</bdi>
                       {r.supplier_id && <div className="text-muted text-sm">ח"פ {r.supplier_id}</div>}
                     </td>
-                    <td>{r.publisher || r.purchasing_org || "—"}</td>
+                    <td><bdi>{r.publisher || r.purchasing_org || "—"}</bdi></td>
                     <td className="num">{money(r.order_value, r.currency)}</td>
                     <td className="eng-nowrap">{r.order_date || "—"}</td>
                     <td className="text-sm">
@@ -674,7 +680,7 @@ export default function EngagementsPage() {
             <div><b>{fmt(stats.files_loaded)}</b><span>דוחות שנטענו, מתוך {fmt(stats.files)} קבצים</span></div>
             <div><b>{fmt(stats.publishers)}</b><span>גופים מפרסמים</span></div>
             <div>
-              <b>{stats.year_min && stats.year_max ? `${stats.year_min}–${stats.year_max}` : "—"}</b>
+              <b>{stats.year_min && stats.year_max ? <bdi dir="ltr">{stats.year_min}–{stats.year_max}</bdi> : "—"}</b>
               <span>
                 שנות הדוחות ·{" "}
                 <ExtLink href={stats.dataset_url}>גרסה {stats.version_number ?? ""} של המאגר</ExtLink>
