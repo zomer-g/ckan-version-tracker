@@ -5,7 +5,7 @@ import base64
 import hmac
 import secrets
 import uuid
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -90,12 +90,41 @@ def _next_from_state(state: str | None) -> str | None:
     return _safe_next(raw)
 
 
+def _host_key(host: str) -> str:
+    host = (host or "").strip().lower().split(":", 1)[0]
+    return host[4:] if host.startswith("www.") else host
+
+
+def _callback_host_hop(request: Request) -> str | None:
+    """The same login URL on app_base_url's host, when the request came in on
+    the other spelling of it (www. vs bare). None when the hosts already match,
+    or when the request host is not a www./bare variant of the base host, so a
+    proxy that rewrites Host can never cause a redirect loop."""
+    base = urlparse(settings.app_base_url)
+    here = (request.headers.get("host") or "").strip().lower().split(":", 1)[0]
+    if not base.hostname or here == base.hostname.lower():
+        return None
+    if _host_key(here) != _host_key(base.hostname):
+        return None
+    query = f"?{request.url.query}" if request.url.query else ""
+    return f"{settings.app_base_url.rstrip('/')}{request.url.path}{query}"
+
+
 @router.get("/google")
 @limiter.limit("20/minute")
 async def google_login(request: Request, next_path: str = Query("", alias="next")):
     """Redirect user to Google's OAuth2 consent screen."""
     if not settings.google_client_id:
         raise HTTPException(status_code=501, detail="Google SSO not configured")
+
+    # The state cookie is host-only, and Google returns to the host in
+    # app_base_url. Pages live on www.over.org.il while app_base_url is
+    # over.org.il, so a cookie set on the host the reader started on never
+    # reached the callback and every sign-in failed. Start the flow on the
+    # callback's own host first, so the cookie is set where it will be read.
+    hop = _callback_host_hop(request)
+    if hop:
+        return RedirectResponse(url=hop)
 
     state = _state_with_next(_safe_next(next_path))
     params = {
