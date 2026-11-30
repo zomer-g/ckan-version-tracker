@@ -247,7 +247,9 @@ PREFERRED = {norm_header(h) for h in (
 )}
 
 
-def map_header_row(cells: list[Any], row_number: int) -> HeaderMap:
+def map_header_row(cells: list[Any], row_number: int,
+                   lookup: dict[str, str] | None = None) -> HeaderMap:
+    lookup = _LOOKUP if lookup is None else lookup
     fields: dict[int, str] = {}
     original: dict[str, str] = {}
     extra: dict[int, str] = {}
@@ -255,7 +257,7 @@ def map_header_row(cells: list[Any], row_number: int) -> HeaderMap:
     for i, c in enumerate(cells):
         if c is None or str(c).strip() == "":
             continue
-        key = field_for(c)
+        key = lookup.get(norm_header(c))
         if key is None:
             extra[i] = _WS.sub(" ", str(c)).strip()
         elif key in original and SECOND_OCCURRENCE.get(key) and SECOND_OCCURRENCE[key] not in original:
@@ -304,6 +306,64 @@ def find_header(rows: list[list[Any]], scan: int = 25) -> HeaderMap | None:
     for i, r in enumerate(rows[:scan]):
         hm = map_header_row(list(r), i + 1)
         if is_report_header(hm) and (best is None or hm.mapped_count > best.mapped_count):
+            best = hm
+    return best
+
+
+# ---------------------------------------------------------------------------
+# The second report type: payments to lawyers
+# ---------------------------------------------------------------------------
+# הסנגוריה הציבורית and הסיוע המשפטי publish, in the same collector and under
+# titles that say "דוח התקשרויות", what they PAID each private lawyer in the
+# quarter: account, name, budget item, amount. It is not an engagement report
+# (no order, no procurement method), so it gets its own table and its own,
+# much smaller, synonym table. Measured on version 11: five spellings of one
+# layout, ~45 files.
+
+PAYMENT_FIELDS: list[tuple[str, str, str]] = [
+    ("seq", "text", "מספר סידורי בדוח"),
+    ("payee_code", "text", "מספר החשבון / הספק (במרכבה)"),
+    ("payee_name", "text", "שם עורך הדין / המוטב"),
+    ("budget_item", "text", "תקנה תקציבית / פריט התחייבות"),
+    ("amount", "num", "הסכום ששולם בתקופה (₪)"),
+]
+PAYMENT_KEYS = [k for k, _, _ in PAYMENT_FIELDS]
+PAYMENT_KIND = {k: kind for k, kind, _ in PAYMENT_FIELDS}
+PAYMENT_LABEL = {k: label for k, _, label in PAYMENT_FIELDS}
+
+PAYMENT_SYNONYMS: dict[str, list[str]] = {
+    "seq": ["מס\"ד", "מספר סידורי"],
+    "payee_code": ["חשבון", "מספר ספק", "מספר חשבון"],
+    # In these reports a bare "ספק" IS the name (beside "מספר ספק").
+    "payee_name": ["שם חשבון", "שם ספק", "ספק", "שם עורך הדין"],
+    "budget_item": ["תקנה", "פריט התחייבות", "תקנה תקציבית"],
+    "amount": ["תשלום בש\"ח", "סה\"כ בש\"ח", "סכום בש\"ח", "סכום", "סה\"כ התשלומים", "סכום ששולם"],
+}
+
+_PAY_LOOKUP: dict[str, str] = {}
+for _k, _spellings in PAYMENT_SYNONYMS.items():
+    for _s in _spellings:
+        _n = norm_header(_s)
+        if _PAY_LOOKUP.get(_n, _k) != _k:  # pragma: no cover
+            raise ValueError(f"payment header {_s!r} maps twice")
+        _PAY_LOOKUP[_n] = _k
+
+#: Which publishers' files may hold a payments report. The layout (name +
+#: amount) is too generic to trust anywhere else: it is read only in files of
+#: these two units, by their file name or item title.
+PAYMENT_PUBLISHERS = re.compile(r"סנגור|סניגור|סיוע המשפטי|סיוע משפטי")
+
+
+def is_payment_header(hm: HeaderMap) -> bool:
+    keys = set(hm.fields.values())
+    return {"payee_name", "amount"} <= keys and bool(keys & {"payee_code", "budget_item"})
+
+
+def find_payment_header(rows: list[list[Any]], scan: int = 25) -> HeaderMap | None:
+    best: HeaderMap | None = None
+    for i, r in enumerate(rows[:scan]):
+        hm = map_header_row(list(r), i + 1, _PAY_LOOKUP)
+        if is_payment_header(hm) and (best is None or hm.mapped_count > best.mapped_count):
             best = hm
     return best
 
@@ -408,8 +468,8 @@ def json_value(v: Any) -> Any:
     return clean_text(v)
 
 
-def coerce(key: str, v: Any) -> Any:
-    kind = FIELD_KIND[key]
+def coerce(key: str, v: Any, kinds: dict[str, str] | None = None) -> Any:
+    kind = (kinds or FIELD_KIND)[key]
     if kind == "num":
         return to_num(v)
     if kind == "date":
@@ -477,6 +537,7 @@ class SheetResult:
     header: HeaderMap | None
     rows: list[tuple[int, dict, dict]]          # (row_number, fields, extra)
     skipped_blank: int = 0
+    report_type: str = "engagements"            # engagements | payments
 
 
 def _iter_xlsx(blob: bytes) -> Iterator[tuple[str, Iterator[tuple]]]:
@@ -525,18 +586,22 @@ _TOTAL_WORDS = ("סה\"כ", "סהכ", "סה״כ", "total", "סך הכל", "סך 
 
 def _is_total_row(fields: dict) -> bool:
     """A summary line: some text cell opens with "סה"כ" and the row names no
-    supplier and no order — a real engagement always has one of them."""
-    if fields.get("supplier_name") or fields.get("order_number") or fields.get("supplier_code"):
+    supplier and no order — a real engagement (or payee) always has one."""
+    if (fields.get("supplier_name") or fields.get("order_number") or fields.get("supplier_code")
+            or fields.get("payee_code")):
         return False
     return any(isinstance(v, str) and v.strip().casefold().startswith(_TOTAL_WORDS)
                for v in fields.values())
 
 
-def parse_workbook(blob: bytes, name: str) -> tuple[str | None, list[SheetResult]]:
+def parse_workbook(blob: bytes, name: str, *, payments: bool = False
+                   ) -> tuple[str | None, list[SheetResult]]:
     """Every sheet of one file, with its header found and its rows mapped.
 
     Returns (kind, sheets). A sheet with no report header is returned with
-    ``header=None`` and no rows, so the caller can report it.
+    ``header=None`` and no rows, so the caller can report it. With
+    ``payments``, a sheet that is not an engagement report is tried as a
+    payments report (see PAYMENT_PUBLISHERS for when the caller allows it).
     """
     kind = sniff_kind(blob, name)
     if kind is None:
@@ -551,7 +616,13 @@ def parse_workbook(blob: bytes, name: str) -> tuple[str | None, list[SheetResult
             all_rows.append(r)
         head = [list(r) for r in all_rows[:25]]
         hm = find_header(head)
-        res = SheetResult(name=str(sheet_name), total_rows=len(all_rows), header=hm, rows=[])
+        report_type, kinds = "engagements", FIELD_KIND
+        if hm is None and payments:
+            hm = find_payment_header(head)
+            if hm is not None:
+                report_type, kinds = "payments", PAYMENT_KIND
+        res = SheetResult(name=str(sheet_name), total_rows=len(all_rows), header=hm, rows=[],
+                          report_type=report_type)
         if hm is None:
             out.append(res)
             continue
@@ -563,7 +634,7 @@ def parse_workbook(blob: bytes, name: str) -> tuple[str | None, list[SheetResult
                 continue
             fields: dict[str, Any] = {}
             for ci, key in hm.fields.items():
-                fields[key] = coerce(key, r[ci] if ci < len(r) else None)
+                fields[key] = coerce(key, r[ci] if ci < len(r) else None, kinds)
             extra: dict[str, Any] = {}
             for ci, h in hm.extra.items():
                 v = json_value(r[ci]) if ci < len(r) else None
@@ -581,6 +652,9 @@ def parse_workbook(blob: bytes, name: str) -> tuple[str | None, list[SheetResult
                 res.skipped_blank += 1
                 continue
             if _is_total_row(fields):
+                res.skipped_blank += 1
+                continue
+            if report_type == "payments" and not (fields.get("payee_name") or fields.get("payee_code")):
                 res.skipped_blank += 1
                 continue
             res.rows.append((idx + 1, fields, extra))

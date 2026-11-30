@@ -16,6 +16,18 @@ other ``public.over_*`` indexes:
                             canonical schema, with its provenance (file, sheet,
                             original row number) and the unmapped cells in
                             ``extra`` (jsonb, keyed by their original header)
+    over_lawyer_payments    one row per payment line of the quarterly reports
+                            of הסנגוריה הציבורית / הסיוע המשפטי (what each
+                            private lawyer was paid) — a different report, so
+                            a table of its own, with the same provenance
+
+Latest report, with history. A report is cumulative, so one engagement — a
+line of an order: (office, order number, budget item), ``engagement_key`` —
+appears in every quarter's report of its office until it closes. Every
+appearance is kept; ``is_latest`` marks the rows of the latest report that
+holds it (by report year, quarter and publication date) and ``appearances``
+counts the reports. Surfaces show the latest by default and the history on
+request. A row without an order number has no key and stands alone.
 
 Re-runnable. A file is identified by its content hash. When a new version of
 the dataset arrives, only files whose hash has not been loaded (or was loaded
@@ -67,11 +79,12 @@ PAGE_URL = f"{SITE}/projects/engagements"
 
 ROWS_TABLE = "over_engagements"
 FILES_TABLE = "over_engagement_files"
-ALL_TABLES = (FILES_TABLE, ROWS_TABLE)
+PAYMENTS_TABLE = "over_lawyer_payments"
+ALL_TABLES = (FILES_TABLE, ROWS_TABLE, PAYMENTS_TABLE)
 
 #: Bump when parsing changes in a way that alters rows: every file is then
 #: re-read on the next load, not only the new ones.
-PARSER_VERSION = 1
+PARSER_VERSION = 2
 
 EXCEL_EXT = {"xlsx", "xls", "xlsm"}
 MAX_MEMBER_BYTES = 60 * 1024 * 1024
@@ -80,9 +93,10 @@ MAX_LIMIT = 200
 
 CAVEATS = [
     "דוח התקשרויות הוא מצטבר: התקשרות פתוחה מופיעה שוב בכל דוח רבעוני של המשרד עד "
-    "שהיא נסגרת, עם הסכומים המצטברים שלה. סכימה של ערך ההזמנה על פני דוחות סופרת את "
-    "אותה התקשרות כמה פעמים — כדי לספור התקשרות פעם אחת, קחו אותה מהדוח האחרון שבו "
-    "היא מופיעה (משרד + מספר הזמנה).",
+    "שהיא נסגרת, עם הסכומים המצטברים שלה. לכן כל התקשרות (משרד + מספר הזמנה + תקנה) "
+    "מוצגת פעם אחת, מהדוח האחרון שבו היא מופיעה, וההופעות הקודמות זמינות כהיסטוריה. "
+    "בטבלה ב-SQL: is_latest מסמן את ההופעה האחרונה; סכימה בלי הסינון הזה סופרת את אותה "
+    "התקשרות כמה פעמים.",
     "הסכומים במטבע ההזמנה (בעמודת המטבע). רובם בשקלים, אבל נציגויות בחו\"ל מדווחות "
     "בדולרים וביורו, ושום סכום לא הומר.",
     "הנתונים מאוחדים מקובצי האקסל שהמשרדים פרסמו, לפי טבלת מיפוי כותרות מפורשת. עמודה "
@@ -108,12 +122,21 @@ PROVENANCE_COLS: list[tuple[str, str, str]] = [
     ("report_quarter", "integer", "רבעון הדוח (1-4; ריק = שנתי/לא צוין)"),
     ("item_url_name", "text", "מזהה הפריט במאגר התשובות"),
     ("attachment_url", "text", "הקובץ באתר gov.il"),
+    ("report_date", "date", "תאריך פרסום הדוח במאגר התשובות"),
+]
+
+#: Engagements only: the latest-report bookkeeping (see the module docstring).
+LATEST_COLS: list[tuple[str, str, str]] = [
+    ("engagement_key", "text", "מזהה ההתקשרות בין דוחות: משרד | מספר הזמנה | תקנה"),
+    ("is_latest", "boolean", "האם זו ההופעה בדוח האחרון שבו ההתקשרות מופיעה"),
+    ("appearances", "integer", "בכמה דוחות ההתקשרות מופיעה"),
 ]
 
 
 def _ddl() -> list[str]:
     canon = ",\n".join(f"    {_qi(k)} {_PG_TYPE[kind]}" for k, kind, _ in ep.FIELDS)
     prov = ",\n".join(f"    {_qi(k)} {t}" for k, t, _ in PROVENANCE_COLS)
+    pay = ",\n".join(f"    {_qi(k)} {_PG_TYPE[kind]}" for k, kind, _ in ep.PAYMENT_FIELDS)
     return [
         f"""
         CREATE TABLE IF NOT EXISTS public.{_qi(FILES_TABLE)} (
@@ -138,6 +161,7 @@ def _ddl() -> list[str]:
             publisher            text,
             report_year          integer,
             report_quarter       integer,
+            report_type          text,
             status               text NOT NULL,
             error                text,
             rows_loaded          integer NOT NULL DEFAULT 0,
@@ -154,9 +178,24 @@ def _ddl() -> list[str]:
             id bigserial PRIMARY KEY,
 {prov},
 {canon},
+            extra jsonb,
+            engagement_key text,
+            is_latest boolean NOT NULL DEFAULT true,
+            appearances integer NOT NULL DEFAULT 1
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS public.{_qi(PAYMENTS_TABLE)} (
+            id bigserial PRIMARY KEY,
+{prov},
+{pay},
             extra jsonb
         )
         """,
+        f"CREATE INDEX IF NOT EXISTS over_engagements_key_idx ON public.{_qi(ROWS_TABLE)} (engagement_key)",
+        f"CREATE INDEX IF NOT EXISTS over_lawyer_payments_file_idx ON public.{_qi(PAYMENTS_TABLE)} (file_sha256)",
+        f"CREATE INDEX IF NOT EXISTS over_lawyer_payments_period_idx ON public.{_qi(PAYMENTS_TABLE)} (report_year, report_quarter)",
+        f"CREATE INDEX IF NOT EXISTS over_lawyer_payments_payee_idx ON public.{_qi(PAYMENTS_TABLE)} (payee_code)",
         f"CREATE INDEX IF NOT EXISTS over_engagements_file_idx ON public.{_qi(ROWS_TABLE)} (file_sha256)",
         f"CREATE INDEX IF NOT EXISTS over_engagements_period_idx ON public.{_qi(ROWS_TABLE)} (report_year, report_quarter)",
         f"CREATE INDEX IF NOT EXISTS over_engagements_publisher_idx ON public.{_qi(ROWS_TABLE)} (publisher)",
@@ -251,18 +290,29 @@ def item_index(csv_text: str) -> dict[str, dict]:
 
 # ── turning a parsed file into rows ─────────────────────────────────────────
 
-_PUBLISHER_FROM_NAME = re.compile(r"\s[-–]\s*([^-–]+?)\s*\.(?:xlsx|xls|xlsm)$", re.I)
 
 
-def publisher_of(file_name: str, rows: list[dict]) -> str | None:
-    """The report's publisher: the office the file name names after ' - '
-    ("דוח התקשרויות רבעון 3 שנת 2026 - משרד החקלאות.xlsx"), else the most
-    common purchasing organisation in its rows, else the most common company."""
-    m = _PUBLISHER_FROM_NAME.search(file_name or "")
-    if m:
-        p = m.group(1).strip()
-        if p and not re.fullmatch(r"[\d\s_]+", p):
-            return p
+_REPORT_WORDS = re.compile(r"דוח|דו\"ח|דו_ח|התקשרו|רבעון|רבעונ|שנת|תשלום|תשלומי|ספקים|\d{4}")
+_NAME_SPLIT = re.compile(r"\s+[-–]\s*|\s*[-–]\s+")
+_PAYMENT_UNITS = (("סנגור", "הסנגוריה הציבורית"), ("סניגור", "הסנגוריה הציבורית"),
+                  ("סיוע", "הסיוע המשפטי"))
+
+
+def publisher_of(file_name: str, rows: list[dict], *, payments: bool = False) -> str | None:
+    """The report's publisher: the part of the file name that names an office
+    ("דוח התקשרויות רבעון 3 שנת 2026 - משרד החקלאות.xlsx", "הסיוע המשפטי - דוח
+    …"), else the most common purchasing organisation in its rows, else the
+    most common company. A payments report is one of its two units."""
+    if payments:
+        for needle, unit in _PAYMENT_UNITS:
+            if needle in (file_name or ""):
+                return unit
+    stem = re.sub(r"\.(xlsx|xls|xlsm)$", "", file_name or "", flags=re.I)
+    parts = [p.strip(" _-") for p in _NAME_SPLIT.split(stem)]
+    names = [p for p in parts[1:] + parts[:1]
+             if p and re.search(r"[א-ת]", p) and not _REPORT_WORDS.search(p)]
+    if len(parts) > 1 and names:
+        return names[0]
     for key in ("purchasing_org", "company_name"):
         c = Counter(r.get(key) for r in rows if r.get(key))
         if c:
@@ -281,7 +331,7 @@ def file_report(kind, sheets: list[ep.SheetResult]) -> dict:
     """The per-file mapping summary stored on over_engagement_files."""
     sh, header_map, unmapped = [], {}, []
     for s in sheets:
-        entry = {"name": s.name, "total_rows": s.total_rows,
+        entry = {"name": s.name, "total_rows": s.total_rows, "report_type": s.report_type,
                  "header_row": s.header.row if s.header else None,
                  "rows": len(s.rows), "skipped": s.skipped_blank}
         if s.header:
@@ -302,27 +352,57 @@ def file_report(kind, sheets: list[ep.SheetResult]) -> dict:
         status = "empty"
     else:
         status = "loaded"
+    types = {s.report_type for s in sheets if s.header and s.rows}
+    report_type = "payments" if types == {"payments"} else ("engagements" if types else None)
     return {"sheets": sh, "header_map": header_map, "unmapped": unmapped,
-            "rows": rows, "status": status}
+            "rows": rows, "status": status, "report_type": report_type}
+
+
+def engagement_key(prov: dict, f: dict) -> str | None:
+    """One engagement across reports: the office, the order and its budget
+    line. None without an order number — such a row cannot be followed."""
+    order = (f.get("order_number") or "").strip()
+    office = prov.get("office_slug") or prov.get("publisher")
+    if not order or not office:
+        return None
+    return f"{office}|{order.lstrip('0')}|{(f.get('budget_item') or '').strip()}"
+
+
+def _prov_values(prov: dict, sheet: str, row_no: int) -> list:
+    return [prov["file_sha256"], prov["dataset_id"], prov["version_id"], prov["version_number"],
+            prov["file_name"], sheet, row_no, prov["publisher"], prov["office_slug"],
+            prov["report_year"], prov["report_quarter"], prov["item_url_name"],
+            prov["attachment_url"], prov.get("report_date")]
+
+
+def _extra_json(extra: dict) -> str | None:
+    return json.dumps(extra, ensure_ascii=False, default=str) if extra else None
 
 
 def _row_record(f: dict, *, prov: dict, sheet: str, row_no: int, extra: dict) -> tuple:
-    vals = [prov["file_sha256"], prov["dataset_id"], prov["version_id"], prov["version_number"],
-            prov["file_name"], sheet, row_no, prov["publisher"], prov["office_slug"],
-            prov["report_year"], prov["report_quarter"], prov["item_url_name"],
-            prov["attachment_url"]]
+    vals = _prov_values(prov, sheet, row_no)
     vals += [f.get(k) for k in ep.FIELD_KEYS]
-    vals.append(json.dumps(extra, ensure_ascii=False, default=str) if extra else None)
+    vals.append(_extra_json(extra))
+    vals.append(engagement_key(prov, f))
     return tuple(vals)
 
 
-ROW_COLUMNS = [k for k, _, _ in PROVENANCE_COLS] + ep.FIELD_KEYS + ["extra"]
+def _payment_record(f: dict, *, prov: dict, sheet: str, row_no: int, extra: dict) -> tuple:
+    vals = _prov_values(prov, sheet, row_no)
+    vals += [f.get(k) for k in ep.PAYMENT_KEYS]
+    vals.append(_extra_json(extra))
+    return tuple(vals)
 
 
-def parse_member(blob: bytes, name: str) -> tuple[str | None, list[ep.SheetResult], str | None]:
+ROW_COLUMNS = [k for k, _, _ in PROVENANCE_COLS] + ep.FIELD_KEYS + ["extra", "engagement_key"]
+PAYMENT_COLUMNS = [k for k, _, _ in PROVENANCE_COLS] + ep.PAYMENT_KEYS + ["extra"]
+
+
+def parse_member(blob: bytes, name: str, *, payments: bool = False
+                 ) -> tuple[str | None, list[ep.SheetResult], str | None]:
     """parse_workbook, never raising: (kind, sheets, error)."""
     try:
-        kind, sheets = ep.parse_workbook(blob, name)
+        kind, sheets = ep.parse_workbook(blob, name, payments=payments)
         return kind, sheets, None
     except Exception as e:  # noqa: BLE001 — a broken file is reported, not fatal
         return ep.sniff_kind(blob, name), [], f"{type(e).__name__}: {e}"[:500]
@@ -425,6 +505,7 @@ async def _load(db, *, force: bool, limit: int | None) -> dict:
 
     stats = Counter()
     seen: set[str] = set()
+    touched_keys: set[str] = set()
     unmatched: list[str] = []
     budget = limit
     for part in parts:
@@ -461,10 +542,14 @@ async def _load(db, *, force: bool, limit: int | None) -> dict:
                         continue
                     if budget is not None:
                         budget -= 1
-                    kind, sheets, err = await asyncio.to_thread(parse_member, blob, name)
-                    n = await _store_file(pool, sha=sha, name=name, member=info.filename,
-                                          size=len(blob), kind=kind, sheets=sheets, err=err,
-                                          item=item, version=v, zip_key=part)
+                    payments = bool(ep.PAYMENT_PUBLISHERS.search(
+                        f"{name} {item.get('item_title') or ''}"))
+                    kind, sheets, err = await asyncio.to_thread(
+                        parse_member, blob, name, payments=payments)
+                    n, keys = await _store_file(
+                        pool, sha=sha, name=name, member=info.filename, size=len(blob),
+                        kind=kind, sheets=sheets, err=err, item=item, version=v, zip_key=part)
+                    touched_keys |= keys
                     stats["parsed"] += 1
                     stats["rows"] += n
         finally:
@@ -472,6 +557,8 @@ async def _load(db, *, force: bool, limit: int | None) -> dict:
                 os.unlink(path)
             except OSError:
                 pass
+
+    stats["latest_updated"] = await refresh_latest(pool, touched_keys)
 
     async with pool.acquire() as conn:
         if seen:
@@ -505,28 +592,49 @@ async def _completed_key() -> str | None:
 
 
 async def _store_file(pool, *, sha, name, member, size, kind, sheets, err, item, version,
-                      zip_key) -> int:
+                      zip_key) -> tuple[int, set[str]]:
+    """Replace one file's rows and its files-table entry, in one transaction.
+    Returns (rows written, engagement keys whose latest report may have moved:
+    the file's new keys and the ones its previous rows carried)."""
     rep = file_report(kind, sheets)
     status = "error" if err else rep["status"]
     year, quarter = ep.report_period(item.get("item_title"), name)
-    all_fields = [f for s in sheets for _, f, _ in s.rows]
-    publisher = publisher_of(name, all_fields)
+    eng_sheets = [x for x in sheets if x.report_type == "engagements"]
+    pay_sheets = [x for x in sheets if x.report_type == "payments"]
+    publisher = publisher_of(name, [f for x in eng_sheets for _, f, _ in x.rows],
+                             payments=bool(pay_sheets) and not any(x.rows for x in eng_sheets))
     prov = {
         "file_sha256": sha, "dataset_id": uuid.UUID(DATASET_ID), "version_id": version.id,
         "version_number": version.version_number, "file_name": name, "publisher": publisher,
         "office_slug": item.get("office_slug"), "report_year": year, "report_quarter": quarter,
         "item_url_name": item.get("item_url_name"), "attachment_url": item.get("attachment_url"),
+        "report_date": item.get("item_date"),
     }
     records = [
-        _row_record(f, prov=prov, sheet=s.name, row_no=row_no, extra=extra)
-        for s in sheets for row_no, f, extra in s.rows
+        _row_record(f, prov=prov, sheet=x.name, row_no=row_no, extra=extra)
+        for x in eng_sheets for row_no, f, extra in x.rows
     ]
+    payments = [
+        _payment_record(f, prov=prov, sheet=x.name, row_no=row_no, extra=extra)
+        for x in pay_sheets for row_no, f, extra in x.rows
+    ]
+    key_at = ROW_COLUMNS.index("engagement_key")
+    keys = {r[key_at] for r in records if r[key_at]}
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await conn.execute(f"DELETE FROM public.{_qi(ROWS_TABLE)} WHERE file_sha256 = $1", sha)
+            old = await conn.fetch(
+                f"DELETE FROM public.{_qi(ROWS_TABLE)} WHERE file_sha256 = $1 "
+                f"RETURNING engagement_key", sha)
+            keys |= {r["engagement_key"] for r in old if r["engagement_key"]}
+            await conn.execute(
+                f"DELETE FROM public.{_qi(PAYMENTS_TABLE)} WHERE file_sha256 = $1", sha)
             if records:
                 await conn.copy_records_to_table(
                     ROWS_TABLE, records=records, columns=ROW_COLUMNS, schema_name="public")
+            if payments:
+                await conn.copy_records_to_table(
+                    PAYMENTS_TABLE, records=payments, columns=PAYMENT_COLUMNS,
+                    schema_name="public")
             await conn.execute(
                 f"""
                 INSERT INTO public.{_qi(FILES_TABLE)} (
@@ -535,9 +643,9 @@ async def _store_file(pool, *, sha, name, member, size, kind, sheets, err, item,
                     in_latest, zip_key, item_url_name, item_title, item_date, office_code,
                     office_slug, attachment_url, publisher, report_year, report_quarter,
                     status, error, rows_loaded, sheets, header_map, unmapped_headers,
-                    parser_version, loaded_at, seen_at)
+                    parser_version, report_type, loaded_at, seen_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$7,$8,true,$9,$10,$11,$12,$13,$14,$15,$16,
-                        $17,$18,$19,$20,$21,$22::jsonb,$23::jsonb,$24,$25,now(),now())
+                        $17,$18,$19,$20,$21,$22::jsonb,$23::jsonb,$24,$25,$26,now(),now())
                 ON CONFLICT (file_sha256) DO UPDATE SET
                     file_name = EXCLUDED.file_name, member_path = EXCLUDED.member_path,
                     kind = EXCLUDED.kind, size_bytes = EXCLUDED.size_bytes,
@@ -551,18 +659,61 @@ async def _store_file(pool, *, sha, name, member, size, kind, sheets, err, item,
                     error = EXCLUDED.error, rows_loaded = EXCLUDED.rows_loaded,
                     sheets = EXCLUDED.sheets, header_map = EXCLUDED.header_map,
                     unmapped_headers = EXCLUDED.unmapped_headers,
-                    parser_version = EXCLUDED.parser_version, loaded_at = now(), seen_at = now()
+                    parser_version = EXCLUDED.parser_version,
+                    report_type = EXCLUDED.report_type, loaded_at = now(), seen_at = now()
                 """,
                 sha, name, member, kind, size, uuid.UUID(DATASET_ID), version.id,
                 version.version_number, zip_key, item.get("item_url_name"),
                 item.get("item_title"), item.get("item_date"), item.get("office_code"),
                 item.get("office_slug"), item.get("attachment_url"), publisher, year, quarter,
-                status, err, len(records),
+                status, err, len(records) + len(payments),
                 json.dumps(rep["sheets"], ensure_ascii=False),
                 json.dumps(rep["header_map"], ensure_ascii=False),
-                rep["unmapped"] or None, PARSER_VERSION,
+                rep["unmapped"] or None, PARSER_VERSION, rep["report_type"],
             )
-    return len(records)
+    return len(records) + len(payments), keys
+
+
+#: The latest-report rule, for a batch of keys. Per key, the files holding it
+#: are ranked by report year, quarter and publication date (newest first; the
+#: file hash breaks a tie so the answer is stable); every row of the first file
+#: is the latest, and ``appearances`` is the number of files.
+LATEST_SQL = f"""
+WITH f AS (
+    SELECT engagement_key, file_sha256,
+           max(report_year) AS y, max(report_quarter) AS q, max(report_date) AS d
+    FROM public.{_qi("over_engagements")}
+    WHERE engagement_key = ANY($1::text[])
+    GROUP BY engagement_key, file_sha256
+), r AS (
+    SELECT engagement_key, file_sha256,
+           row_number() OVER (PARTITION BY engagement_key
+                              ORDER BY y DESC NULLS LAST, q DESC NULLS LAST,
+                                       d DESC NULLS LAST, file_sha256 DESC) AS rn,
+           count(*) OVER (PARTITION BY engagement_key) AS n
+    FROM f
+)
+UPDATE public.{_qi("over_engagements")} e
+SET is_latest = (r.rn = 1), appearances = r.n
+FROM r
+WHERE e.engagement_key = r.engagement_key AND e.file_sha256 = r.file_sha256
+  AND (e.is_latest IS DISTINCT FROM (r.rn = 1) OR e.appearances IS DISTINCT FROM r.n)
+"""
+LATEST_BATCH = 5_000
+
+
+async def refresh_latest(pool, keys: set[str]) -> int:
+    """Re-rank the reports of the given engagement keys. Returns rows changed."""
+    changed = 0
+    todo = sorted(keys)
+    for i in range(0, len(todo), LATEST_BATCH):
+        async with pool.acquire() as conn:
+            res = await conn.execute(LATEST_SQL, todo[i:i + LATEST_BATCH])
+        try:
+            changed += int(str(res).rsplit(" ", 1)[-1])
+        except ValueError:
+            pass
+    return changed
 
 
 def load_state() -> dict:
@@ -633,8 +784,16 @@ SORTS = {
 
 
 def build_where(f: dict) -> tuple[str, list]:
-    """WHERE clause + args for the shared filter (pure, unit-tested)."""
+    """WHERE clause + args for the shared filter (pure, unit-tested).
+
+    By default only each engagement's appearance in its LATEST report is
+    returned (``is_latest``); ``history`` returns every appearance, and so does
+    a filter that names one file or one engagement (``file``, ``key``) — those
+    ask for exactly the rows they name.
+    """
     conds, args = [], []
+    if not (f.get("history") or f.get("file") or f.get("key")):
+        conds.append("is_latest")
 
     def add(sql: str, val) -> None:
         # Every "$?" in one condition binds the same value.
@@ -672,6 +831,8 @@ def build_where(f: dict) -> tuple[str, list]:
         add("currency = $?", f["currency"].strip().upper())
     if f.get("file"):
         add("file_sha256 = $?", f["file"])
+    if f.get("key"):
+        add("engagement_key = $?", f["key"])
     return (" AND ".join(conds) or "TRUE"), args
 
 
@@ -684,7 +845,8 @@ _LIST_COLS = ["id", "publisher", "report_year", "report_quarter", "purchasing_or
               "supplier_name", "supplier_id", "order_value", "currency", "invoiced_total",
               "procurement_method", "exemption_reason", "tender_ref", "budget_item_desc",
               "file_name", "sheet", "source_row", "file_sha256", "version_id",
-              "version_number", "attachment_url"]
+              "version_number", "attachment_url", "report_date", "engagement_key",
+              "is_latest", "appearances"]
 
 
 def _jsonable(r: dict) -> dict:
@@ -753,13 +915,32 @@ async def get_row(row_id: int) -> dict | None:
         {"key": k, "label": ep.FIELD_LABEL[k], "value": out.get(k), "original_header": hm.get(k)}
         for k in ep.FIELD_KEYS
     ]
+    out["history"] = await history(out.get("engagement_key")) if out.get("engagement_key") else []
     return out
+
+
+_HISTORY_COLS = ["id", "report_year", "report_quarter", "report_date", "order_value", "currency",
+                 "invoiced_total", "invoiced_period", "valid_until", "file_name", "sheet",
+                 "source_row", "version_id", "version_number", "attachment_url", "is_latest"]
+
+
+async def history(key: str, limit: int = 100) -> list[dict]:
+    """Every report an engagement appears in, newest first: the running totals
+    as each quarter's report gave them."""
+    cols = ", ".join(_qi(c) for c in _HISTORY_COLS)
+    rows = await _fetch(
+        f"SELECT {cols} FROM public.{_qi(ROWS_TABLE)} WHERE engagement_key = $1 "
+        f"ORDER BY report_year DESC NULLS LAST, report_quarter DESC NULLS LAST, "
+        f"report_date DESC NULLS LAST, id LIMIT {int(limit)}", key)
+    return [with_links(r) for r in rows]
 
 
 async def stats() -> dict:
     rows = await _fetch(
         f"""SELECT
               (SELECT count(*) FROM public.{_qi(ROWS_TABLE)}) AS rows,
+              (SELECT count(*) FROM public.{_qi(ROWS_TABLE)} WHERE is_latest) AS latest_rows,
+              (SELECT count(*) FROM public.{_qi(PAYMENTS_TABLE)}) AS payment_rows,
               (SELECT count(*) FROM public.{_qi(FILES_TABLE)}) AS files,
               (SELECT count(*) FROM public.{_qi(FILES_TABLE)} WHERE status = 'loaded') AS files_loaded,
               (SELECT count(DISTINCT publisher) FROM public.{_qi(FILES_TABLE)} WHERE status = 'loaded') AS publishers,
@@ -819,14 +1000,92 @@ async def unmapped_headers(limit: int = 200) -> list[dict]:
     return [_jsonable(r) for r in rows]
 
 
+_EXTRA_DOC = {"name": "extra", "type": "jsonb", "label": "עמודות שלא מופו, לפי הכותרת המקורית שלהן"}
+
+
 def schema_doc() -> list[dict]:
     """The unified table's columns with their Hebrew meaning (for the page/API)."""
     return ([{"name": k, "type": t, "label": d} for k, t, d in PROVENANCE_COLS]
             + [{"name": k, "type": _PG_TYPE[kind], "label": lbl} for k, kind, lbl in ep.FIELDS]
-            + [{"name": "extra", "type": "jsonb",
-                "label": "עמודות שלא מופו, לפי הכותרת המקורית שלהן"}])
+            + [_EXTRA_DOC]
+            + [{"name": k, "type": t, "label": d} for k, t, d in LATEST_COLS])
+
+
+def payment_schema_doc() -> list[dict]:
+    return ([{"name": k, "type": t, "label": d} for k, t, d in PROVENANCE_COLS]
+            + [{"name": k, "type": _PG_TYPE[kind], "label": lbl}
+               for k, kind, lbl in ep.PAYMENT_FIELDS]
+            + [_EXTRA_DOC])
 
 
 def mapping_table() -> list[dict]:
-    """The explicit header-synonym table, as data."""
+    """The explicit header-synonym tables, as data."""
     return [{"field": k, "label": ep.FIELD_LABEL[k], "headers": v} for k, v in ep.SYNONYMS.items()]
+
+
+def payment_mapping_table() -> list[dict]:
+    return [{"field": k, "label": ep.PAYMENT_LABEL[k], "headers": v}
+            for k, v in ep.PAYMENT_SYNONYMS.items()]
+
+
+# ── payments to lawyers ──────────────────────────────────────────────────────
+
+PAYMENT_SORTS = {
+    "amount_desc": "amount DESC NULLS LAST, id",
+    "amount_asc": "amount ASC NULLS LAST, id",
+    "period_desc": "report_year DESC NULLS LAST, report_quarter DESC NULLS LAST, amount DESC NULLS LAST, id",
+}
+PAYMENT_CAVEATS = [
+    "דוחות התשלומים של הסנגוריה הציבורית והסיוע המשפטי: כמה שולם לכל עורך דין (או מוטב "
+    "אחר) ברבעון. בניגוד לדוח ההתקשרויות הם אינם מצטברים — כל דוח הוא הרבעון שלו בלבד.",
+    "עורך דין מזוהה במספר החשבון שלו במרכבה; שמות נכתבים לפעמים אחרת מדוח לדוח.",
+]
+
+
+def build_payment_where(f: dict) -> tuple[str, list]:
+    conds, args = [], []
+
+    def add(sql: str, val) -> None:
+        args.append(val)
+        conds.append(sql.replace("$?", f"${len(args)}"))
+
+    for t in query_terms(f.get("q")):
+        add("(coalesce(payee_name, '') || ' ' || coalesce(payee_code, '')) ILIKE $?", _like(t))
+    if f.get("publisher"):
+        add("publisher ILIKE $?", _like(f["publisher"].strip()))
+    if f.get("payee_code"):
+        add("payee_code = $?", str(f["payee_code"]).strip())
+    if f.get("year_from"):
+        add("report_year >= $?", int(f["year_from"]))
+    if f.get("year_to"):
+        add("report_year <= $?", int(f["year_to"]))
+    if f.get("quarter"):
+        add("report_quarter = $?", int(f["quarter"]))
+    if f.get("min_amount") is not None:
+        add("amount >= $?", Decimal(str(f["min_amount"])))
+    return (" AND ".join(conds) or "TRUE"), args
+
+
+_PAYMENT_LIST_COLS = ["id", "publisher", "report_year", "report_quarter", "payee_code",
+                      "payee_name", "budget_item", "amount", "file_name", "sheet", "source_row",
+                      "file_sha256", "version_id", "version_number", "attachment_url"]
+
+
+async def search_payments(f: dict, *, limit: int = 50, offset: int = 0,
+                          sort: str = "amount_desc") -> dict:
+    limit = max(1, min(int(limit or 50), MAX_LIMIT))
+    offset = max(0, min(int(offset or 0), 100_000))
+    where, args = build_payment_where(f)
+    order = PAYMENT_SORTS.get(sort, PAYMENT_SORTS["amount_desc"])
+    cols = ", ".join(_qi(c) for c in _PAYMENT_LIST_COLS)
+    rows = await _fetch(
+        f"SELECT {cols} FROM public.{_qi(PAYMENTS_TABLE)} WHERE {where} "
+        f"ORDER BY {order} LIMIT {limit} OFFSET {offset}", *args)
+    agg = await _fetch(
+        f"SELECT count(*) AS n, sum(amount) AS total, count(DISTINCT payee_code) AS payees "
+        f"FROM public.{_qi(PAYMENTS_TABLE)} WHERE {where}", *args)
+    a = _jsonable(agg[0]) if agg else {}
+    return {"rows": [with_links(r) for r in rows], "total": a.get("n"),
+            "amount_total": a.get("total"), "payees": a.get("payees"),
+            "limit": limit, "offset": offset,
+            "sort": sort if sort in PAYMENT_SORTS else "amount_desc"}

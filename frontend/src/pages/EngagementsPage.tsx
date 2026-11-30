@@ -7,6 +7,7 @@ import {
   EngagementRowDetail,
   EngagementSearch,
   EngagementStats,
+  LawyerPaymentSearch,
   engagementsApi,
 } from "../api/client";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -30,9 +31,10 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
  * The filter and the open row live in the URL, so a search is a link.
  */
 
-type Tab = "search" | "files" | "mapping";
+type Tab = "search" | "payments" | "files" | "mapping";
 const TABS: [Tab, string][] = [
   ["search", "חיפוש"],
+  ["payments", "תשלומים לעורכי דין"],
   ["files", "קבצי המקור"],
   ["mapping", "מיפוי הכותרות"],
 ];
@@ -41,7 +43,7 @@ const PAGE = 50;
 const FILTER_KEYS: (keyof EngagementFilters)[] = [
   "q", "supplier", "supplier_id", "publisher", "procurement_method", "exempt",
   "year_from", "year_to", "quarter", "min_value", "max_value", "date_from", "date_to", "currency",
-  "file",
+  "file", "history", "key",
 ];
 const NUMERIC = new Set(["year_from", "year_to", "quarter", "min_value", "max_value"]);
 
@@ -95,7 +97,7 @@ function readFilters(p: URLSearchParams): EngagementFilters {
   for (const k of FILTER_KEYS) {
     const v = p.get(k);
     if (v == null || v === "") continue;
-    if (k === "exempt") f[k] = v === "1" || v === "true";
+    if (k === "exempt" || k === "history") f[k] = v === "1" || v === "true";
     else if (NUMERIC.has(k)) {
       const n = Number(v);
       if (!Number.isNaN(n)) f[k] = n;
@@ -170,6 +172,50 @@ function RowDetail({ id, onClose }: { id: number; onClose: () => void }) {
               </tbody>
             </table>
           </div>
+          {row.history.length > 1 && (
+            <>
+              <h3 className="eng-h3">
+                ההתקשרות מופיעה ב-{row.history.length} דוחות{row.history.length >= 100 ? " (100 האחרונים)" : ""}
+              </h3>
+              <p className="text-muted text-sm eng-note">
+                הדוחות מצטברים: כל דוח רבעוני מציג את ההתקשרות עם הסכומים המצטברים עד אליו. השורה
+                המסומנת היא מהדוח האחרון, וזו השורה שמוצגת בחיפוש.
+              </p>
+              <div className="abroad-table-wrap">
+                <table className="abroad-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">דוח</th>
+                      <th scope="col" className="num">ערך הזמנה</th>
+                      <th scope="col" className="num">ביצוע מצטבר</th>
+                      <th scope="col">תוקף עד</th>
+                      <th scope="col">מקור</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {row.history.map((h) => (
+                      <tr key={h.id} className={h.id === row.id ? "is-selected" : undefined}>
+                        <th scope="row" className="eng-nowrap">
+                          {period(h)}
+                          {h.is_latest && <span className="abroad-tag eng-tag">אחרון</span>}
+                        </th>
+                        <td className="num">{money(h.order_value, h.currency)}</td>
+                        <td className="num">{money(h.invoiced_total, h.currency)}</td>
+                        <td className="eng-nowrap">{h.valid_until || "—"}</td>
+                        <td className="text-sm">
+                          <span className="eng-links">
+                            {h.source_url && <ExtLink href={h.source_url}>gov.il</ExtLink>}
+                            <ExtLink href={h.version_url}>גרסה {h.version_number ?? ""}</ExtLink>
+                            <span className="text-muted">שורה {h.source_row}</span>
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
           {extra.length > 0 && (
             <>
               <h3 className="eng-h3">עמודות שלא מופו (נשמרו כפי שהן)</h3>
@@ -195,6 +241,7 @@ function SearchTab({ stats }: { stats: EngagementStats | null }) {
   const sort = params.get("sort") || "value_desc";
   const offset = Math.max(0, Number(params.get("offset") || 0) || 0);
   const openRow = Number(params.get("row") || 0) || null;
+  const history = !!filters.history;
 
   const [draft, setDraft] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -314,8 +361,22 @@ function SearchTab({ stats }: { stats: EngagementStats | null }) {
       <section className="abroad-section">
         <div className="abroad-section-head">
           <h2>
-            {total == null ? "תוצאות" : res?.total_capped ? "יותר מ-10,000 שורות" : `${fmt(total)} שורות`}
+            {total == null
+              ? "תוצאות"
+              : res?.total_capped
+                ? `יותר מ-10,000 ${history ? "הופעות" : "התקשרויות"}`
+                : `${fmt(total)} ${history ? "הופעות" : "התקשרויות"}`}
           </h2>
+          {!filters.file && !filters.key && (
+            <label className="abroad-check eng-history-toggle">
+              <input
+                type="checkbox"
+                checked={history}
+                onChange={(e) => update({ history: e.target.checked ? "1" : null, offset: null })}
+              />
+              הצגת ההיסטוריה (כל ההופעות בכל הדוחות)
+            </label>
+          )}
           <label className="eng-field eng-sort">
             <span>מיון</span>
             <select className="form-input" value={sort} onChange={(e) => update({ sort: e.target.value, offset: null })}>
@@ -325,6 +386,11 @@ function SearchTab({ stats }: { stats: EngagementStats | null }) {
             </select>
           </label>
         </div>
+        <p className="text-muted text-sm eng-note" role="note">
+          {history
+            ? "מוצגות כל ההופעות: התקשרות פתוחה חוזרת בכל דוח רבעוני עד שהיא נסגרת, ולכן אותה התקשרות יכולה להופיע כאן כמה פעמים. אל תסכמו סכומים על פני הופעות."
+            : "כל התקשרות מוצגת פעם אחת, מהדוח האחרון שבו היא מופיעה. התקשרות שהופיעה בכמה דוחות מסומנת, וההיסטוריה שלה נפתחת בלחיצה על השורה."}
+        </p>
         {err && <div className="abroad-error" role="alert">{err}</div>}
         {busy && !res && <p className="text-muted">טוען…</p>}
         {res && res.rows.length === 0 && <p className="text-muted">לא נמצאו שורות.</p>}
@@ -367,7 +433,16 @@ function SearchTab({ stats }: { stats: EngagementStats | null }) {
                       {r.procurement_method || "—"}
                       {r.exemption_reason && <div className="text-muted">{r.exemption_reason}</div>}
                     </td>
-                    <td className="eng-nowrap">{period(r)}</td>
+                    <td className="eng-nowrap">
+                      {period(r)}
+                      {r.appearances > 1 && (
+                        <div>
+                          <span className="abroad-tag eng-tag" title="ההתקשרות מופיעה בכמה דוחות מצטברים; זו ההופעה מהדוח המוצג">
+                            {history ? (r.is_latest ? "הדוח האחרון" : "דוח קודם") : `ב-${r.appearances} דוחות`}
+                          </span>
+                        </div>
+                      )}
+                    </td>
                     <td className="text-sm">
                       <div title={r.file_name}>שורה {r.source_row}</div>
                       <SourceLinks r={r} />
@@ -412,6 +487,159 @@ function SearchTab({ stats }: { stats: EngagementStats | null }) {
         </details>
       ) : null}
     </>
+  );
+}
+
+function PaymentsTab() {
+  const [params, setParams] = useSearchParams();
+  const q = params.get("pq") || "";
+  const publisher = params.get("ppub") || "";
+  const year = params.get("pyear") || "";
+  const sort = params.get("psort") || "amount_desc";
+  const offset = Math.max(0, Number(params.get("poffset") || 0) || 0);
+  const [draft, setDraft] = useState(q);
+  const [res, setRes] = useState<LawyerPaymentSearch | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setErr(null);
+    engagementsApi
+      .payments({
+        q: q || undefined,
+        publisher: publisher || undefined,
+        year_from: year ? Number(year) : undefined,
+        year_to: year ? Number(year) : undefined,
+        sort,
+        limit: PAGE,
+        offset,
+      })
+      .then((r) => alive && setRes(r))
+      .catch((e) => alive && setErr(String(e.message || e)));
+    return () => {
+      alive = false;
+    };
+  }, [q, publisher, year, sort, offset]);
+
+  const set = (patch: Record<string, string | null>) => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v) p.set(k, v);
+      else p.delete(k);
+    }
+    setParams(p);
+  };
+
+  return (
+    <section className="abroad-section">
+      <p className="text-muted text-sm eng-note">
+        הסנגוריה הציבורית והסיוע המשפטי מפרסמים, לצד דוחות ההתקשרויות, כמה שילמו לכל עורך דין
+        פרטי ברבעון. אלה דוחות תשלום ולא דוחות התקשרות: כל דוח הוא הרבעון שלו בלבד, ולא מצטבר.
+      </p>
+      <form
+        className="about-card eng-form"
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          set({ pq: draft.trim() || null, poffset: null });
+        }}
+      >
+        <div className="eng-grid">
+          <label className="eng-field">
+            <span>שם עורך הדין או מספר חשבון</span>
+            <input className="form-input" type="search" value={draft} onChange={(e) => setDraft(e.target.value)} />
+          </label>
+          <label className="eng-field">
+            <span>גוף משלם</span>
+            <select className="form-input" value={publisher} onChange={(e) => set({ ppub: e.target.value || null, poffset: null })}>
+              <option value="">שניהם</option>
+              <option value="הסנגוריה הציבורית">הסנגוריה הציבורית</option>
+              <option value="הסיוע המשפטי">הסיוע המשפטי</option>
+            </select>
+          </label>
+          <label className="eng-field">
+            <span>שנה</span>
+            <input
+              className="form-input"
+              type="number"
+              min={2000}
+              max={2100}
+              value={year}
+              onChange={(e) => set({ pyear: e.target.value || null, poffset: null })}
+            />
+          </label>
+          <label className="eng-field">
+            <span>מיון</span>
+            <select className="form-input" value={sort} onChange={(e) => set({ psort: e.target.value, poffset: null })}>
+              <option value="amount_desc">סכום — מהגבוה</option>
+              <option value="amount_asc">סכום — מהנמוך</option>
+              <option value="period_desc">רבעון — מהחדש</option>
+            </select>
+          </label>
+          <button type="submit" className="btn btn-primary">חיפוש</button>
+        </div>
+      </form>
+      {err && <div className="abroad-error" role="alert">{err}</div>}
+      {!res && !err && <p className="text-muted">טוען…</p>}
+      {res && (
+        <>
+          <p>
+            <b>{fmt(res.total)}</b> שורות תשלום · <b>{fmt(res.payees)}</b> מוטבים · סך הכול{" "}
+            <b>{money(res.amount_total, "ILS")}</b>
+          </p>
+          {res.rows.length > 0 && (
+            <div className="abroad-table-wrap">
+              <table className="abroad-table">
+                <thead>
+                  <tr>
+                    <th scope="col">מוטב</th>
+                    <th scope="col">גוף משלם</th>
+                    <th scope="col" className="num">סכום</th>
+                    <th scope="col">רבעון</th>
+                    <th scope="col">תקנה</th>
+                    <th scope="col">מקור</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {res.rows.map((r) => (
+                    <tr key={r.id}>
+                      <th scope="row">
+                        <bdi>{r.payee_name || "—"}</bdi>
+                        {r.payee_code && <div className="text-muted text-sm">חשבון {r.payee_code}</div>}
+                      </th>
+                      <td>{r.publisher || "—"}</td>
+                      <td className="num">{money(r.amount, "ILS")}</td>
+                      <td className="eng-nowrap">{period(r)}</td>
+                      <td className="eng-nowrap">{r.budget_item || "—"}</td>
+                      <td className="text-sm">
+                        <div title={r.file_name}>שורה {r.source_row}</div>
+                        <span className="eng-links">
+                          {r.source_url && <ExtLink href={r.source_url}>הקובץ ב-gov.il</ExtLink>}
+                          <ExtLink href={r.version_url}>גרסה {r.version_number ?? ""}</ExtLink>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {(res.rows.length === PAGE || offset > 0) && (
+            <div className="eng-pager">
+              <button type="button" className="btn btn-secondary abroad-btn" disabled={offset === 0}
+                onClick={() => set({ poffset: offset - PAGE > 0 ? String(offset - PAGE) : null })}>
+                הקודם
+              </button>
+              <span className="text-muted">{fmt(offset + 1)}–{fmt(offset + res.rows.length)}</span>
+              <button type="button" className="btn btn-secondary abroad-btn" disabled={res.rows.length < PAGE}
+                onClick={() => set({ poffset: String(offset + PAGE) })}>
+                הבא
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -585,6 +813,27 @@ function MappingTab() {
           </div>
         )}
       </section>
+      {schema?.payment_synonyms && (
+        <section className="abroad-section">
+          <h2>טבלת המיפוי של דוחות התשלומים לעורכי דין</h2>
+          <p className="text-muted text-sm">
+            נקראת רק בקבצים של הסנגוריה הציבורית והסיוע המשפטי, ורק בגיליון שאינו דוח התקשרויות.
+          </p>
+          <div className="abroad-table-wrap">
+            <table className="abroad-table">
+              <tbody>
+                {schema.payment_synonyms.map((s) => (
+                  <tr key={s.field}>
+                    <th scope="row"><code>{s.field}</code></th>
+                    <td>{s.label}</td>
+                    <td className="text-sm">{s.headers.join(" · ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       <section className="abroad-section">
         <h2>כותרות שלא מופו</h2>
         <p className="text-muted text-sm">
@@ -676,7 +925,10 @@ export default function EngagementsPage() {
         )}
         {stats && (
           <section className="abroad-counts" aria-label="סיכום">
-            <div><b>{fmt(stats.rows)}</b><span>שורות התקשרות</span></div>
+            <div>
+              <b>{fmt(stats.latest_rows)}</b>
+              <span>התקשרויות (מהדוח האחרון של כל אחת) · {fmt(stats.rows)} הופעות בכל הדוחות</span>
+            </div>
             <div><b>{fmt(stats.files_loaded)}</b><span>דוחות שנטענו, מתוך {fmt(stats.files)} קבצים</span></div>
             <div><b>{fmt(stats.publishers)}</b><span>גופים מפרסמים</span></div>
             <div>
@@ -705,6 +957,7 @@ export default function EngagementsPage() {
         </div>
 
         {!statsErr && tab === "search" && <SearchTab stats={stats} />}
+        {!statsErr && tab === "payments" && <PaymentsTab />}
         {!statsErr && tab === "files" && <FilesTab />}
         {tab === "mapping" && <MappingTab />}
 

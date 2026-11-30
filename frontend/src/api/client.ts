@@ -4724,8 +4724,58 @@ export interface EngagementRow {
   version_id: string | null;
   version_number: number | null;
   attachment_url: string | null;
+  report_date: string | null;
+  engagement_key: string | null;
+  is_latest: boolean;
+  appearances: number;
   version_url: string;
   source_url: string | null;
+}
+
+export interface EngagementHistoryEntry {
+  id: number;
+  report_year: number | null;
+  report_quarter: number | null;
+  report_date: string | null;
+  order_value: number | null;
+  currency: string | null;
+  invoiced_total: number | null;
+  invoiced_period: number | null;
+  valid_until: string | null;
+  file_name: string;
+  sheet: string;
+  source_row: number;
+  version_number: number | null;
+  is_latest: boolean;
+  version_url: string;
+  source_url: string | null;
+}
+
+export interface LawyerPayment {
+  id: number;
+  publisher: string | null;
+  report_year: number | null;
+  report_quarter: number | null;
+  payee_code: string | null;
+  payee_name: string | null;
+  budget_item: string | null;
+  amount: number | null;
+  file_name: string;
+  sheet: string;
+  source_row: number;
+  version_number: number | null;
+  version_url: string;
+  source_url: string | null;
+}
+
+export interface LawyerPaymentSearch {
+  rows: LawyerPayment[];
+  total: number | null;
+  amount_total: number | null;
+  payees: number | null;
+  limit: number;
+  offset: number;
+  caveats: string[];
 }
 
 export interface EngagementField {
@@ -4741,6 +4791,7 @@ export interface EngagementRowDetail extends EngagementRow {
   in_latest: boolean;
   extra: Record<string, unknown> | null;
   fields: EngagementField[];
+  history: EngagementHistoryEntry[];
 }
 
 export interface EngagementFilters {
@@ -4759,6 +4810,8 @@ export interface EngagementFilters {
   date_to?: string;
   currency?: string;
   file?: string;
+  history?: boolean;
+  key?: string;
 }
 
 export interface EngagementSearch {
@@ -4773,6 +4826,8 @@ export interface EngagementSearch {
 
 export interface EngagementStats {
   rows: number;
+  latest_rows: number;
+  payment_rows: number;
   files: number;
   files_loaded: number;
   publishers: number;
@@ -4819,8 +4874,15 @@ export const engagementsApi = {
   files: (p: { status?: string; q?: string; limit?: number; offset?: number }) =>
     request<{ files: EngagementFile[]; total: number }>(`/engagements/files${aqs(p as Record<string, unknown>)}`),
   unmapped: () => request<{ headers: { header: string; files: number }[] }>("/engagements/unmapped"),
+  payments: (
+    p: { q?: string; publisher?: string; year_from?: number; year_to?: number; quarter?: number; sort?: string; limit?: number; offset?: number },
+  ) => request<LawyerPaymentSearch>(`/engagements/payments${aqs(p as Record<string, unknown>)}`),
   schema: () =>
-    request<{ columns: { name: string; type: string; label: string }[]; synonyms: { field: string; label: string; headers: string[] }[] }>(
+    request<{
+      columns: { name: string; type: string; label: string }[];
+      synonyms: { field: string; label: string; headers: string[] }[];
+      payment_synonyms?: { field: string; label: string; headers: string[] }[];
+    }>(
       "/engagements/schema",
     ),
 };

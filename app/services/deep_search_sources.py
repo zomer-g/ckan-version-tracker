@@ -382,7 +382,11 @@ def _n_engagement(r: dict) -> Card | None:
                            f"ח\"פ {r['supplier_id']}" if r.get("supplier_id") else None),
         url=r.get("page_url") or r.get("source_url"),
         date=iso_date(r.get("order_date")),
-        badges=tuple(b for b in (_money(r.get("order_value"), r.get("currency")), period) if b),
+        badges=tuple(b for b in (
+            _money(r.get("order_value"), r.get("currency")),
+            f"הדוח האחרון: {period}" if period and (r.get("appearances") or 1) > 1 else period,
+            f"ב-{r['appearances']} דוחות" if (r.get("appearances") or 1) > 1 else None,
+        ) if b),
     )
 
 

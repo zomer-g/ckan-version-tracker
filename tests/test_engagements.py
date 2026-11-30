@@ -244,8 +244,95 @@ def test_row_record_matches_the_column_list():
 
 
 def test_search_uses_the_indexed_expression():
-    where, _ = eng.build_where({"q": "ניקיון"})
+    where, _ = eng.build_where({"q": "ניקיון", "history": True})
     assert where == f"({eng.SEARCH_EXPR}) ILIKE $1"
+
+
+# ── latest report and history ───────────────────────────────────────────────
+
+def test_latest_is_the_default_and_history_or_a_named_file_lifts_it():
+    assert eng.build_where({})[0] == "is_latest"
+    assert eng.build_where({"history": True})[0] == "TRUE"
+    assert "is_latest" not in eng.build_where({"file": "a" * 64})[0]
+    where, args = eng.build_where({"key": "office|4501|0203"})
+    assert where == "engagement_key = $1" and args == ["office|4501|0203"]
+
+
+def test_engagement_key_is_office_order_and_budget_line():
+    prov = {"office_slug": "ministry-of-finance", "publisher": "נציגות"}
+    k1 = eng.engagement_key(prov, {"order_number": "004501537644", "budget_item": "05-51-08-27"})
+    assert k1 == "ministry-of-finance|4501537644|05-51-08-27"
+    # The same order on another budget line is another engagement line.
+    assert eng.engagement_key(prov, {"order_number": "4501537644", "budget_item": "37-03-16-24"}) != k1
+    assert eng.engagement_key({"office_slug": None, "publisher": "פ"}, {"order_number": "1"}) == "פ|1|"
+    assert eng.engagement_key(prov, {"order_number": None}) is None
+
+
+def test_latest_sql_ranks_files_not_rows_and_counts_reports():
+    sql = eng.LATEST_SQL
+    assert "GROUP BY engagement_key, file_sha256" in sql
+    assert "ORDER BY y DESC NULLS LAST, q DESC NULLS LAST" in sql
+    assert "count(*) OVER (PARTITION BY engagement_key)" in sql
+    assert "IS DISTINCT FROM" in sql, "only rows whose flag changes are rewritten"
+
+
+# ── payments to lawyers ─────────────────────────────────────────────────────
+
+PAY_SHEET = [["הסנגוריה הציבורית - דוח תשלום לעורכי דין ברבעון השלישי לשנת 2026"],
+             ["מס\"ד", "חשבון", "שם חשבון", "תקנה", "תשלום בש\"ח"],
+             [1, "40000243", "אוניברסיטת תל-אביב", "08-51-04-03", 7468.82],
+             [2, "40006299", "מקלר חיים", "08-51-04-03", 37565.64],
+             ["סה\"כ", None, None, None, 45034.46]]
+
+
+def test_payments_are_read_only_when_the_caller_allows_them():
+    blob = _xlsx({"רבעון 3": PAY_SHEET})
+    _, sheets = ep.parse_workbook(blob, "x.xlsx")
+    assert sheets[0].header is None, "not an engagement report"
+    _, sheets = ep.parse_workbook(blob, "x.xlsx", payments=True)
+    s = sheets[0]
+    assert s.report_type == "payments" and s.header.row == 2
+    assert [r[0] for r in s.rows] == [3, 4], "the total line is not a payment"
+    assert s.rows[1][1] == {"seq": "2", "payee_code": "40006299", "payee_name": "מקלר חיים",
+                            "budget_item": "08-51-04-03", "amount": Decimal("37565.64")}
+
+
+@pytest.mark.parametrize("header", [
+    ["מספר ספק", "שם ספק", "תקנה", "סכום"],
+    ["מספר ספק", "ספק", "תקנה", "סכום"],
+    ["מס\"ד", "שם חשבון", "חשבון", "סה\"כ בש\"ח", "תקנה"],
+    ["מס\"ד", "חשבון", "שם חשבון", "סכום בש\"ח", "פריט התחייבות"],
+    ["מספר ספק", "שם ספק", "תקנה", "סה\"כ התשלומים"],
+])
+def test_every_payment_layout_seen_in_the_dataset(header):
+    hm = ep.find_payment_header([header])
+    assert hm is not None and {"payee_name", "amount"} <= set(hm.fields.values())
+
+
+def test_a_payments_header_without_an_amount_is_not_a_report():
+    assert ep.find_payment_header([["מספר ספק", "שם ספק", "תקנה"]]) is None
+
+
+def test_payment_units_are_recognised_by_name():
+    assert ep.PAYMENT_PUBLISHERS.search("תשלומי הסיוע המשפטי ברבעון הרביעי 2020.xlsx")
+    assert ep.PAYMENT_PUBLISHERS.search("סניגוריה ציבורית - תשלום בפועל")
+    assert not ep.PAYMENT_PUBLISHERS.search("דוח התקשרויות רבעון 3 - משרד החקלאות.xlsx")
+    assert eng.publisher_of("הסיוע המשפטי - דוח התקשרויות ברבעון 1 לשנת 2026.xlsx", [],
+                            payments=True) == "הסיוע המשפטי"
+    assert eng.publisher_of("תשלומי הסנגוריה הציבורית ברבעון הרביעי 2020.xlsx", [],
+                            payments=True) == "הסנגוריה הציבורית"
+
+
+def test_publisher_from_a_name_that_leads_with_the_office():
+    assert eng.publisher_of("מינהל המחקר החקלאי - דוח התקשרויות רבעון 2 לשנת 2023.xlsx", []) \
+        == "מינהל המחקר החקלאי"
+    assert eng.publisher_of("התקשרויות רבעון 4 לשנת 2022- הרשות הממשלתית למים וביוב.xlsx", []) \
+        == "הרשות הממשלתית למים וביוב"
+
+
+def test_build_payment_where():
+    where, args = eng.build_payment_where({"q": "מקלר", "publisher": "סנגוריה", "year_from": 2024})
+    assert where.count("$") == 3 and args[0] == "%מקלר%"
     assert "coalesce(\"supplier_name\", '')" in eng.SEARCH_EXPR
 
 
@@ -361,6 +448,8 @@ def test_load_end_to_end(monkeypatch, tmp_path):
         z.writestr("מאגר התשובות/attachments/א.xlsx", good)
         z.writestr("מאגר התשובות/attachments/ב.xlsx", bad)
         z.writestr("מאגר התשובות/attachments/מסמך.pdf", b"%PDF")
+        z.writestr("מאגר התשובות/attachments/תשלומי הסיוע המשפטי 2020.xlsx",
+                   _xlsx({"רבעון 3": PAY_SHEET}))
     csv_text = ITEMS_CSV.encode("utf-8")
 
     pool = _FakePool()
@@ -386,16 +475,21 @@ def test_load_end_to_end(monkeypatch, tmp_path):
     monkeypatch.setattr(eng, "_latest_version", latest)
 
     out = asyncio.run(eng.load(None))
-    assert out["ok"] and out["parsed"] == 2 and out["rows"] == 2, out
+    assert out["ok"] and out["parsed"] == 3 and out["rows"] == 4, out
     assert out["not_excel_members"] == 1
     copies = [e for e in pool.log if e[0] == "COPY"]
-    assert len(copies) == 1 and len(copies[0][2]) == 2
+    assert [(c[1], len(c[2])) for c in copies] == [("over_engagements", 2), ("over_lawyer_payments", 2)]
+    pay = dict(zip(eng.PAYMENT_COLUMNS, copies[1][2][0]))
+    assert pay["payee_name"] == "אוניברסיטת תל-אביב" and pay["publisher"] == "הסיוע המשפטי"
     rec = dict(zip(eng.ROW_COLUMNS, copies[0][2][0]))
     assert rec["source_row"] == 2 and rec["version_number"] == 11
     assert rec["file_name"] == "א.xlsx"
     stmts = [e for e in pool.log if e[0] != "COPY"]
     upserts = [a for s, a in stmts if "INSERT INTO" in s]
-    statuses = {a[1]: a[18] for a in upserts}
-    assert statuses == {"א.xlsx": "loaded", "ב.xlsx": "no_header"}
+    statuses = {a[1]: (a[18], a[25]) for a in upserts}
+    assert statuses == {"א.xlsx": ("loaded", "engagements"), "ב.xlsx": ("no_header", None),
+                        "תשלומי הסיוע המשפטי 2020.xlsx": ("loaded", "payments")}
+    latest = [a for s, a in stmts if s == eng.LATEST_SQL]
+    assert latest and rec["engagement_key"] in latest[0][0]
     assert any("COMMENT ON TABLE" in s for s, _ in stmts)
     assert any("pg_advisory_unlock" in s for s, _ in stmts)

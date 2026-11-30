@@ -3,8 +3,11 @@ unified into one table (see app/services/engagements.py).
 
 Endpoints (public, rate-limited):
     GET /api/engagements/stats            what is loaded, from which version
-    GET /api/engagements/search?…         rows, filtered, sorted and paged
-    GET /api/engagements/row/{id}         one row, every field with the header it came from
+    GET /api/engagements/search?…         engagements, each from its latest report
+                                          (history=true: every report it appears in)
+    GET /api/engagements/row/{id}         one row, every field with the header it came
+                                          from, and the engagement's history
+    GET /api/engagements/payments?…       payments to lawyers (הסנגוריה / הסיוע המשפטי)
     GET /api/engagements/publishers       publishers with files/rows/years
     GET /api/engagements/files?…          the source files and how each was mapped
     GET /api/engagements/unmapped         headers no synonym maps, by file count
@@ -39,7 +42,8 @@ SOURCE = {
     "dataset_url": engagements.VERSIONS_URL,
     "page_url": engagements.PAGE_URL,
     "processed": True,
-    "tables": {"rows": engagements.ROWS_TABLE, "files": engagements.FILES_TABLE},
+    "tables": {"rows": engagements.ROWS_TABLE, "files": engagements.FILES_TABLE,
+               "payments": engagements.PAYMENTS_TABLE},
 }
 
 
@@ -69,6 +73,8 @@ class Filters:
         date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="תאריך הזמנה, עד"),
         currency: str | None = Query(None, pattern=r"^[A-Za-z]{3}$", description="מטבע (ILS, USD…)"),
         file: str | None = Query(None, pattern=r"^[0-9a-f]{64}$", description="רק שורות מקובץ אחד (sha256)"),
+        history: bool = Query(False, description="כל ההופעות של כל התקשרות, לא רק מהדוח האחרון"),
+        key: str | None = Query(None, max_length=300, description="רק ההופעות של התקשרות אחת (engagement_key)"),
     ):
         self.values = {
             "q": q, "supplier": supplier, "supplier_id": supplier_id, "publisher": publisher,
@@ -76,6 +82,7 @@ class Filters:
             "year_from": year_from, "year_to": year_to, "quarter": quarter,
             "min_value": min_value, "max_value": max_value,
             "date_from": date_from, "date_to": date_to, "currency": currency, "file": file,
+            "history": history or None, "key": key,
         }
 
     def as_dict(self) -> dict:
@@ -146,10 +153,36 @@ async def engagements_unmapped(request: Request):
     return {**SOURCE, "headers": await engagements.unmapped_headers()}
 
 
+@router.get("/payments")
+@limiter.limit("60/minute")
+async def engagements_payments(
+    request: Request,
+    q: str | None = Query(None, max_length=200, description="שם עורך הדין או מספר החשבון"),
+    publisher: str | None = Query(None, max_length=60, description="הסנגוריה הציבורית / הסיוע המשפטי"),
+    payee_code: str | None = Query(None, max_length=20),
+    year_from: int | None = Query(None, ge=2000, le=2100),
+    year_to: int | None = Query(None, ge=2000, le=2100),
+    quarter: int | None = Query(None, ge=1, le=4),
+    min_amount: float | None = Query(None, ge=0),
+    sort: str = Query("amount_desc", pattern=r"^(" + "|".join(engagements.PAYMENT_SORTS) + r")$"),
+    limit: int = Query(50, ge=1, le=engagements.MAX_LIMIT),
+    offset: int = Query(0, ge=0, le=100_000),
+):
+    """Payments to lawyers, one row per payee per quarterly report."""
+    await _require_ready()
+    f = {k: v for k, v in {"q": q, "publisher": publisher, "payee_code": payee_code,
+                            "year_from": year_from, "year_to": year_to, "quarter": quarter,
+                            "min_amount": min_amount}.items() if v not in (None, "")}
+    res = await engagements.search_payments(f, limit=limit, offset=offset, sort=sort)
+    return {**SOURCE, "query": f, **res, "caveats": engagements.PAYMENT_CAVEATS}
+
+
 @router.get("/schema")
 @limiter.limit("60/minute")
 async def engagements_schema(request: Request):
     return {**SOURCE, "columns": engagements.schema_doc(), "synonyms": engagements.mapping_table(),
+            "payment_columns": engagements.payment_schema_doc(),
+            "payment_synonyms": engagements.payment_mapping_table(),
             "parser_version": engagements.PARSER_VERSION}
 
 

@@ -137,7 +137,10 @@ TOOLS: list[dict] = [
             "מאוחדים לטבלה אחת public.over_engagements. כל שורה = שורת התקשרות בדוח: הספק ומספר ה-ח\"פ שלו, "
             "מטרת ההתקשרות, ערך ההזמנה והמטבע, אופן הרכישה וסיבת הפטור, המשרד המפרסם ותקופת הדוח — "
             "ולכל שורה קישור לקובץ האקסל המקורי ב-gov.il ולגרסה ב-גרסאות לעם, ומספר השורה בגיליון. "
-            "שים לב: הדוחות מצטברים — אותה התקשרות חוזרת בכל רבעון עד שנסגרה, לכן אל תסכם ערכים על פני דוחות. "
+            "הדוחות מצטברים — אותה התקשרות חוזרת בכל רבעון עד שנסגרה — ולכן כברירת מחדל כל התקשרות "
+            "מוחזרת פעם אחת, מהדוח האחרון שבו היא מופיעה (appearances = בכמה דוחות הופיעה). "
+            "history=true מחזיר את כל ההופעות. "
+            "תשלומים לעורכי דין של הסנגוריה הציבורית והסיוע המשפטי נמצאים בטבלה public.over_lawyer_payments. "
             "לשאילתות SQL חופשיות: הטבלה זמינה גם בקונסולת /data."
         ),
         "inputSchema": {
@@ -151,6 +154,8 @@ TOOLS: list[dict] = [
                 "year_from": {"type": "integer", "description": "שנת הדוח, מ-"},
                 "year_to": {"type": "integer", "description": "שנת הדוח, עד"},
                 "min_value": {"type": "number", "description": "ערך הזמנה מינימלי"},
+                "history": {"type": "boolean", "default": False,
+                            "description": "כל ההופעות בכל הדוחות, לא רק מהדוח האחרון"},
                 "sort": {"type": "string", "enum": ["value_desc", "value_asc", "date_desc", "date_asc", "period_desc"],
                          "default": "value_desc"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
@@ -416,7 +421,10 @@ async def _tool_search_engagements(request, db, user, a) -> tuple[dict, int]:
     if not append_store.is_configured() or not await engagements.is_ready():
         return {"error": "דוחות ההתקשרויות עדיין לא נטענו", "items": []}, 0
     f = {k: a.get(k) for k in ("q", "supplier", "supplier_id", "publisher", "exempt",
-                                "year_from", "year_to", "min_value") if a.get(k) not in (None, "")}
+                                "year_from", "year_to", "min_value", "history")
+         if a.get(k) not in (None, "")}
+    if f.get("history") is not True:
+        f.pop("history", None)
     for k in ("year_from", "year_to"):
         if k in f:
             try:
