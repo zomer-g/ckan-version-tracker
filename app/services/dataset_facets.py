@@ -136,6 +136,47 @@ def formats_of_version(mappings: dict | None, change_summary: dict | None) -> se
     return out
 
 
+# A mapping key or a label that is an identifier, not a name: a CKAN / ODATA
+# resource UUID, a long hex digest, a bare number.
+_ID_RE = re.compile(
+    r"^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,}|\d+)$",
+    re.IGNORECASE,
+)
+# The archive date snapshot_service stamps on an R2 label ("שם — 01.12.2026").
+_LABEL_DATE_RE = re.compile(r"\s+[—-]\s+\d{2}\.\d{2}\.\d{4}$")
+MAX_FILE_NAMES = 60
+_MAX_NAME_LEN = 200
+
+
+def file_names_of_version(mappings: dict | None, change_summary: dict | None,
+                          labels: dict | None = None) -> list[str]:
+    """Human names of the files one version holds, in a stable order.
+
+    From three places, because each storage path records names differently: a
+    scraper's mapping key IS the file name ("נתונים.xlsx"); a CKAN resource is
+    keyed by its id, its name lives in the ``_names`` labels (R2) and in
+    change_summary's per-resource entries."""
+    out: list[str] = []
+
+    def add(name) -> None:
+        if not isinstance(name, str):
+            return
+        name = _LABEL_DATE_RE.sub("", name.strip())[:_MAX_NAME_LEN]
+        if name and not _ID_RE.match(name) and name not in out:
+            out.append(name)
+
+    for key in (mappings if isinstance(mappings, dict) else {}):
+        if not key.startswith("_") and key not in _SKIP_KEYS:
+            add(key)
+    for label in (labels if isinstance(labels, dict) else {}).values():
+        add(label)
+    cs = change_summary or {}
+    for res in (cs.get("resources") or []) + (cs.get("resources_modified") or []):
+        if isinstance(res, dict):
+            add(res.get("name"))
+    return out
+
+
 def ordered_formats(codes) -> list[str]:
     """Codes in display order, unknown codes dropped."""
     s = set(codes or ())
@@ -223,24 +264,34 @@ def apply_filters(stmt, fields: list[str], formats: list[str], dialect: str):
 _BATCH = 200
 
 
-async def _formats_for(db: AsyncSession, ids: list) -> dict:
-    """{dataset_id: set(codes)} over every version of the given datasets.
+async def _formats_for(db: AsyncSession, ids: list) -> tuple[dict, dict]:
+    """({dataset_id: set(codes)}, {dataset_id: [file names]}) over every
+    version of the given datasets; names latest version first, capped.
 
     The mapping is trimmed in SQL (``- _SKIP_KEYS``) before it leaves the
-    database, so a row-archive's hash list never reaches this process."""
+    database, so a row-archive's hash list never reaches this process; the
+    ``_names`` labels come out on their own, as a small object."""
     rows = (await db.execute(
         text(
             "SELECT tracked_dataset_id, resource_mappings - CAST(:skip AS text[]), "
             "jsonb_build_object('resources', change_summary->'resources', "
-            "'resources_modified', change_summary->'resources_modified') "
-            "FROM version_index WHERE tracked_dataset_id = ANY(CAST(:ids AS uuid[]))"
+            "'resources_modified', change_summary->'resources_modified'), "
+            "resource_mappings->'_names' "
+            "FROM version_index WHERE tracked_dataset_id = ANY(CAST(:ids AS uuid[])) "
+            "ORDER BY tracked_dataset_id, version_number DESC"
         ),
         {"skip": list(_SKIP_KEYS), "ids": ids},
     )).all()
-    out: dict = {i: set() for i in ids}
-    for did, mappings, cs in rows:
-        out.setdefault(did, set()).update(formats_of_version(mappings, cs))
-    return out
+    formats: dict = {i: set() for i in ids}
+    names: dict = {i: [] for i in ids}
+    for did, mappings, cs, labels in rows:
+        formats.setdefault(did, set()).update(formats_of_version(mappings, cs))
+        seen = names.setdefault(did, [])
+        if len(seen) < MAX_FILE_NAMES:
+            for n in file_names_of_version(mappings, cs, labels):
+                if n not in seen and len(seen) < MAX_FILE_NAMES:
+                    seen.append(n)
+    return formats, names
 
 
 async def sync_file_formats(db: AsyncSession, *, full: bool = False, limit: int = 5000) -> dict:
@@ -258,7 +309,7 @@ async def sync_file_formats(db: AsyncSession, *, full: bool = False, limit: int 
     changed = 0
     for i in range(0, len(ids), _BATCH):
         chunk = ids[i:i + _BATCH]
-        computed = await _formats_for(db, chunk)
+        computed, names = await _formats_for(db, chunk)
         now = datetime.now(timezone.utc)
         current = dict((await db.execute(
             select(TrackedDataset.id, TrackedDataset.file_formats)
@@ -271,7 +322,8 @@ async def sync_file_formats(db: AsyncSession, *, full: bool = False, limit: int 
                 TrackedDataset.__table__.update()
                 .where(TrackedDataset.__table__.c.id == did)
                 # updated_at pinned: a derived column is not an edit of the dataset.
-                .values(file_formats=new, file_formats_at=now,
+                .values(file_formats=new, file_names=names.get(did) or [],
+                        file_formats_at=now,
                         updated_at=TrackedDataset.__table__.c.updated_at))
         await db.commit()
     stats = {"datasets_scanned": len(ids), "datasets_changed": changed}

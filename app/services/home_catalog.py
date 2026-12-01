@@ -6,10 +6,10 @@ anything slower than a fast desktop line that held the list and the top of the
 hero on "—" / "טוען..." for many seconds.
 
 This module keeps a slim copy of that catalog in process memory — only the
-fields a home card renders, plus a lower-cased search haystack — and answers
-each request with one page of it, already ordered (pinned datasets first, the
-Knesset committees folded into one tile) and filtered (the in-site keyword
-search). The hero's datasets / versions / organizations totals come with it,
+fields a home card renders, plus each dataset pre-analysed for the Hebrew-aware
+search (app/services/hebrew_search.py) — and answers each request with one page
+of it, already ordered (pinned datasets first, the Knesset committees folded
+into one tile) or, while searching, filtered and ranked by relevance. The hero's datasets / versions / organizations totals come with it,
 computed over the same rows the old client-side reduce summed.
 
 Freshness: the catalog changes when a dataset is approved or deleted and when a
@@ -35,7 +35,7 @@ from app.models.organization import Organization
 from app.models.page_content import PageContent
 from app.models.tracked_dataset import TrackedDataset
 from app.models.version_index import VersionIndex
-from app.services import dataset_facets
+from app.services import dataset_facets, hebrew_search
 from app.services.swr_cache import SWRCache
 
 logger = logging.getLogger(__name__)
@@ -47,18 +47,18 @@ KNESSET_COMMITTEE_TAG = "ועדות כנסת"
 FEATURED_KEY = "featured_datasets"
 
 
-def _haystack(card: dict) -> str:
-    """Lower-cased searchable text — the same fields the client used to match."""
-    return " ".join(
-        s for s in (
-            card["title"],
-            card["organization_title"],
-            card["organization"],
-            card["ckan_id"],
-            card["source_url"],
-            *(t["name"] for t in card["tags"]),
-        ) if s
-    ).lower()
+def _doc(card: dict, file_names) -> hebrew_search.Doc:
+    """The searchable fields of one dataset, analysed once per catalog build.
+
+    The identifiers / URL field keeps every dataset the old substring search
+    found (searching a ckan name or a pasted domain still works)."""
+    return hebrew_search.Doc.build(
+        title=card["title"],
+        tags=[t["name"] for t in card["tags"]],
+        org=[card["organization_title"], card["organization"]],
+        files=[n for n in (file_names or []) if isinstance(n, str)],
+        ids=[card["ckan_id"], card["ckan_name"], card["source_url"]],
+    )
 
 
 async def _build(db: AsyncSession) -> dict:
@@ -78,6 +78,8 @@ async def _build(db: AsyncSession) -> dict:
                 TrackedDataset.source_url, TrackedDataset.resource_id,
                 # The search facets: a handful of booleans and format codes.
                 TrackedDataset.field_flags, TrackedDataset.file_formats,
+                # The search: what the dataset's files are called.
+                TrackedDataset.file_names,
             ),
             load_only(Organization.id, Organization.title),
             selectinload(TrackedDataset.tags),
@@ -97,6 +99,7 @@ async def _build(db: AsyncSession) -> dict:
     version_counts = dict(count_result.all())
 
     cards: list[dict] = []
+    vocabulary = hebrew_search.Vocabulary()
     orgs: set[str] = set()
     versions = 0
     for ds, org in rows:
@@ -123,13 +126,18 @@ async def _build(db: AsyncSession) -> dict:
         org_key = card["organization_id"] or ds.organization
         if org_key:
             orgs.add(org_key)
+        doc = _doc(card, ds.file_names)
+        for f in doc.fields.values():
+            vocabulary.add(f.words)
         cards.append({
             "card": card,
-            "hay": _haystack(card),
+            "doc": doc,
+            "files": list(ds.file_names or []),
             "committee": any(t["name"] == KNESSET_COMMITTEE_TAG for t in tags),
         })
     return {
         "entries": cards,
+        "vocabulary": vocabulary,
         "stats": {"datasets": len(cards), "versions": versions, "organizations": len(orgs)},
     }
 
@@ -181,24 +189,63 @@ def _facet_counts(base: list[dict], fields: list[str], formats: list[str]) -> di
     }
 
 
+def search(catalog: dict, q: str) -> list[tuple[dict, hebrew_search.Score]]:
+    """The catalog entries matching ``q``, most relevant first.
+
+    Relevance is hebrew_search.score (exact title ≫ title words > tags /
+    organisation > file names > typos — see that module). Ties go to the
+    dataset with more versions, then to the newer one (catalog order)."""
+    query = hebrew_search.Query.parse(q, catalog.get("vocabulary"))
+    if not query.words:
+        return []
+    hits = []
+    for order, e in enumerate(catalog["entries"]):
+        sc = hebrew_search.score(query, e["doc"])
+        if sc.total > 0:
+            hits.append((-sc.total, -e["card"]["version_count"], order, e, sc))
+    hits.sort(key=lambda h: h[:3])
+    return [(h[3], h[4]) for h in hits]
+
+
+def _matched_files(entry: dict, q: str, limit: int = 3) -> list[str]:
+    """The dataset's file names that some query word matches, for the card."""
+    words = hebrew_search.tokens(q)
+    out = []
+    for name in entry["files"]:
+        f = hebrew_search.Field.of(name)
+        if any(hebrew_search.match_level(w, {}, f) >= hebrew_search.PARTIAL for w in words):
+            out.append(name)
+            if len(out) >= limit:
+                break
+    return out
+
+
 def page_of(catalog: dict, featured: list[str], q: str, page: int,
             fields: list[str] | None = None, formats: list[str] | None = None) -> dict:
     """One page of the home list, ordered and sliced exactly as the page shows it.
 
-    Searching (a query word, or a content-field / file-format facet): every
-    query word must appear in the haystack (order-free), every chosen content
-    field must be present and at least one chosen format; the committees
-    surface individually. Not searching: pinned datasets lead in pin order, and
-    the committees fold into one tile that takes the first slot of page 1 — a
-    slot, so every page still holds PAGE_SIZE tiles.
+    Searching with words: every query word must match the dataset somewhere
+    (Hebrew-aware: plural / singular, attached prefixes, partial words, typos —
+    see hebrew_search), and the list is ordered by relevance, not by pin or
+    date; every chosen content field must be present and at least one chosen
+    format; the committees surface individually. Filtering by facets alone keeps
+    the catalog order. Not searching: pinned datasets lead in pin order, and the
+    committees fold into one tile that takes the first slot of page 1 — a slot,
+    so every page still holds PAGE_SIZE tiles.
     """
     entries = catalog["entries"]
-    tokens = q.strip().lower().split()
+    searching_words = bool(hebrew_search.tokens(q))
     fields, formats = list(fields or []), list(formats or [])
-    base = [e["card"] for e in entries if all(t in e["hay"] for t in tokens)]         if tokens else [e["card"] for e in entries]
+    if searching_words:
+        ranked = search(catalog, q)
+        base = [e["card"] for e, _ in ranked]
+        files_hit = {e["card"]["id"]: e for e, sc in ranked if "files" in sc.fields}
+    else:
+        base = [e["card"] for e in entries]
+        files_hit = {}
     facets = _facet_counts(base, fields, formats)
     committee = None
-    if tokens or fields or formats:
+    if searching_words or fields or formats:
         shown = [c for c in base if dataset_facets.matches(
             c["content_fields"], c["file_formats"], fields, formats)]
     else:
@@ -222,6 +269,14 @@ def page_of(catalog: dict, featured: list[str], q: str, page: int,
     page = min(max(1, page), page_count)
     slot = (page - 1) * PAGE_SIZE
     items = shown[max(0, slot - offset):max(0, slot + PAGE_SIZE - offset)]
+    if files_hit:
+        # Say which file matched when that is why the dataset is here — the
+        # card itself shows no file names. A copy: the cached card is shared.
+        items = [
+            {**c, "matched_files": _matched_files(files_hit[c["id"]], q)}
+            if c["id"] in files_hit else c
+            for c in items
+        ]
     return {
         "items": items,
         "facets": facets,

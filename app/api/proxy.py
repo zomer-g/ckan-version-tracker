@@ -1,9 +1,12 @@
 import logging
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import get_db
 from app.rate_limit import limiter
+from app.services import hebrew_search, home_catalog
 from app.services.ckan_client import ckan_client
 
 logger = logging.getLogger(__name__)
@@ -42,8 +45,30 @@ async def search_datasets(
     q: str = Query("", description="Search query"),
     rows: int = Query(20, ge=1, le=100),
     start: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
 ):
-    return await _upstream(ckan_client.package_search(query=q, rows=rows, start=start))
+    """data.gov.il's answer, re-ranked by OVER's relevance score.
+
+    Each result also says whether OVER already tracks it (``over_tracked``),
+    so the home page can list it with the site's own results instead of
+    offering to request it again."""
+    data = await _upstream(ckan_client.package_search(query=q, rows=rows, start=start))
+    results = data.get("results") or []
+    if q.strip() and not q.lstrip().lower().startswith(("http://", "https://")):
+        results = hebrew_search.rank_ckan_results(q, results)
+    tracked = await _tracked_ckan_ids(db)
+    results = [{**r, "over_tracked": r.get("id") in tracked} for r in results]
+    return {**data, "results": results}
+
+
+async def _tracked_ckan_ids(db: AsyncSession) -> set[str]:
+    """CKAN ids of the datasets on the home catalog (cached, see home_catalog)."""
+    try:
+        catalog = await home_catalog.get_catalog(db)
+    except Exception:  # noqa: BLE001 — a flag, never a reason to fail the search
+        logger.warning("ckan proxy: home catalog unavailable", exc_info=True)
+        return set()
+    return {e["card"]["ckan_id"] for e in catalog["entries"] if e["card"].get("ckan_id")}
 
 
 @router.get("/dataset/{id_or_name}")

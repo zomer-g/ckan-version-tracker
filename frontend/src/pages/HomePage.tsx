@@ -87,6 +87,8 @@ interface SearchResult {
   metadata_modified: string;
   num_resources: number;
   resources?: CkanResource[];
+  // Set by /api/ckan/search: OVER already tracks this dataset.
+  over_tracked?: boolean;
 }
 
 /**
@@ -893,12 +895,14 @@ export default function HomePage() {
         setResults([pkg]);
         setCount(1);
       } else {
-        // 3. Keyword search — data.gov.il AND, via submittedQuery, the
-        // datasets already tracked here (/api/home/datasets ?q=, see the list section).
+        // 3. Keyword search — the datasets already tracked here (via
+        // submittedQuery: /api/home/datasets ?q=, the list section) AND
+        // data.gov.il. The site's own list is asked first and shown first; it
+        // does not wait for data.gov.il, which is the slower of the two.
+        setSubmittedQuery(trimmed);
         const data = await ckan.search(query);
         setResults(data.results);
         setCount(data.count);
-        setSubmittedQuery(trimmed);
       }
     } catch (err: any) {
       setError(err.message);
@@ -994,6 +998,12 @@ export default function HomePage() {
       <TagChips tags={ds.tags} />
       <DatasetFacetChips fields={ds.content_fields} formats={ds.file_formats} />
 
+      {ds.matched_files && ds.matched_files.length > 0 && (
+        <p className="text-sm text-muted" style={{ margin: "0.35rem 0 0" }}>
+          {t("home.matched_files")}: {ds.matched_files.join(" · ")}
+        </p>
+      )}
+
       <div className="flex mt-1" style={{ gap: "0.75rem", flexWrap: "wrap" }}>
         <Link
           to={`/versions/${ds.id}`}
@@ -1064,6 +1074,160 @@ export default function HomePage() {
       </div>
     </article>
   );
+
+  // data.gov.il results. For a keyword search they are the "more datasets you
+  // can ask us to track" section, BELOW the site's own results; the ones OVER
+  // already tracks are left out there (they are in the site's list). The
+  // server orders them by the same relevance score as the site's list.
+  const alreadyTrackedCount = submittedQuery ? results.filter((r) => r.over_tracked).length : 0;
+  const shownResults = submittedQuery ? results.filter((r) => !r.over_tracked) : results;
+  const ckanSection = !loading && shownResults.length > 0 ? (
+          <section
+            aria-labelledby={submittedQuery ? "external-heading" : undefined}
+            aria-label={submittedQuery ? undefined : t("search.title")}
+            style={submittedQuery ? { marginTop: "2.5rem", paddingTop: "1.5rem", borderTop: "1px solid var(--border)" } : { marginBottom: "2rem" }}
+          >
+            {submittedQuery && (
+              <>
+                <h2 id="external-heading" style={{ fontSize: "1.25rem", fontWeight: 700, marginBottom: "0.35rem" }}>
+                  {t("home.external_title")} ({shownResults.length})
+                </h2>
+                <p className="text-sm text-muted" style={{ marginBottom: "1rem" }}>
+                  {t("home.external_intro")}
+                  {alreadyTrackedCount > 0 && <> {t("home.external_already_tracked", { count: alreadyTrackedCount })}</>}
+                </p>
+              </>
+            )}
+            <div className="grid grid-2">
+              {shownResults.map((r) => {
+                const targetResource = targetResourceId
+                  ? r.resources?.find((res) => res.id === targetResourceId)
+                  : null;
+
+                const formKey = resultKey(r.id, targetResource?.id);
+
+                return (
+                  <article key={r.id} className="card">
+                    <div className="flex-between mb-1">
+                      <h2 style={{ fontSize: "1rem", fontWeight: 600, margin: 0 }}>{r.title}</h2>
+                    </div>
+                    {r.notes && (
+                      <p className="text-sm text-muted mb-1" style={{ maxHeight: "3em", overflow: "hidden" }}>
+                        {stripHtml(r.notes).slice(0, 200)}
+                      </p>
+                    )}
+                    <div className="flex text-sm text-muted">
+                      {r.organization && (
+                        <span>{t("search.organization")}: {r.organization.title}</span>
+                      )}
+                      <span>{t("search.resources")}: {r.num_resources}</span>
+                      <span>{t("search.last_modified")}: {r.metadata_modified?.slice(0, 10)}</span>
+                    </div>
+
+                    {/* Targeted resource */}
+                    {targetResource && (
+                      <div style={{
+                        marginTop: "0.75rem",
+                        padding: "0.75rem",
+                        background: "var(--surface-2)",
+                        borderRadius: "6px",
+                        border: "1px solid var(--border)",
+                      }}>
+                        <div className="flex-between">
+                          <div>
+                            <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+                              {targetResource.name || targetResource.id}
+                            </span>
+                            {targetResource.format && (
+                              <span className="badge" style={{ marginInlineStart: "0.5rem", fontSize: "0.7rem" }}>
+                                {targetResource.format}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Resources list when URL-based search.
+                        When the request form is open for THIS dataset we
+                        hide the read-only list — the form has its own
+                        interactive picker for the same resources, and
+                        showing both is just visual noise that confused
+                        the admin into thinking nothing was clickable. */}
+                    {!targetResource &&
+                      r.resources &&
+                      r.resources.length > 0 &&
+                      extractDatasetName(query) &&
+                      requestFormFor !== formKey && (
+                      <div style={{ marginTop: "0.75rem" }}>
+                        <div style={{ fontSize: "0.85rem", fontWeight: 600, marginBottom: "0.4rem" }}>
+                          {t("search.resources")}:
+                        </div>
+                        {r.resources.map((res) => (
+                          <div
+                            key={res.id}
+                            style={{
+                              padding: "0.5rem 0.75rem",
+                              marginBottom: "0.3rem",
+                              background: "var(--surface-2)",
+                              borderRadius: "4px",
+                              border: "1px solid var(--border)",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                            }}
+                          >
+                            <div>
+                              <span style={{ fontSize: "0.85rem" }}>{res.name || res.id}</span>
+                              {res.format && (
+                                <span className="badge" style={{ marginInlineStart: "0.5rem", fontSize: "0.7rem" }}>
+                                  {res.format}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Request Tracking button */}
+                    <div style={{ marginTop: "0.75rem" }}>
+                      {requestFormFor === formKey ? (
+                        <RequestForm
+                          ckanId={r.id}
+                          resourceId={targetResource?.id}
+                          availableResources={
+                            r.resources?.map((res) => ({
+                              id: res.id,
+                              name: res.name,
+                              format: res.format,
+                            }))
+                          }
+                          datasetTitle={r.title}
+                          onClose={() => setRequestFormFor(null)}
+                        />
+                      ) : (
+                        <button
+                          className="btn-primary"
+                          onClick={() => setRequestFormFor(formKey)}
+                          style={{ fontSize: "0.85rem" }}
+                        >
+                          {t("home.request_btn")}
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {count > results.length && (
+              <p className="text-sm text-muted mt-2" style={{ textAlign: "center" }}>
+                {t("search.results_count", { count })}
+              </p>
+            )}
+          </section>
+  ) : null;
 
   return (
     <div>
@@ -2014,141 +2178,10 @@ export default function HomePage() {
           />
         )}
 
-        {/* CKAN results */}
-        {!loading && results.length > 0 && (
-          <section aria-label={t("search.title")} style={{ marginBottom: "2rem" }}>
-            <div className="grid grid-2">
-              {results.map((r) => {
-                const targetResource = targetResourceId
-                  ? r.resources?.find((res) => res.id === targetResourceId)
-                  : null;
+        {/* data.gov.il results for a pasted link: the dataset to request, on top. */}
+        {!submittedQuery && ckanSection}
 
-                const formKey = resultKey(r.id, targetResource?.id);
-
-                return (
-                  <article key={r.id} className="card">
-                    <div className="flex-between mb-1">
-                      <h2 style={{ fontSize: "1rem", fontWeight: 600, margin: 0 }}>{r.title}</h2>
-                    </div>
-                    {r.notes && (
-                      <p className="text-sm text-muted mb-1" style={{ maxHeight: "3em", overflow: "hidden" }}>
-                        {stripHtml(r.notes).slice(0, 200)}
-                      </p>
-                    )}
-                    <div className="flex text-sm text-muted">
-                      {r.organization && (
-                        <span>{t("search.organization")}: {r.organization.title}</span>
-                      )}
-                      <span>{t("search.resources")}: {r.num_resources}</span>
-                      <span>{t("search.last_modified")}: {r.metadata_modified?.slice(0, 10)}</span>
-                    </div>
-
-                    {/* Targeted resource */}
-                    {targetResource && (
-                      <div style={{
-                        marginTop: "0.75rem",
-                        padding: "0.75rem",
-                        background: "var(--surface-2)",
-                        borderRadius: "6px",
-                        border: "1px solid var(--border)",
-                      }}>
-                        <div className="flex-between">
-                          <div>
-                            <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>
-                              {targetResource.name || targetResource.id}
-                            </span>
-                            {targetResource.format && (
-                              <span className="badge" style={{ marginInlineStart: "0.5rem", fontSize: "0.7rem" }}>
-                                {targetResource.format}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Resources list when URL-based search.
-                        When the request form is open for THIS dataset we
-                        hide the read-only list — the form has its own
-                        interactive picker for the same resources, and
-                        showing both is just visual noise that confused
-                        the admin into thinking nothing was clickable. */}
-                    {!targetResource &&
-                      r.resources &&
-                      r.resources.length > 0 &&
-                      extractDatasetName(query) &&
-                      requestFormFor !== formKey && (
-                      <div style={{ marginTop: "0.75rem" }}>
-                        <div style={{ fontSize: "0.85rem", fontWeight: 600, marginBottom: "0.4rem" }}>
-                          {t("search.resources")}:
-                        </div>
-                        {r.resources.map((res) => (
-                          <div
-                            key={res.id}
-                            style={{
-                              padding: "0.5rem 0.75rem",
-                              marginBottom: "0.3rem",
-                              background: "var(--surface-2)",
-                              borderRadius: "4px",
-                              border: "1px solid var(--border)",
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                            }}
-                          >
-                            <div>
-                              <span style={{ fontSize: "0.85rem" }}>{res.name || res.id}</span>
-                              {res.format && (
-                                <span className="badge" style={{ marginInlineStart: "0.5rem", fontSize: "0.7rem" }}>
-                                  {res.format}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Request Tracking button */}
-                    <div style={{ marginTop: "0.75rem" }}>
-                      {requestFormFor === formKey ? (
-                        <RequestForm
-                          ckanId={r.id}
-                          resourceId={targetResource?.id}
-                          availableResources={
-                            r.resources?.map((res) => ({
-                              id: res.id,
-                              name: res.name,
-                              format: res.format,
-                            }))
-                          }
-                          datasetTitle={r.title}
-                          onClose={() => setRequestFormFor(null)}
-                        />
-                      ) : (
-                        <button
-                          className="btn-primary"
-                          onClick={() => setRequestFormFor(formKey)}
-                          style={{ fontSize: "0.85rem" }}
-                        >
-                          {t("home.request_btn")}
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-
-            {count > results.length && (
-              <p className="text-sm text-muted mt-2" style={{ textAlign: "center" }}>
-                {t("search.results_count", { count })}
-              </p>
-            )}
-          </section>
-        )}
-
-        {!loading && results.length === 0 && matchedCount === 0 && resolvedMatches.length === 0 && !govIlResult && !govMapResult && !idfResult && query && !error && (
+        {!loading && shownResults.length === 0 && matchedCount === 0 && resolvedMatches.length === 0 && !govIlResult && !govMapResult && !idfResult && query && !error && (
           <div className="empty-state mb-2">{t("search.no_results")}</div>
         )}
 
@@ -2229,7 +2262,9 @@ export default function HomePage() {
               aria-busy={trackedStale}
               style={trackedStale ? { opacity: 0.55, transition: "opacity 0.15s" } : undefined}
             >
-              {pageTracked.filter((ds) => featuredSet.has(ds.id)).map(renderTrackedCard)}
+              {/* Pins lead the plain list only. A search is ordered by
+                  relevance (the server ranks it), so its cards keep that order. */}
+              {!submittedQuery && pageTracked.filter((ds) => featuredSet.has(ds.id)).map(renderTrackedCard)}
               {showCommitteeCard && trackedPage === 1 && committeeGroup && (
                 <article key="knesset-committees" className="card" style={{ borderInlineStart: "3px solid var(--tint-indigo-fg)" }}>
                   <div className="flex-between mb-1">
@@ -2254,7 +2289,7 @@ export default function HomePage() {
                   </div>
                 </article>
               )}
-              {pageTracked.filter((ds) => !featuredSet.has(ds.id)).map(renderTrackedCard)}
+              {pageTracked.filter((ds) => !!submittedQuery || !featuredSet.has(ds.id)).map(renderTrackedCard)}
             </div>
           )}
 
@@ -2267,6 +2302,9 @@ export default function HomePage() {
             />
           )}
         </section>
+
+        {/* Keyword search: data.gov.il datasets not on the site yet, after it. */}
+        {!!submittedQuery && ckanSection}
       </div>
     </div>
   );

@@ -1854,6 +1854,9 @@ export type HomeDataset = Pick<
   // ("locality", "date", …) and file-format codes ("csv", "geojson", …).
   content_fields: string[];
   file_formats: string[];
+  // While searching: the dataset's file names the query matched, when a file
+  // name is why it is in the results (app/services/home_catalog.py).
+  matched_files?: string[];
 };
 
 // How many datasets each facet would leave, given the rest of the selection.
