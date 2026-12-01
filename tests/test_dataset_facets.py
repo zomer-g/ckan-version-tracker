@@ -239,3 +239,16 @@ def test_mcp_schema_lists_exactly_the_shared_vocabulary():
     props = next(t for t in mcp.TOOLS if t["name"] == "search_datasets")["inputSchema"]["properties"]
     assert props["content_fields"]["items"]["enum"] == list(df.CONTENT_FIELDS)
     assert props["file_formats"]["items"]["enum"] == list(df.FILE_FORMATS)
+
+
+def test_file_names_of_version_from_keys_labels_and_change_summary():
+    mappings = {
+        "גושים וחלקות.csv": "r2:datasets/x/v1/abc_.csv",      # scraper: key is the name
+        "3f2b8c1e-1d2a-4b3c-9d8e-7f6a5b4c3d2e": "r2:datasets/x/v1/def_.xlsx",  # CKAN id
+        "_hashes": {"a": "b"},
+        "_geojson": ["r2:x.geojson"],
+    }
+    labels = {"3f2b8c1e-1d2a-4b3c-9d8e-7f6a5b4c3d2e": "תקציב 2024 — 01.12.2026"}
+    cs = {"resources_modified": [{"name": "תקציב 2024"}, {"name": "12345"}]}
+    assert df.file_names_of_version(mappings, cs, labels) == ["גושים וחלקות.csv", "תקציב 2024"]
+    assert df.file_names_of_version(None, None) == []

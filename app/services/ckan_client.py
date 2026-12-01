@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.config import settings
+from app.services import hebrew_search
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,10 @@ _URL_QUERY_RE = re.compile(r"^\s*[a-zA-Z][\w+.-]*://")
 _SOLR_SYNTAX_RE = re.compile(r'[:"()\[\]{}^~*?\\]|(?:^|\s)(?:AND|OR|NOT|TO)(?:\s|$)')
 
 
+# The words of a plain query, as Solr-safe tokens (letters and digits only).
+_PLAIN_WORD_RE = re.compile(r"[0-9A-Za-zא-ת]+")
+
+
 def _is_plain_keyword_query(query: str) -> bool:
     """True when the query is words, and only words."""
     q = (query or "").strip()
@@ -109,14 +114,19 @@ class CKANClient:
             return data["result"]
 
     async def package_search(self, query: str, rows: int = 20, start: int = 0) -> dict:
-        """Search CKAN, widening to OR only when the strict search came up short.
+        """Search CKAN, widening with Hebrew word forms only when the strict
+        search came up short.
 
-        Solr ANDs the tokens of a multi-word query, and its Hebrew analyser does
-        not strip clitics — so "הנחיות משטרה" misses every dataset that writes
-        "המשטרה", and the page comes back empty although the words are there. The
-        strict query still runs first and still ranks first: only when it fails to
-        fill the page do we re-ask with OR plus a prefix wildcard and append the
-        unique extras, so an exact match is never pushed down by a loose one.
+        data.gov.il's Solr does no Hebrew morphology: "חלקות" (parcels) misses a
+        dataset titled "חלקה" (parcel), "תקציבים" misses "תקציב", and it does not
+        strip clitics either ("משטרה" misses "המשטרה"). It also ignores a bare
+        ``OR`` in ``q`` — "a OR b" comes back empty — but honours one inside a
+        fielded group, ``text:(a OR b)``. So when the strict query fails to
+        fill the page, we re-ask with each word's forms (hebrew_search.
+        solr_variants: singular / plural / construct, without ו / ה), first
+        with every word required, then — for several words — with any of them,
+        and append the unique extras. The strict results keep their place at
+        the top, so an exact match is never pushed down by a loose one.
 
         The widening is deliberately narrow. It is skipped for a pasted URL and
         for anything carrying Solr syntax (``res_format:CSV``, ``a AND b``, a
@@ -130,38 +140,44 @@ class CKANClient:
         )
 
         results = primary.get("results") or []
-        tokens = (query or "").split()
-        if (
-            start > 0
-            or len(results) >= rows
-            or len(tokens) < 2
-            or not _is_plain_keyword_query(query)
-        ):
+        if start > 0 or len(results) >= rows or not _is_plain_keyword_query(query):
             return primary
+        words = _PLAIN_WORD_RE.findall(query)
+        if not words:
+            return primary
+        groups = [hebrew_search.solr_variants(w) for w in words]
+        widened: list[str] = []
+        if any(len(g) > 1 for g in groups):
+            widened.append(" AND ".join(f"text:({' OR '.join(g)})" for g in groups))
+        if len(words) >= 2:
+            widened.append("text:(" + " OR ".join(v for g in groups for v in g) + ")")
 
         merged = list(results)
         seen = {r.get("id") for r in merged if r.get("id")}
-        or_query = " OR ".join(p for t in tokens for p in (t, f"{t}*"))
-        try:
-            extra = await self._get(
-                "package_search", {"q": or_query, "rows": rows, "start": 0}
-            )
-        except Exception as e:
-            # A widened search is a bonus, never a reason to fail the real one.
-            logger.debug("package_search OR fallback failed for %r: %s", query, e)
-            return primary
-
-        for r in extra.get("results") or []:
+        for wide_query in widened:
             if len(merged) >= rows:
                 break
-            rid = r.get("id")
-            if rid and rid not in seen:
-                merged.append(r)
-                seen.add(rid)
+            try:
+                extra = await self._get(
+                    "package_search", {"q": wide_query, "rows": rows, "start": 0}
+                )
+            except Exception as e:
+                # A widened search is a bonus, never a reason to fail the real one.
+                logger.debug("package_search widening failed for %r: %s", query, e)
+                break
+            for r in extra.get("results") or []:
+                if len(merged) >= rows:
+                    break
+                rid = r.get("id")
+                if rid and rid not in seen:
+                    merged.append(r)
+                    seen.add(rid)
 
-        # Report what this page actually holds, not what the OR query matched
-        # site-wide: the extras live on page 1 only, and a count promising pages
-        # that do not exist is worse than no fallback at all.
+        if len(merged) == len(results):
+            return primary
+        # Report what this page actually holds, not what the widened query
+        # matched site-wide: the extras live on page 1 only, and a count
+        # promising pages that do not exist is worse than no fallback at all.
         return {**primary, "results": merged, "count": max(primary.get("count") or 0, len(merged))}
 
     async def package_show(self, id_or_name: str) -> dict:

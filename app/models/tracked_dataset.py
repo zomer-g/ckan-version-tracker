@@ -83,6 +83,12 @@ class TrackedDataset(Base):
         JSONB, nullable=False, server_default=text("'[]'"), default=list
     )
     file_formats_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Human names of the files this dataset's versions hold (latest first,
+    # capped), so the home search finds a dataset by its files. Derived with
+    # file_formats by app/services/dataset_facets.py (migration 081).
+    file_names: Mapped[list] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'"), default=list
+    )
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("auth.users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
