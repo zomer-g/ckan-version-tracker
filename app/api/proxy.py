@@ -57,18 +57,24 @@ async def search_datasets(
     if q.strip() and not q.lstrip().lower().startswith(("http://", "https://")):
         results = hebrew_search.rank_ckan_results(q, results)
     tracked = await _tracked_ckan_ids(db)
-    results = [{**r, "over_tracked": r.get("id") in tracked} for r in results]
+    results = [{**r, "over_tracked": bool({r.get("id"), r.get("name")} & tracked)} for r in results]
     return {**data, "results": results}
 
 
 async def _tracked_ckan_ids(db: AsyncSession) -> set[str]:
-    """CKAN ids of the datasets on the home catalog (cached, see home_catalog)."""
+    """CKAN ids and names of the datasets on the home catalog (cached, see
+    home_catalog). Both, because some tracked datasets hold the CKAN *name* in
+    ``ckan_id`` (e.g. "shape"), so an id-only match missed them and the home
+    page offered an already-tracked dataset for tracking again."""
     try:
         catalog = await home_catalog.get_catalog(db)
     except Exception:  # noqa: BLE001 — a flag, never a reason to fail the search
         logger.warning("ckan proxy: home catalog unavailable", exc_info=True)
         return set()
-    return {e["card"]["ckan_id"] for e in catalog["entries"] if e["card"].get("ckan_id")}
+    keys = set()
+    for e in catalog["entries"]:
+        keys.update(k for k in (e["card"].get("ckan_id"), e["card"].get("ckan_name")) if k)
+    return keys
 
 
 @router.get("/dataset/{id_or_name}")
