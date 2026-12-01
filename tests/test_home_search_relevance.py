@@ -198,3 +198,22 @@ def test_external_results_are_ranked_and_tracked_ones_flagged(env, monkeypatch):
     }
     # And the same query on the site's list finds the tracked one itself.
     assert "חלקות לא מוסדרות" in _titles(client, "חלקה")
+
+
+def test_tracked_flag_matches_a_ckan_name_too(env, monkeypatch):
+    """Some tracked datasets keep data.gov.il's *name* in ckan_id ("shape"),
+    so a result is tracked when its id or its name is a tracked id or name."""
+    client, _ = env
+
+    async def fake_search(query, rows=20, start=0):
+        return {"count": 3, "results": [
+            {"id": "uuid-a", "name": "id-7", "title": "חלקה"},        # stored id is the name
+            {"id": "uuid-b", "name": "name-2", "title": "נקודות גבול חלקה"},  # matches ckan_name
+            {"id": "uuid-c", "name": "other", "title": "חלקה אחרת"},
+        ]}
+
+    monkeypatch.setattr(ckan_client, "package_search", fake_search)
+    r = client.get("/api/ckan/search", params={"q": "חלקה"})
+    assert r.status_code == 200, r.text
+    flags = {x["id"]: x["over_tracked"] for x in r.json()["results"]}
+    assert flags == {"uuid-a": True, "uuid-b": True, "uuid-c": False}
