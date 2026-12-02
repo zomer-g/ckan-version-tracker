@@ -38,6 +38,7 @@ If you find a bug or want a field added, open an issue on the
 | GET | `/api/v1/organizations/{id}` | One organization |
 | GET | `/api/append/{id}/rows?as_of=…` | Archived rows, optionally as they stood at a moment (see [Row archive](#row-archive-apiappendid-and-row-validity)) |
 | GET | `/api/append/{id}/history/files` | Parquet files of the closed rows on R2 (see [Closed history](#closed-history-as-parquet-apiappendidhistoryfiles)) |
+| GET | `/api/buildings/floors/{z}/{x}/{y}.geojson` | Cadastre parcels with a building floor count, one z 15 tile (see [Building floors](#building-floors-tiles-apibuildingsfloorszxygeojson)) |
 
 Every UUID returned by the API is a stable identifier you can store
 client-side. URLs returned in responses (`url`, `versions_url`,
@@ -591,6 +592,34 @@ parts of its 60 station tables, with the same `station` column.
 Files of a cold table are listed by `history/files` like closed parts; their
 key has `full_month=YYYY-MM` (the month of the move) instead of
 `closed_month=`, and they contain rows whose `last_seen` is null.
+
+---
+
+## Building floors tiles: `/api/buildings/floors/{z}/{x}/{y}.geojson`
+
+One map tile of cadastre parcels (Survey of Israel) whose assets in the assets
+gazetteer (גזטיר הנכסים) carry a floor count, for raising buildings on a 3D map.
+Source: `over_re_parcel_gazetteer.floors_max` (the highest `BuildingFloors`
+among the parcel's assets) joined to the parcel shape in
+`current.append_shape_ff3176b1`. Code: `app/api/building_floors.py`.
+
+- Answered at **z 15 only**; any other zoom, or x/y outside the zoom, is 400.
+- `application/geo+json`, a `FeatureCollection`. Each feature's `id` and
+  `properties.id` is `"gush-parcel"` (integers, no gush suffix: the same key as
+  `gp_key` and the price map's parcel id). Properties: `f` floors, `y0`/`y1`
+  earliest/latest building year, `d` dwellings; a null field is left out.
+- A parcel crossing a tile edge comes back whole in each tile it touches, with
+  the same id: keep one copy per id.
+- A parcel with several buildings carries its tallest one: the gazetteer knows
+  גוש/חלקה, not the building.
+- CORS open (`Access-Control-Allow-Origin: *`), 240 requests a minute per IP,
+  `Cache-Control: public, max-age=604800` (the gazetteer is rebuilt rarely).
+- `capped: true` if a tile had more than 8,000 parcels (none does today; the
+  densest Tel Aviv tile has 1,290).
+
+```bash
+curl https://www.over.org.il/api/buildings/floors/15/19549/13297.geojson
+```
 
 ---
 

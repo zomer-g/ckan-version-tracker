@@ -64,6 +64,7 @@ from app.api.ocoi_admin import router as ocoi_admin_router
 from app.api.ocal_admin import router as ocal_admin_router
 from app.api.deals import router as deals_router
 from app.api.price_map import router as price_map_router
+from app.api.building_floors import router as building_floors_router
 from app.api.govmap_abroad import router as govmap_abroad_router
 from app.api.deals_govmap import router as deals_govmap_router
 from app.api.michrazim import router as michrazim_router
@@ -907,6 +908,7 @@ app.include_router(ocoi_admin_router)
 app.include_router(ocal_admin_router)
 app.include_router(nadlan_router)
 app.include_router(price_map_router)  # before deals_router: /api/deals/price-map/...
+app.include_router(building_floors_router)
 app.include_router(deals_router)
 app.include_router(govmap_abroad_router)
 app.include_router(deals_govmap_router)
