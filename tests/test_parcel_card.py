@@ -13,14 +13,29 @@ from app.api import parcel_card as pc  # noqa: E402
 from app.services import crime_index as ci  # noqa: E402
 
 
-def _rows(spec):
-    """[(k, y, name, grp, n)] -> grouped rows as counts_sql returns them."""
-    return [{"k": k, "y": y, "name": name, "grp": grp, "quarters": 4, "n": n}
-            for k, y, name, grp, n in spec]
+def _year(spec, quarters=4):
+    """[(k, y, name, grp, n)] -> totals and group rows as the two queries return them."""
+    tot, grp = {}, []
+    for k, y, name, g, n in spec:
+        t = tot.setdefault((k, y), {"k": k, "y": y, "name": name, "quarters": quarters, "n": 0})
+        t["n"] += n
+        if k:
+            grp.append({"k": k, "grp": g, "n": n})
+    return {"tot": list(tot.values()), "grp": grp}
+
+
+META = [
+    {"k": "50000347", "lat": 32.080, "lon": 34.780, "eshkol": 9, "func": "מגורים", "hood_id": "h1", "hood_name": "צפון"},
+    {"k": "50000522", "lat": 32.083, "lon": 34.781, "eshkol": 8, "func": "מסחר", "hood_id": "h1", "hood_name": "צפון"},
+    {"k": "50000600", "lat": 32.050, "lon": 34.770, "eshkol": 9, "func": "מגורים", "hood_id": "h2", "hood_name": "דרום"},
+    {"k": "50000700", "lat": 32.081, "lon": 34.781, "eshkol": 9, "func": "מגורים", "hood_id": "h1", "hood_name": "צפון"},
+    {"k": "26000101", "lat": 29.55, "lon": 34.95, "eshkol": 9, "func": "מגורים", "hood_id": None, "hood_name": None},
+    {"k": "50000800", "lat": 32.060, "lon": 34.775, "eshkol": 5, "func": "מגורים", "hood_id": "h2", "hood_name": "דרום"},
+]
 
 
 def _index():
-    rows25 = _rows([
+    y25 = _year([
         ("50000347", "5000", "צפון", "רכוש", 60), ("50000347", "5000", "צפון", "גוף", 40),
         ("50000522", "5000", "מרכז", "רכוש", 300),
         ("50000600", "5000", "דרום", "רכוש", 50),
@@ -28,10 +43,11 @@ def _index():
         (None, "5000", None, "רכוש", 100),
         ("26000101", "2600", "אילת", "רכוש", 20),
     ])
-    rows24 = _rows([("50000347", "5000", "צפון", "רכוש", 80)])
+    y24 = _year([("50000347", "5000", "צפון", "רכוש", 80), ("50000522", "5000", "מרכז", "רכוש", 200)])
     pop = [{"k11": "50000347", "pop": 4000}, {"k11": "50000522", "pop": 3000},
-           {"k11": "50000600", "pop": 5000}, {"k11": "50000700", "pop": 120}]
-    return ci.fold({2025: rows25, 2024: rows24}, pop)
+           {"k11": "50000600", "pop": 5000}, {"k11": "50000700", "pop": 120},
+           {"k11": "26000101", "pop": 2000}, {"k11": "50000800", "pop": 1000}]
+    return ci.fold({2025: y25, 2024: y24}, pop, META)
 
 
 def test_fold_counts_cities_with_and_without_area():
@@ -39,21 +55,35 @@ def test_fold_counts_cities_with_and_without_area():
     y = idx["years"][2025]
     assert y["full"] and y["cities"][5000] == {"n_all": 559, "n_area": 459}
     assert y["areas"][50000347]["n"] == 100 and y["areas"][50000347]["groups"]["גוף"] == 40
-    assert idx["pop"][50000522] == 3000
+    assert idx["pop"][50000522] == 3000 and idx["meta"][50000347]["hood"] == "h1"
 
 
 def test_area_card_rates_rank_and_previous_year():
     c = ci.area_card(_index(), 50000347)
-    assert c["year"] == 2025 and c["division"] == "2011"
+    assert c["year"] == 2025 and c["division"] == "2011" and c["unit"] == "cases"
     a = c["area"]
     assert a["cases"] == 100 and a["cases_prev_year"] == 80 and a["rate_per_1000"] == 25.0
-    # the 120-resident area is left out of rates and ranks
-    assert c["city"]["areas_rated"] == 3
-    assert c["city"]["rate_per_1000"] == round(450 / 12000 * 1000, 1)
-    assert c["rank_pct"] == 33  # one of three areas (10/1000) is lower
+    assert a["hood"] == "צפון" and a["eshkol"] == 9
+    # the 120-resident area is left out; the quiet 50000800 counts as zero
+    assert c["city"]["areas_rated"] == 4
+    assert c["city"]["rate_per_1000"] == round(450 / 13000 * 1000, 1)
+    assert c["rank_pct"] == 67  # above 600 (10) and 800 (0), below 522 (100)
     assert c["city"]["cases_without_area"] == 100
     body = {g["group"]: g for g in a["groups"]}
-    assert body["רכוש"]["rate"] == 15.0 and body["רכוש"]["city_rate"] == round(410 / 12000 * 1000, 1)
+    assert body["רכוש"]["rate"] == 15.0 and body["רכוש"]["city_rate"] == round(410 / 13000 * 1000, 1)
+
+
+def test_compare_levels():
+    c = ci.area_card(_index(), 50000347)
+    lv = {x["level"]: x for x in c["compare"]}
+    assert lv["area"]["rate"] == 25.0
+    assert lv["hood"]["areas"] == 2 and lv["hood"]["rate"] == round(400 / 7000 * 1000, 1)
+    assert lv["near"]["areas"] == 1  # 522 is ~340 m away; 600 and 800 are over a kilometre
+    assert lv["socio"]["label"] == 9 and lv["socio"]["areas"] == 3  # 347, 600, Eilat
+    assert lv["national"]["areas"] == 5
+    assert c["hood_rank"] == {"pos": 2, "of": 2}
+    assert [t["year"] for t in c["trend"]] == [2024, 2025]
+    assert c["trend"][0]["cases"] == 80 and c["trend"][0]["hood_rate"] == round(280 / 7000 * 1000, 1)
 
 
 def test_area_card_tiny_area_has_no_rate_and_unknown_city_is_none():
@@ -66,14 +96,18 @@ def test_area_card_tiny_area_has_no_rate_and_unknown_city_is_none():
 
 
 def test_a_partial_year_is_not_shown():
-    idx = ci.fold({2026: [dict(r, quarters=2) for r in _rows([("50000347", "5000", "צ", "רכוש", 5)])]}, [])
+    idx = ci.fold({2026: _year([("50000347", "5000", "צ", "רכוש", 5)], quarters=2)}, [], [])
     assert ci.area_card(idx, 50000347) is None
 
 
-def test_sql_reads_current_rows_and_the_2011_polygons():
-    assert "last_seen IS NULL" in ci.counts_sql("t")
+def test_sql_counts_cases_not_rows_and_reads_the_2011_polygons():
+    assert 'count(DISTINCT "FictiveIDNumber")' in ci.totals_sql("t")
+    assert 'count(DISTINCT "FictiveIDNumber")' in ci.groups_sql("t")
+    assert "last_seen IS NULL" in ci.totals_sql("t")
     pop = ci.population_sql("postgis")
     assert "ST_PointOnSurface" in pop and "YISHUV_STAT11" in pop and "Pop_Total" in pop
+    meta = ci.meta_sql("postgis")
+    assert ci.HOODS in meta and "eshkol_madad2021" in meta and "max(_first_seen)" in meta
     area = pc.area_median_sql("postgis")
     assert "YISHUV_STAT_2022" in area and "OFFSET 0" in area and "over_re_ppsqm" in area
 

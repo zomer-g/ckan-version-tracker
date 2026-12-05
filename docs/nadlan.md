@@ -589,15 +589,26 @@ settlement) and `area` (the א"ס block plus crime). A section that fails is
 
 Crime comes from the Israel Police files (data.gov.il `crime_records_data`, one
 table per year, `services/crime_index.CRIME_TABLES`), grouped once a day into
-memory (16 k grouped rows a year). The police key a case on the **2011** CBS
-division, the socio-economic one, as `settlement * 10000 + area`. Population is
-only published on the 2022 division, so each 2022 area's residents go to the
-2011 area holding its point-on-surface (3,838 of 3,857 place). The card gives
-the area's cases per 1,000 residents, the settlement's rate over its rated
-areas, the share of the settlement's areas below this one (`rank_pct`), offence
-groups against the settlement's rate for the same group, and the year before.
-Areas under 300 residents get no rate. About 15% of cases carry no area (5,602
-of 37,064 in Tel Aviv, 2025): they count in `cases_total` only.
+memory. A row is an **offence**; a case (`FictiveIDNumber`) can hold several
+(2023: 423,624 rows, 303,290 cases), so cases are counted by distinct id, and
+offence groups by distinct id within the group. The police key a case on the
+**2011** CBS division, the socio-economic one, as `settlement * 10000 + area`.
+Population is only published on the 2022 division, so each 2022 area's
+residents (2024) go to the 2011 area holding its point-on-surface (3,838 of
+3,857 place) and serve every year.
+
+Each 2011 area also gets its point-on-surface, cluster, main use and
+neighbourhood (GovMap layer 22, latest load; 1,718 of 3,187 areas lie in one).
+The card compares the area's cases per 1,000 residents with its neighbourhood,
+the other areas within 1 km, its settlement, the areas of its socio-economic
+cluster and the country (`compare`), ranks it in its settlement, the country
+and its neighbourhood, compares each offence group with the neighbourhood,
+settlement and country, and gives a `trend` from 2023. Areas under 300
+residents get no rate; areas with no cases count as zero where their
+settlement is in the file. About 15% of cases carry no area: they count in
+`cases_total` only. 2021 and 2022 are left out: those files hold about half
+the cases (Tel Aviv 20,220 and 17,345 rows against 36,573 in 2023), a change
+in what is published.
 
 ### Indexes it needs
 
