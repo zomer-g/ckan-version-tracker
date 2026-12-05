@@ -16,8 +16,9 @@ an answer that caches. Sections, each ``null`` when its source has nothing:
   and the last three years' median for the parcel, its CBS 2022 statistical
   area and its settlement (``over_re_ppsqm``, as the price map).
 * ``area``: the statistical area (2022 identity and population, 2011
-  socio-economic cluster) and crime cases in the 2011 area against the
-  settlement (services/crime_index).
+  socio-economic cluster) and crime cases in the 2011 area against its
+  neighbourhood, the areas within a kilometre, its settlement, its
+  socio-economic cluster and the country, with a trend (services/crime_index).
 
 A section that fails is ``null`` and named in ``unavailable``; the rest still
 answers. Cached in memory per parcel for six hours and sent with
@@ -57,9 +58,12 @@ CAVEATS = [
     "עסקאות: מאגר עסקאות הנדל\"ן של רשות המסים, לפי גוש וחלקה (ללא תת-גוש). "
     "מחיר למ\"ר מנורמל לפי החלק הנמכר; חציון של עסקאות מגורים בלבד.",
     "בניין: גזטיר הנכסים, ברמת החלקה. בחלקה עם כמה בניינים מוצגת הקומה הגבוהה מביניהם.",
-    "פשיעה: תיקים שנפתחו לפי האזור הסטטיסטי של המשטרה (חלוקת 2011 של הלמ\"ס). "
-    "מספר התושבים לאזור הוא אומדן, סכום אזורי 2022 שבתוכו. באזורי מסחר ובילוי "
-    "השיעור לתושב גבוה מטבעו. 15% בערך מהתיקים אינם משויכים לאזור.",
+    "פשיעה: תיקים (לא עבירות; בתיק אחד יכולות להיות כמה עבירות) לפי האזור "
+    "הסטטיסטי של המשטרה (חלוקת 2011 של הלמ\"ס). מספר התושבים לאזור הוא אומדן, "
+    "סכום אזורי 2022 שבתוכו (2024), ומשמש לכל השנים. באזורי מסחר ובילוי השיעור "
+    "לתושב גבוה מטבעו. 15% בערך מהתיקים אינם משויכים לאזור. ההשוואה: השכונה, "
+    "האזורים בטווח קילומטר, היישוב, האזורים באותו אשכול חברתי-כלכלי וכל הארץ. "
+    "המגמה מ-2023: בקבצים של 2021-2022 פורסמו כמחצית מהתיקים.",
 ]
 
 
