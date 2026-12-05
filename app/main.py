@@ -72,6 +72,7 @@ from app.api.michrazim import router as michrazim_router
 from app.api.engagements import router as engagements_router
 from app.api.prices import router as prices_router
 from app.api.nadlan import router as nadlan_router
+from app.api.parcel_card import router as parcel_card_router
 from app.api.organizations import router as organizations_router
 from app.api.organizations import admin_router as admin_organizations_router
 from app.api.tags import router as tags_router
@@ -909,6 +910,7 @@ app.include_router(ocoi_router)
 app.include_router(ocoi_admin_router)
 app.include_router(ocal_admin_router)
 app.include_router(nadlan_router)
+app.include_router(parcel_card_router)  # /api/nadlan/card
 app.include_router(price_map_router)  # before deals_router: /api/deals/price-map/...
 app.include_router(building_floors_router)
 app.include_router(deals_router)
