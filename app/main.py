@@ -50,6 +50,7 @@ from app.api.knesset_db import router as knesset_db_router
 from app.api.admin_nl_query import router as admin_nl_query_router
 from app.api.nl_query import router as nl_query_router
 from app.api.tables import router as tables_router
+from app.api.geo_layers import router as geo_layers_router
 from app.api.settlements import router as settlements_router
 from app.api.seo import router as seo_router
 from app.services import seo
@@ -892,6 +893,7 @@ app.include_router(knesset_db_router)
 app.include_router(sources_router)
 app.include_router(resolve_router)
 app.include_router(direct_router)
+app.include_router(geo_layers_router)  # before tables_router: /api/tables/geo/layers
 app.include_router(tables_router)
 app.include_router(nl_query_router)
 app.include_router(admin_nl_query_router)
