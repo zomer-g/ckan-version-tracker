@@ -574,6 +574,31 @@ The four dedicated endpoints remain and return exactly the same envelope. The
 field selection also skips the *reads* it did not ask for, so `fields=identity`
 costs neither the statistical-area PIP nor the deals lookup.
 
+### The parcel card (`/api/nadlan/card`)
+
+`GET /api/nadlan/card?lat=&lon=` (or `?gush=&helka=[&suffix=]`) answers a map
+that opens a card when a building is clicked (topo-il), in one request:
+`parcel` (identity, addresses, מיקוד, simplified polygon; a click that misses
+every parcel takes the nearest centroid within 30 m and says `near_m`),
+`building` (the gazetteer fields), `deals` (the 15 newest deals, the yearly
+median normalised price per sqm of the parcel's home deals over ten years from
+`over_re_ppsqm`, and the three-year median for the parcel, its 2022 א"ס and its
+settlement) and `area` (the א"ס block plus crime). A section that fails is
+`null` and named in `unavailable`. Cached in memory per parcel for six hours,
+`Cache-Control: public, max-age=21600`, 60/minute plus the nadlan bucket.
+
+Crime comes from the Israel Police files (data.gov.il `crime_records_data`, one
+table per year, `services/crime_index.CRIME_TABLES`), grouped once a day into
+memory (16 k grouped rows a year). The police key a case on the **2011** CBS
+division, the socio-economic one, as `settlement * 10000 + area`. Population is
+only published on the 2022 division, so each 2022 area's residents go to the
+2011 area holding its point-on-surface (3,838 of 3,857 place). The card gives
+the area's cases per 1,000 residents, the settlement's rate over its rated
+areas, the share of the settlement's areas below this one (`rank_pct`), offence
+groups against the settlement's rate for the same group, and the year before.
+Areas under 300 residents get no rate. About 15% of cases carry no area (5,602
+of 37,064 in Tel Aviv, 2025): they count in `cases_total` only.
+
 ### Indexes it needs
 
 `ensure_source_indexes()` (stage `source_indexes`, opt-in) now also covers the
