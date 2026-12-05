@@ -1,0 +1,398 @@
+"""Map layers for outside web maps: a compact catalogue and vector tiles.
+
+    GET /api/tables/geo/layers?q=&limit=         every table with a PostGIS geom
+    GET /api/tables/{table}/geo-info             geometry type, extent, min zoom
+    GET /api/tables/{table}/tiles/{z}/{x}/{y}.mvt  Mapbox Vector Tile of one tile
+
+Written for topo-il (topo-il-zomerg.xhostd.app), which lets its users search
+OVER's map layers and draw any of them, straight from the browser. A web map
+asks for a layer the way a map does: one tile at a time, only where the user
+looks, and the same tile again and again. So the expensive path is built to be
+cheap per request and bounded in total:
+
+* **The catalogue is one cacheable document.** /geo/layers is the /api/tables
+  catalog cut down to the ~1,400 tables that carry ``geom`` and to the five
+  fields a search list shows (about 40 KB gzipped). A client fetches it once and
+  searches it locally, so typing costs OVER nothing. ``?q=`` is there for
+  callers that want the server to filter.
+* **Tiles, not bboxes.** A tile is a stable URL: browsers, Cloudflare and the
+  in-process cache below all reuse it. ST_AsMVTGeom clips each geometry to the
+  tile and snaps it to a 4096 grid, so a 50,000-vertex polygon costs a tile
+  its few hundred visible vertices, not the whole ring.
+* **A minimum zoom per layer.** From the table's row estimate (pg_class
+  reltuples, no count(*)): a small layer shows from the whole country, a
+  million-row one only at street level. Below it a tile is answered empty (204)
+  without touching the database. geo-info tells the client the same number so
+  it never asks.
+* **A cap per tile.** At most MAX_FEATURES rows per tile (an index probe with
+  ``&&`` and LIMIT). A capped tile carries a one-point layer ``_over`` with
+  ``capped=1``, so the client can say "too dense here, zoom in".
+* **Bounded work.** A small semaphore limits concurrent tile queries in this
+  process (the rest wait briefly, then get 503 Retry-After); a statement
+  timeout; property values truncated; a byte-bounded LRU of finished tiles;
+  ``Cache-Control: public`` on everything; a per-IP rate limit; and the routes
+  live under /api/tables, so the per-IP daily data budget meters them too.
+
+GovMap index tables (schema ``idx``) accumulate every row ever seen (see
+index_mirror), so a layer can include features since removed at the source.
+Dataset tables with a ``current.`` view are drawn from that view.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import OrderedDict
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db, release_connection
+from app.rate_limit import limiter
+from app.services import append_store, data_catalog, postgis_schema
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/tables", tags=["tables"])
+
+MAX_FEATURES = 2000        # per tile
+MAX_PROPS = 30             # properties per feature
+PROP_CHARS = 200           # characters per property value
+MAX_Z = 16
+TIMEOUT_MS = 8000
+CONCURRENCY = 4            # tile queries at once in this process
+WAIT_S = 6.0               # how long a tile waits for a slot before 503
+TILE_TTL = 6 * 3600.0
+TILE_CACHE_BYTES = 64 * 1024 * 1024
+LIST_TTL = 3600.0
+INFO_TTL = 6 * 3600.0
+CACHE_HEADERS = {"Cache-Control": "public, max-age=21600"}
+
+# Columns that are bookkeeping or duplicate the geometry, never shown.
+HIDDEN = {"geom", "geometry_wkt", "_row_hash", "_first_seen", "first_seen",
+          "last_seen", "shape_length", "shape_area", "shape_leng", "shape__area",
+          "shape__length", "shape_le_1", "x", "y", "e_ord", "n_ord"}
+
+
+def min_zoom(rows: int | None) -> int:
+    """The lowest zoom a layer of ``rows`` rows is served at. Unknown size is
+    treated as large-ish. A z5 tile covers all of Israel, a z13 tile ~5 km."""
+    if rows is None or rows < 0:
+        return 11
+    if rows <= 3000:
+        return 5
+    if rows <= 20000:
+        return 8
+    if rows <= 100000:
+        return 10
+    if rows <= 400000:
+        return 12
+    if rows <= 1500000:
+        return 13
+    return 14
+
+
+# ── the compact catalogue ───────────────────────────────────────────────────
+
+_list_cache: dict = {"t": 0.0, "layers": None, "by_table": None}
+_list_lock = asyncio.Lock()
+
+
+async def _row_estimates() -> dict[tuple[str, str], int]:
+    """{(schema, table): reltuples} for every table in idx and public. One
+    catalogue query; -1 (never analysed) comes back as missing."""
+    pool = await append_store.get_readonly_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT n.nspname AS s, c.relname AS t, c.reltuples::bigint AS r "
+            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname IN ('idx', 'public') AND c.relkind IN ('r', 'p')")
+    return {(r["s"], r["t"]): int(r["r"]) for r in rows if r["r"] is not None and r["r"] >= 0}
+
+
+def _compact(rec: dict, est: dict) -> dict:
+    n = est.get((rec["schema"], rec["table"]))
+    if n is None and rec.get("est_rows"):
+        n = int(rec["est_rows"])
+    out = {
+        "id": rec["table"],
+        "title": rec.get("title") or rec["table"],
+        "org": rec.get("organization") or "",
+        "src": rec.get("source_type") or "",
+        "url": rec.get("source_url") or "",
+        "n": n,
+        "mz": min_zoom(n),
+    }
+    return out
+
+
+async def _layers(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
+    """(compact list, {table: catalog record}) of every table with geom."""
+    now = time.monotonic()
+    if _list_cache["layers"] is not None and now - _list_cache["t"] < LIST_TTL:
+        return _list_cache["layers"], _list_cache["by_table"]
+    async with _list_lock:
+        if _list_cache["layers"] is not None and time.monotonic() - _list_cache["t"] < LIST_TTL:
+            return _list_cache["layers"], _list_cache["by_table"]
+        catalog = await data_catalog.build_catalog(db)
+        await release_connection(db)
+        geo = [r for r in catalog
+               if any(c.get("name") == "geom" for c in (r.get("columns") or []))]
+        try:
+            est = await _row_estimates()
+        except Exception:  # noqa: BLE001: sizes are a nicety; the list still works
+            logger.exception("geo layers: row estimates failed")
+            est = {}
+        layers = [_compact(r, est) for r in geo]
+        layers.sort(key=lambda d: d["title"])
+        _list_cache.update(t=time.monotonic(), layers=layers,
+                           by_table={r["table"]: r for r in geo})
+        return layers, _list_cache["by_table"]
+
+
+def search(layers: list[dict], q: str, limit: int) -> list[dict]:
+    """Every word of ``q`` must appear in the title, organisation or table id.
+    Titles that start with the query come first."""
+    words = [w for w in q.lower().split() if w]
+    if not words:
+        return layers[:limit]
+    hits = []
+    for d in layers:
+        hay = f"{d['title']} {d['org']} {d['id']}".lower()
+        if all(w in hay for w in words):
+            hits.append((0 if d["title"].lower().startswith(words[0]) else 1, d))
+    hits.sort(key=lambda h: h[0])
+    return [d for _, d in hits[:limit]]
+
+
+@router.get("/geo/layers")
+@limiter.limit("30/minute")
+async def geo_layers(
+    request: Request,
+    q: str | None = Query(None, max_length=100),
+    limit: int = Query(0, ge=0, le=2000),
+    db: AsyncSession = Depends(get_db),
+):
+    """Every map layer (table with a PostGIS ``geom``), compact: ``id`` (the
+    table), ``title``, ``org``, ``src`` (govmap, ckan, ...), ``url`` (the
+    source), ``n`` (row estimate, may be null) and ``mz`` (the minimum zoom its
+    tiles are served at). With ``q``, only matching layers."""
+    layers, _ = await _layers(db)
+    out = search(layers, q, limit or 2000) if q else (layers[:limit] if limit else layers)
+    return Response(
+        _dumps({"layers": out, "total": len(layers), "max_features_per_tile": MAX_FEATURES}),
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=3600"})
+
+
+# ── one layer ───────────────────────────────────────────────────────────────
+
+_info_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _source(rec: dict) -> str:
+    """The relation tiles are read from: the current view when there is one."""
+    cur = rec.get("current_table")
+    if cur:
+        return cur
+    return f"{append_store._qi(rec['schema'])}.{append_store._qi(rec['table'])}"
+
+
+def _labels(rec: dict, columns: list[str]) -> dict[str, str]:
+    """{column: alias} for the columns a tile carries that have a caption.
+    GovMap layers name their fields value0, value1, ...; the captions (column
+    aliases) are what a popup should show."""
+    by = {c.get("name"): c.get("alias") for c in (rec.get("columns") or [])}
+    return {c: by[c] for c in columns if by.get(c)}
+
+
+def _columns(rec: dict) -> list[str]:
+    names = [c.get("name") for c in (rec.get("columns") or []) if c.get("name")]
+    return [c for c in names if c.lower() not in HIDDEN][:MAX_PROPS]
+
+
+async def _record(table: str, db: AsyncSession) -> tuple[dict, dict]:
+    _, by_table = await _layers(db)
+    rec = by_table.get(table)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Unknown table, or a table without geometry")
+    layers = _list_cache["layers"] or []
+    compact = next((d for d in layers if d["id"] == table), None) or _compact(rec, {})
+    return rec, compact
+
+
+@router.get("/{table}/geo-info")
+@limiter.limit("60/minute")
+async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """What a map needs before asking for tiles: ``gt`` (geometry type of a
+    sample row), ``bbox`` (estimated extent, WGS84, may be null), ``mz``, ``n``,
+    the property names a tile carries (``props``) with their captions
+    (``labels``), and the tile URL template."""
+    rec, compact = await _record(table, db)
+    await release_connection(db)
+    hit = _info_cache.get(table)
+    if hit and time.monotonic() - hit[0] < INFO_TTL:
+        info = hit[1]
+    else:
+        ext = postgis_schema.qschema()
+        gt, bbox = None, None
+        pool = await append_store.get_readonly_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction(readonly=True):
+                await conn.execute(f"SET LOCAL statement_timeout = {TIMEOUT_MS}")
+                try:
+                    gt = await conn.fetchval(
+                        f"SELECT {ext}.GeometryType(geom) FROM {_source(rec)} "
+                        f"WHERE geom IS NOT NULL LIMIT 1")
+                except Exception:  # noqa: BLE001
+                    logger.warning("geo-info: geometry type of %s failed", table)
+        if rec["schema"] in ("idx", "public"):
+            try:
+                async with pool.acquire() as conn:
+                    box = await conn.fetchval(
+                        f"SELECT {ext}.ST_EstimatedExtent($1, $2, 'geom')::text",
+                        rec["schema"], rec["table"])
+                bbox = _parse_box(box)
+            except Exception:  # noqa: BLE001: no statistics yet
+                bbox = None
+        info = {"gt": gt, "bbox": bbox}
+        _info_cache[table] = (time.monotonic(), info)
+    body = {
+        **compact, **info,
+        "props": _columns(rec),
+        "labels": _labels(rec, _columns(rec)),
+        "max_features_per_tile": MAX_FEATURES,
+        "tiles": f"/api/tables/{table}/tiles/{{z}}/{{x}}/{{y}}.mvt",
+        "maxzoom": MAX_Z,
+    }
+    return Response(_dumps(body), media_type="application/json", headers=CACHE_HEADERS)
+
+
+def _parse_box(raw: str | None) -> list[float] | None:
+    """``BOX(minx miny,maxx maxy)`` -> [minx, miny, maxx, maxy]."""
+    if not raw or not raw.startswith("BOX("):
+        return None
+    try:
+        a, b = raw[4:-1].split(",")
+        x0, y0 = (float(v) for v in a.split())
+        x1, y1 = (float(v) for v in b.split())
+        return [round(x0, 5), round(y0, 5), round(x1, 5), round(y1, 5)]
+    except ValueError:
+        return None
+
+
+# ── tiles ───────────────────────────────────────────────────────────────────
+
+class _TileCache:
+    """LRU of finished tiles, bounded by total bytes."""
+
+    def __init__(self, max_bytes: int):
+        self.max = max_bytes
+        self.size = 0
+        self.d: OrderedDict[str, tuple[float, bytes]] = OrderedDict()
+
+    def get(self, key: str) -> bytes | None:
+        hit = self.d.get(key)
+        if not hit:
+            return None
+        if time.monotonic() - hit[0] > TILE_TTL:
+            self.size -= len(hit[1])
+            del self.d[key]
+            return None
+        self.d.move_to_end(key)
+        return hit[1]
+
+    def put(self, key: str, body: bytes) -> None:
+        if len(body) > self.max // 8:
+            return
+        old = self.d.pop(key, None)
+        if old:
+            self.size -= len(old[1])
+        self.d[key] = (time.monotonic(), body)
+        self.size += len(body)
+        while self.size > self.max and self.d:
+            _, (_, b) = self.d.popitem(last=False)
+            self.size -= len(b)
+
+
+_tiles = _TileCache(TILE_CACHE_BYTES)
+_slots = asyncio.Semaphore(CONCURRENCY)
+
+
+def tile_sql(source: str, columns: list[str], ext: str) -> str:
+    """One tile as MVT. $1 z, $2 x, $3 y, $4 row cap (+1 to detect capping).
+
+    The && filter is against the tile envelope in 4326, the GiST index's own
+    operator and SRID; ST_AsMVTGeom then clips in 3857. The ``_over`` layer is
+    one point at the tile centre with ``capped`` when the cap was hit."""
+    qi = append_store._qi
+    props = "".join(f", left(t.{qi(c)}::text, {PROP_CHARS}) AS {qi(c)}" for c in columns)
+    return (
+        f"WITH b AS (SELECT {ext}.ST_TileEnvelope($1, $2, $3) AS e), "
+        f"rows AS (SELECT t.geom{props} FROM {source} t, b "
+        f"WHERE t.geom OPERATOR({ext}.&&) {ext}.ST_Transform(b.e, 4326) LIMIT $4), "
+        f"n AS (SELECT count(*) AS c FROM rows), "
+        f"q AS (SELECT {ext}.ST_AsMVTGeom({ext}.ST_Transform(r.geom, 3857), b.e, 4096, 64, true) AS g"
+        f"{''.join(', r.' + qi(c) for c in columns)} "
+        f"FROM (SELECT * FROM rows LIMIT $4 - 1) r, b), "
+        f"m AS (SELECT {ext}.ST_AsMVTGeom({ext}.ST_Centroid(b.e), b.e) AS g, 1 AS capped "
+        f"FROM b, n WHERE n.c >= $4) "
+        f"SELECT (SELECT coalesce({ext}.ST_AsMVT(q.*, 'f', 4096, 'g'), ''::bytea) FROM q "
+        f"WHERE q.g IS NOT NULL) || "
+        f"(SELECT coalesce({ext}.ST_AsMVT(m.*, '_over', 4096, 'g'), ''::bytea) FROM m)"
+    )
+
+
+@router.get("/{table}/tiles/{z}/{x}/{y}.mvt")
+@limiter.limit("300/minute")
+async def geo_tile(
+    table: str,
+    request: Request,
+    z: int = Path(..., ge=0, le=MAX_Z),
+    x: int = Path(..., ge=0),
+    y: int = Path(..., ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    """One Mapbox Vector Tile: source layer ``f`` with the features (at most
+    MAX_FEATURES, properties as text) and, when capped, ``_over``. Empty (204)
+    below the layer's minimum zoom."""
+    if x >= 2 ** z or y >= 2 ** z:
+        raise HTTPException(status_code=422, detail="tile out of range")
+    rec, compact = await _record(table, db)
+    await release_connection(db)
+    if z < compact["mz"]:
+        return Response(status_code=204, headers={**CACHE_HEADERS, "X-Min-Zoom": str(compact["mz"])})
+    key = f"{table}/{z}/{x}/{y}"
+    body = _tiles.get(key)
+    if body is None:
+        try:
+            await asyncio.wait_for(_slots.acquire(), WAIT_S)
+        except asyncio.TimeoutError:
+            raise HTTPException(status_code=503, headers={"Retry-After": "10"},
+                                detail="busy, try again shortly")
+        try:
+            body = _tiles.get(key)
+            if body is None:
+                sql = tile_sql(_source(rec), _columns(rec), postgis_schema.qschema())
+                pool = await append_store.get_readonly_pool()
+                async with pool.acquire() as conn:
+                    async with conn.transaction(readonly=True):
+                        await conn.execute(f"SET LOCAL statement_timeout = {TIMEOUT_MS}")
+                        body = bytes(await conn.fetchval(sql, z, x, y, MAX_FEATURES + 1) or b"")
+                _tiles.put(key, body)
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.warning("geo tile %s failed: %s", key, e)
+            raise HTTPException(status_code=503, headers={"Retry-After": "30"},
+                                detail="tile failed") from e
+        finally:
+            _slots.release()
+    if not body:
+        return Response(status_code=204, headers=CACHE_HEADERS)
+    return Response(body, media_type="application/vnd.mapbox-vector-tile", headers=CACHE_HEADERS)
+
+
+def _dumps(obj) -> bytes:
+    import json
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

@@ -238,6 +238,28 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
           "/api/tables/govmap_200541_b19acb42_c2bd90e1/features?bbox=35.0,31.8,35.3,32.0&limit=50",
       },
       {
+        path: "/api/tables/geo/layers",
+        description:
+          "רשימה קומפקטית של כל שכבות המפה (טבלאות עם geom): id (שם הטבלה), title, org, src, url, n (הערכת מספר שורות) ו-mz (הזום המזערי שממנו מוגשים אריחים). מסמך אחד שנשמר במטמון שעה: מורידים פעם אחת ומחפשים אצלכם. q מסנן בצד השרת.",
+        params: [
+          { name: "q", desc: "מילות חיפוש (כולן צריכות להופיע בכותרת, בארגון או בשם הטבלה)" },
+          { name: "limit", desc: "מספר תוצאות מרבי" },
+        ],
+        example: "/api/tables/geo/layers?q=מעיינות",
+      },
+      {
+        path: "/api/tables/{table}/geo-info",
+        description:
+          "מה שמפה צריכה לפני שהיא מבקשת אריחים: סוג הגאומטריה (gt), מלבן התיחום המשוער (bbox), mz, שמות העמודות שבאריח (props) והכותרות שלהן (labels), ותבנית כתובת האריחים.",
+        example: "/api/tables/govmap_228168_adf3b7b0_02438e4e/geo-info",
+      },
+      {
+        path: "/api/tables/{table}/tiles/{z}/{x}/{y}.mvt",
+        description:
+          "אריח וקטורי (Mapbox Vector Tile) של שכבה, לשימוש ישיר כ-vector source ב-MapLibre. שכבת המקור f מכילה עד 2,000 ישויות לאריח (ערכים כטקסט, עד 200 תווים). אריח שנחתך מכיל גם שכבה _over עם capped=1. מתחת לזום המזערי של השכבה (mz) התשובה ריקה (204). נשמר במטמון 6 שעות.",
+        example: "/api/tables/govmap_228168_adf3b7b0_02438e4e/tiles/10/612/413.mvt",
+      },
+      {
         path: "/api/tables/sql",
         method: "POST",
         description:
