@@ -257,7 +257,8 @@ async def _write(conn, targets: list[tuple[str, str]], dictionary: dict[str, str
 
 async def refresh(db: AsyncSession, *, limit: int | None = None,
                   force: bool = False) -> dict:
-    """Ingest field dictionaries for GovMap datasets whose latest version has one.
+    """Ingest field dictionaries for GovMap (and scraper) datasets whose latest
+    version has one.
 
     Gated on (version, live column set) like the index mirror is gated on the
     version, so a tick where nothing new landed is three queries. A layer is
@@ -270,9 +271,13 @@ async def refresh(db: AsyncSession, *, limit: int | None = None,
     await ensure_tables()
 
     from app.services import index_mirror
+    # GovMap layers, and scraper sources that publish the same bundle from
+    # their own server (the Jerusalem municipality's ArcGIS layers carry
+    # Hebrew field aliases). A scraper dataset without a bundle is just
+    # counted under no_bundle — one dict lookup a tick.
     datasets = (await db.execute(
         select(TrackedDataset)
-        .where(TrackedDataset.source_type == "govmap",
+        .where(TrackedDataset.source_type.in_(["govmap", "scraper"]),
                TrackedDataset.status.in_(["active", "pending"]))
     )).scalars().all()
     if not datasets:
@@ -314,7 +319,8 @@ async def refresh(db: AsyncSession, *, limit: int | None = None,
             targets.append(("public", t["table"]))
 
         async with pool.acquire() as conn:
-            wrote = await _write(conn, targets, dictionary, "govmap") if targets else 0
+            wrote = (await _write(conn, targets, dictionary, ds.source_type or "govmap")
+                     if targets else 0)
             await conn.execute(
                 f"""
                 INSERT INTO public.{_qi(STATE_TABLE)}

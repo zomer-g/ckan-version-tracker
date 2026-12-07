@@ -224,3 +224,20 @@ def test_ddl_shows_the_caption_next_to_the_name():
     # A column with no caption gets no trailing comment (and mixed case still
     # comes out quoted, which is the only form SQL accepts).
     assert '"objectId" text\n' in ddl
+
+
+def test_a_scraper_sources_own_dictionary_reads_the_same_way():
+    """The Jerusalem municipality's ArcGIS layers ship a `_fields.zip` built from
+    the server's own aliases (layer_id `jerusalem_gis:<n>`, not a GovMap id).
+    Same columns, same parse — so refresh() can label scraper tables too."""
+    csv_text = ("layer_id,machine_name,hebrew_alias,type,is_served,display_order\n"
+                "jerusalem_gis:91,OBJECTID,,integer,1,0\n"
+                "jerusalem_gis:91,MIS_MIKLAT,מספר מקלט,integer,1,1\n")
+    blob = _bundle(("עיריית_ירושלים_—_מקלטים_ציבוריים_fields.csv", csv_text))
+    assert CA.dictionary_from_bundle(blob) == {"MIS_MIKLAT": "מספר מקלט"}
+
+
+def test_refresh_covers_scraper_datasets_too():
+    import inspect
+    src = inspect.getsource(CA.refresh)
+    assert '"scraper"' in src and '"govmap"' in src
