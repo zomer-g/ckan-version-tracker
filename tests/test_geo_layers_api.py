@@ -80,3 +80,157 @@ def test_tile_cache_is_bounded_by_bytes():
 def test_labels_are_the_column_captions():
     rec = {"columns": [{"name": "value1", "alias": "שם מעיין"}, {"name": "value2"}, {"name": "geom", "alias": "x"}]}
     assert g._labels(rec, g._columns(rec)) == {"value1": "שם מעיין"}
+
+
+# ── freshness: a new layer shows promptly ───────────────────────────────────
+
+import asyncio  # noqa: E402
+
+from app.services import data_catalog  # noqa: E402
+
+
+def _rec(table, geom=True):
+    cols = [{"name": "name"}] + ([{"name": "geom"}] if geom else [])
+    return {"table": table, "schema": "public", "title": table, "columns": cols}
+
+
+def _fake_catalog(monkeypatch, catalog):
+    calls = {"n": 0}
+
+    async def build(db):
+        calls["n"] += 1
+        return list(catalog)
+
+    async def release(db):
+        return None
+
+    async def estimates():
+        return {}
+
+    monkeypatch.setattr(data_catalog, "build_catalog", build)
+    monkeypatch.setattr(g, "release_connection", release)
+    monkeypatch.setattr(g, "_row_estimates", estimates)
+    g.clear_caches()
+    return calls
+
+
+def _ids():
+    layers, _ = asyncio.run(g._layers(None))
+    return [d["id"] for d in layers]
+
+
+def test_invalidating_the_catalog_rebuilds_the_layer_list(monkeypatch):
+    catalog = [_rec("append_a"), _rec("append_no_geom", geom=False)]
+    calls = _fake_catalog(monkeypatch, catalog)
+    assert _ids() == ["append_a"]
+    catalog.append(_rec("append_jerusalem_gis_layer_bikes"))
+    assert _ids() == ["append_a"] and calls["n"] == 1  # still cached
+    data_catalog.invalidate_catalog_cache()
+    assert _ids() == ["append_a", "append_jerusalem_gis_layer_bikes"]
+    assert calls["n"] == 2
+
+
+def test_the_list_expires_with_the_catalog_ttl(monkeypatch):
+    catalog = [_rec("append_a")]
+    _fake_catalog(monkeypatch, catalog)
+    assert g.LIST_TTL <= data_catalog._CACHE_TTL_SECONDS
+    assert _ids() == ["append_a"]
+    catalog.append(_rec("append_b"))
+    g._list_cache["t"] -= g.LIST_TTL + 1
+    assert _ids() == ["append_a", "append_b"]
+
+
+def test_a_new_catalog_generation_forgets_geo_info(monkeypatch):
+    _fake_catalog(monkeypatch, [_rec("append_a")])
+    _ids()
+    g._info_cache["append_a"] = (0.0, {"gt": "POINT", "bbox": None})
+    _ids()
+    assert "append_a" in g._info_cache  # same generation: kept
+    data_catalog.invalidate_catalog_cache()
+    _ids()
+    assert g._info_cache == {}
+
+
+def test_a_table_that_later_gets_geom_is_found(monkeypatch):
+    catalog = [_rec("append_a", geom=False)]
+    _fake_catalog(monkeypatch, catalog)
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        asyncio.run(g._record("append_a", None))
+    catalog[0] = _rec("append_a")
+    data_catalog.invalidate_catalog_cache()
+    rec, compact = asyncio.run(g._record("append_a", None))
+    assert compact["id"] == "append_a"
+
+
+def test_list_is_cached_briefly_by_browsers():
+    cc = g.LIST_HEADERS["Cache-Control"]
+    assert "max-age=300" in cc and "stale-while-revalidate" in cc
+
+
+def test_clear_caches_empties_tiles_and_info():
+    g._tiles.put("t/1/0/0", b"abc")
+    g._info_cache["t"] = (0.0, {})
+    g.clear_caches()
+    assert g._tiles.get("t/1/0/0") is None and g._tiles.size == 0
+    assert g._info_cache == {} and g._list_cache["layers"] is None
+
+
+def test_cache_clear_route_is_admin_only():
+    from app.auth.dependencies import get_admin_user
+    route = next(r for r in g.router.routes if r.path.endswith("/geo/cache/clear"))
+    assert "POST" in route.methods
+    assert any(d.call is get_admin_user for d in route.dependant.dependencies)
+
+
+def test_new_append_table_and_new_geom_invalidate_the_catalog(monkeypatch):
+    from app.services import append_store
+
+    class Conn:
+        def __init__(self):
+            self.geom = False
+            self.sql = []
+
+        async def fetch(self, q, *a):
+            return []  # no columns yet: the table is new
+
+        async def fetchval(self, q, *a):
+            return self.geom if "geom" in q else None
+
+        async def execute(self, q, *a):
+            self.sql.append(q)
+
+    conn = Conn()
+
+    class Pool:
+        def acquire(self):
+            class Ctx:
+                async def __aenter__(s):
+                    return conn
+
+                async def __aexit__(s, *e):
+                    return False
+            return Ctx()
+
+    async def pool():
+        return Pool()
+
+    monkeypatch.setattr(append_store, "get_pool", pool)
+    gen = data_catalog.catalog_generation()
+    asyncio.run(append_store.ensure_table("append_new", ["a"], key_col="a", keyless=False))
+    assert any("CREATE TABLE" in q for q in conn.sql)
+    assert data_catalog.catalog_generation() == gen + 1
+
+    from app.services import append_geometry
+
+    async def fill(c, table, cols):
+        conn.geom = True
+        return {"rows": 1}
+
+    monkeypatch.setattr(append_geometry, "fill", fill)
+    asyncio.run(append_store.fill_geometry("append_new", ["a"]))
+    assert data_catalog.catalog_generation() == gen + 2
+    # A later load of a table that already has geom does not invalidate again.
+    asyncio.run(append_store.fill_geometry("append_new", ["a"]))
+    assert data_catalog.catalog_generation() == gen + 2
