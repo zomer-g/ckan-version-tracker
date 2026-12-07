@@ -1,6 +1,7 @@
 """Organizations API — public browse + admin sync from data.gov.il."""
 
 import logging
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -280,6 +281,85 @@ admin_router = APIRouter(prefix="/api/admin/organizations", tags=["admin-organiz
 
 class UpdateOrgRequest(BaseModel):
     parent_id: str | None = None  # "" or null to clear; UUID to assign
+
+
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,99}$")
+
+
+class CreateOrgRequest(BaseModel):
+    name: str                       # slug, e.g. "jerusalem-municipality"
+    title: str                      # e.g. "עיריית ירושלים"
+    description: str | None = None
+    external_website: str | None = None
+    parent_id: str | None = None
+
+
+@admin_router.post("", response_model=OrganizationResponse, status_code=201)
+@limiter.limit("20/minute")
+async def create_organization(
+    request: Request,
+    body: CreateOrgRequest,
+    user: User = Depends(get_admin_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Admin create — for a publisher neither data.gov.il nor gov.il lists.
+
+    Organizations normally arrive by sync (``/sync``, ``/sync-gov-il``), which
+    covers ministries and the municipalities that publish on data.gov.il. A
+    source tracked from a publisher's own site (a municipality's GIS server,
+    say) has no row to be filed under; this is the one way to add it.
+
+    The slug is the same unique ``name`` a CKAN sync keys on, so if data.gov.il
+    later lists the same slug the sync updates this row rather than doubling
+    it. A title that already exists (normalised like the gov.il sync matches)
+    is refused, so the same publisher is not created twice under two slugs.
+    """
+    name = (body.name or "").strip().lower()
+    title = (body.title or "").strip()
+    if not _SLUG_RE.match(name):
+        raise HTTPException(
+            status_code=400,
+            detail="name must be a slug: lowercase latin letters, digits, - or _",
+        )
+    if not title:
+        raise HTTPException(status_code=400, detail="title is required")
+
+    rows = (await db.execute(select(Organization))).scalars().all()
+    if any(_normalize_slug(o.name) == _normalize_slug(name) for o in rows):
+        raise HTTPException(status_code=409, detail=f"Organization {name!r} already exists")
+    if any(_normalize_title(o.title) == _normalize_title(title) for o in rows if o.title):
+        raise HTTPException(status_code=409, detail=f"Organization titled {title!r} already exists")
+
+    parent_title = None
+    parent_uid = None
+    if body.parent_id:
+        parent_uid = parse_uuid(body.parent_id, "parent_id")
+        parent = next((o for o in rows if o.id == parent_uid), None)
+        if not parent:
+            raise HTTPException(status_code=404, detail="Parent organization not found")
+        parent_title = parent.title
+
+    org = Organization(
+        name=name,
+        title=title,
+        description=(body.description or "").strip() or None,
+        external_website=(body.external_website or "").strip() or None,
+        parent_id=parent_uid,
+    )
+    db.add(org)
+    await db.commit()
+    await db.refresh(org)
+    logger.info("organization created by %s: %s (%s)", user.email, name, title)
+
+    return OrganizationResponse(
+        id=str(org.id),
+        name=org.name,
+        title=org.title,
+        description=org.description,
+        external_website=org.external_website,
+        parent_id=str(org.parent_id) if org.parent_id else None,
+        parent_title=parent_title,
+    )
 
 
 @admin_router.patch("/{org_id}", response_model=OrganizationResponse)
