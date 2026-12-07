@@ -44,7 +44,6 @@ in any case after LIST_TTL, the same 5 minutes the catalog itself is cached.
 Browsers keep it for 5 minutes too. An admin can flush every geo cache by hand
 with ``POST /api/tables/geo/cache/clear``.
 """
-from __future__ import annotations
 
 import asyncio
 import logging
