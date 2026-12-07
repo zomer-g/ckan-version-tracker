@@ -304,7 +304,10 @@ _OVER_TITLES = {
 #: connector, the /data MCP server, /api/stats and the NL-query semantic model.
 #: It does NOT stop free-form SQL — that needs the REVOKE in
 #: `geocode_queue.ensure_tables()`. Both are required; neither alone is enough.
-_OVER_HIDDEN = {"over_re_geocode"}
+#: `over_geo_names` / `over_geo_name_layers` are the search index behind
+#: /api/tables/geo/search (app/services/geo_names.py): copies of names already
+#: in the map layers themselves, not a dataset.
+_OVER_HIDDEN = {"over_re_geocode", "over_geo_names", "over_geo_name_layers"}
 
 
 async def _over_index_records() -> list[dict]:

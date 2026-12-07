@@ -168,6 +168,29 @@ async def init_scheduler() -> None:
         replace_existing=True,
     )
 
+    # The name index behind /api/tables/geo/search (app/services/geo_names.py):
+    # nightly, after govmap_abroad. Incremental: only layers whose version
+    # changed are re-read, so a quiet night costs a catalogue read and one
+    # query per layer for its stamp. The first run indexes every layer.
+    async def geo_names_job() -> None:
+        if not settings.append_database_url:
+            return
+        try:
+            from app.services import geo_names
+            async with async_session() as db:
+                await geo_names.run(db)
+        except Exception:  # noqa: BLE001
+            logger.exception("geo_names scheduled run failed")
+
+    scheduler.add_job(
+        geo_names_job,
+        trigger=CronTrigger(hour=5, minute=23, timezone="Asia/Jerusalem"),
+        id="geo_names",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=6 * 3600,
+    )
+
     # דוחות התקשרויות (app/services/engagements.py): the reports' Excel files,
     # unified into public.over_engagements. Hourly, but a tick is one catalog
     # read unless the dataset has a version that is not fully loaded yet; then
