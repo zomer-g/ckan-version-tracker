@@ -2706,6 +2706,17 @@ export const admin = {
       unlinked: number;
       total_scraper_datasets: number;
     }>("/admin/organizations/link-scrapers", { method: "POST" }),
+  createOrganization: (body: {
+    name: string;
+    title: string;
+    description?: string;
+    external_website?: string;
+    parent_id?: string;
+  }) =>
+    request<Organization>("/admin/organizations", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   updateOrgParent: (orgId: string, parentId: string | null) =>
     request<Organization>(`/admin/organizations/${orgId}`, {
       method: "PATCH",

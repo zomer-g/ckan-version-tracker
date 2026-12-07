@@ -439,6 +439,31 @@ export default function AdminPage() {
     setSyncingOrgs(false);
   };
 
+  // A publisher neither data.gov.il nor gov.il lists (a municipality tracked
+  // from its own GIS server) can only be filed under an organization that
+  // exists, so the admin adds it here.
+  const handleCreateOrg = async () => {
+    const title = window.prompt(t("organizations.admin_create_title", "שם הארגון (למשל: עיריית ירושלים)"))?.trim();
+    if (!title) return;
+    const name = window.prompt(
+      t("organizations.admin_create_slug", "מזהה באנגלית — אותיות קטנות, ספרות ומקפים (למשל: jerusalem-municipality)"),
+    )?.trim().toLowerCase();
+    if (!name) return;
+    const website = window.prompt(t("organizations.admin_create_site", "אתר (לא חובה)"))?.trim() || undefined;
+    setSyncingOrgs(true);
+    setSyncToast(null);
+    try {
+      const org = await adminApi.createOrganization({ name, title, external_website: website });
+      setSyncToast(`נוסף הארגון ${org.title} (${org.name})`);
+      await loadOrgs();
+      setTimeout(() => setSyncToast(null), 6000);
+    } catch (e: any) {
+      setSyncToast(`שגיאה: ${e?.message || e}`);
+      setTimeout(() => setSyncToast(null), 8000);
+    }
+    setSyncingOrgs(false);
+  };
+
   const handleLinkScrapers = async () => {
     setSyncingOrgs(true);
     setSyncToast(null);
@@ -1157,6 +1182,9 @@ export default function AdminPage() {
       </button>
       <button className="btn-secondary" onClick={handleLinkScrapers} disabled={syncingOrgs} style={{ fontSize: "0.8rem", padding: "0.35rem 0.75rem" }}>
         {syncingOrgs ? "..." : t("organizations.admin_link_scrapers", "שייך מאגרי gov.il")}
+      </button>
+      <button className="btn-secondary" onClick={handleCreateOrg} disabled={syncingOrgs} style={{ fontSize: "0.8rem", padding: "0.35rem 0.75rem" }}>
+        {syncingOrgs ? "..." : t("organizations.admin_create", "הוסף ארגון")}
       </button>
       {syncToast && (
         <span style={{
