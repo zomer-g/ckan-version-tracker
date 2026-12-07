@@ -43,6 +43,7 @@ POST /api/admin/geo-names/build.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -69,6 +70,22 @@ MIN_LEN, MAX_LEN = 2, 120  # characters of a value worth indexing
 CELL_DEG = 0.02            # dedup grid, about 2 km
 MAX_ENTRIES = 200_000      # per layer, after dedup
 BUILD_TIMEOUT_MS = 10 * 60 * 1000
+
+# ── pacing: the build shares the Neon compute with tile serving ─────────────
+#: After each layer, rest for this share of the time the layer took (at least
+#: PAUSE_MIN_S), so the build uses the database at most about two thirds of
+#: the time and tile queries in between get the CPU.
+PAUSE_FACTOR = 0.5
+PAUSE_MIN_S = 1.0
+PAUSE_MAX_S = 60.0
+#: Before each layer, wait while every tile slot of this process is taken
+#: (the scheduler runs in the leader web process, as do admin runs), up to
+#: this long, then go on anyway so a busy map cannot stall the index forever.
+TILE_YIELD_MAX_S = 30.0
+#: The nightly run stops starting new layers after this long; the rest are
+#: built the next night (they still "need a build"). The first full build,
+#: about 1,500 layers, is so spread over a few quiet early mornings.
+NIGHTLY_BUDGET_S = 45 * 60
 
 # ── normalisation (one definition, used by the build's SQL function and the
 #    query side in Python; tests pin that both carry the same classes) ───────
@@ -453,14 +470,41 @@ async def _mark_failed(table: str, title: str | None, error: str) -> None:
 
 # ── the run ─────────────────────────────────────────────────────────────────
 
+def pause_after(duration_ms: int) -> float:
+    """Seconds to rest after a layer that took ``duration_ms``."""
+    return min(PAUSE_MAX_S, max(PAUSE_MIN_S, PAUSE_FACTOR * duration_ms / 1000))
+
+
+def tiles_busy() -> bool:
+    """True while every tile slot of this process is in use."""
+    from app.api import geo_layers
+    return geo_layers._slots.locked()
+
+
+async def yield_to_tiles(max_s: float = TILE_YIELD_MAX_S) -> float:
+    """Wait while the tile slots are all taken, up to ``max_s``. Returns the
+    seconds waited."""
+    t0 = time.monotonic()
+    while tiles_busy() and time.monotonic() - t0 < max_s:
+        await asyncio.sleep(0.5)
+    return time.monotonic() - t0
+
+
+def over_budget(t0: float, max_seconds: float | None, now: float | None = None) -> bool:
+    return max_seconds is not None and (now if now is not None else time.monotonic()) - t0 >= max_seconds
+
+
 _state: dict = {"running": False, "last": None, "progress": None}
 
 
 async def run(db: AsyncSession, *, force: bool = False, limit: int | None = None,
-              tables: list[str] | None = None) -> dict:
+              tables: list[str] | None = None, max_seconds: float | None = None,
+              paced: bool = True) -> dict:
     """Index every map layer that needs it. ``tables`` restricts the run to
-    those ids; ``limit`` caps how many layers this run builds (the rest wait
-    for the next one). Incremental, see the module docstring."""
+    those ids; ``limit`` caps how many layers this run builds and
+    ``max_seconds`` how long it keeps starting new ones (the rest wait for
+    the next run). ``paced`` rests between layers and yields to tile serving
+    (see PAUSE_FACTOR). Incremental, see the module docstring."""
     if not append_store.is_configured():
         return {"skipped": "append DB not configured"}
     if _state["running"]:
@@ -495,9 +539,15 @@ async def run(db: AsyncSession, *, force: bool = False, limit: int | None = None
                 todo.append((rec, st))
         if limit is not None:
             todo = todo[:limit]
-        built, failed, entries = 0, [], 0
+        built, failed, entries, stopped, waited = 0, [], 0, False, 0.0
         for i, (rec, st) in enumerate(todo):
+            if over_budget(t0, max_seconds):
+                stopped = True
+                break
+            if paced:
+                waited += await yield_to_tiles()
             _state["progress"] = {"done": i, "of": len(todo), "table": rec["table"]}
+            l0 = time.monotonic()
             try:
                 res = await build_layer(rec, st)
                 built += 1
@@ -509,12 +559,15 @@ async def run(db: AsyncSession, *, force: bool = False, limit: int | None = None
                     await _mark_failed(rec["table"], rec.get("title"), str(e))
                 except Exception:  # noqa: BLE001
                     logger.debug("geo_names: mark failed", exc_info=True)
+            if paced and i < len(todo) - 1:
+                await asyncio.sleep(pause_after(int((time.monotonic() - l0) * 1000)))
         if built:
             async with pool.acquire() as conn:
                 await conn.execute(f"ANALYZE public.{_qi(NAMES_TABLE)}")
         out = {"layers": len(by_table), "to_build": len(todo), "built": built,
                "entries_written": entries, "removed": len(gone) if not tables else 0,
                "failed": failed, "trigram_index": _trgm["ok"],
+               "stopped_by_budget": stopped, "waited_for_tiles_s": round(waited, 1),
                "duration_ms": int((time.monotonic() - t0) * 1000)}
         logger.info("geo_names.run: %s", {k: v for k, v in out.items() if k != "failed"})
         _state["last"] = out

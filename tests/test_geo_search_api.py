@@ -334,3 +334,70 @@ def test_route_is_rate_limited(client):
     codes = [client.get("/api/tables/geo/search", params={"q": f"גן {i:02d}"}).status_code
              for i in range(31)]
     assert codes[:30] == [200] * 30 and codes[30] == 429
+
+
+# ── pacing: the build must not starve tile serving ───────────────────────────
+
+def test_pause_rests_half_the_layer_time_within_bounds():
+    from app.services import geo_names as g
+    assert g.pause_after(0) == g.PAUSE_MIN_S
+    assert g.pause_after(10_000) == 5.0
+    assert g.pause_after(10 * 60 * 1000) == g.PAUSE_MAX_S
+
+
+def test_budget_stops_only_when_set_and_spent():
+    from app.services import geo_names as g
+    assert not g.over_budget(0.0, None, now=10_000.0)
+    assert not g.over_budget(0.0, 60, now=59.9)
+    assert g.over_budget(0.0, 60, now=60.0)
+
+
+def test_build_waits_while_every_tile_slot_is_taken():
+    import asyncio
+    from app.api import geo_layers
+    from app.services import geo_names as g
+
+    async def go():
+        n = geo_layers.CONCURRENCY
+        for _ in range(n):
+            await geo_layers._slots.acquire()
+        try:
+            assert g.tiles_busy()
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.6, lambda: geo_layers._slots.release())
+            waited = await g.yield_to_tiles(max_s=5)
+            assert 0.5 <= waited < 5
+            assert not g.tiles_busy()
+        finally:
+            for _ in range(n - 1):
+                geo_layers._slots.release()
+        # free slots: no wait at all
+        assert await g.yield_to_tiles(max_s=5) < 0.1
+
+    asyncio.run(go())
+
+
+def test_yield_gives_up_after_its_limit():
+    import asyncio
+    from app.api import geo_layers
+    from app.services import geo_names as g
+
+    async def go():
+        n = geo_layers.CONCURRENCY
+        for _ in range(n):
+            await geo_layers._slots.acquire()
+        try:
+            waited = await g.yield_to_tiles(max_s=0.6)
+            assert 0.6 <= waited < 2
+        finally:
+            for _ in range(n):
+                geo_layers._slots.release()
+
+    asyncio.run(go())
+
+
+def test_the_nightly_job_runs_with_a_budget():
+    import inspect
+    from app.worker import scheduler
+    src = inspect.getsource(scheduler)
+    assert "max_seconds=geo_names.NIGHTLY_BUDGET_S" in src

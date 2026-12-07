@@ -3799,12 +3799,14 @@ async def govmap_abroad_state(request: Request, user: User = Depends(get_admin_u
     return out
 
 
-async def _run_geo_names_bg(force: bool, limit: int | None, tables: list[str] | None):
+async def _run_geo_names_bg(force: bool, limit: int | None, tables: list[str] | None,
+                            max_seconds: float | None = None):
     from app.database import async_session
     from app.services import geo_names
     try:
         async with async_session() as db:
-            res = await geo_names.run(db, force=force, limit=limit, tables=tables)
+            res = await geo_names.run(db, force=force, limit=limit, tables=tables,
+                                      max_seconds=max_seconds)
         logger.info("geo_names admin run: %s", {k: v for k, v in res.items() if k != "failed"})
     except Exception:  # noqa: BLE001
         logger.exception("geo_names admin run failed")
@@ -3818,13 +3820,16 @@ async def geo_names_build(
     force: bool = False,
     limit: int | None = None,
     tables: str | None = None,
+    max_minutes: int | None = None,
     user: User = Depends(get_admin_user),
 ):
     """(Re)build the name index behind /api/tables/geo/search
     (``app/services/geo_names.py``). Incremental: only layers whose version
     changed since their last build. ``force`` rebuilds every layer (or the
     ``tables`` given, comma-separated); ``limit`` caps how many layers this run
-    builds. Runs in the background; progress: GET /api/admin/geo-names/state."""
+    builds and ``max_minutes`` how long it keeps starting new ones. Always
+    paced (rests between layers, yields to tile serving). Runs in the
+    background; progress: GET /api/admin/geo-names/state."""
     from app.services import append_store as _as
     from app.services import geo_names
     if not _as.is_configured():
@@ -3833,11 +3838,15 @@ async def geo_names_build(
         raise HTTPException(status_code=409, detail="a run is already in progress")
     if limit is not None and limit < 1:
         raise HTTPException(status_code=422, detail="limit must be positive")
+    if max_minutes is not None and max_minutes < 1:
+        raise HTTPException(status_code=422, detail="max_minutes must be positive")
     wanted = [t.strip() for t in tables.split(",") if t.strip()] if tables else None
-    background_tasks.add_task(_run_geo_names_bg, force, limit, wanted)
-    logger.info("geo_names build started by %s (force=%s limit=%s tables=%s)",
-                user.email, force, limit, wanted)
-    return {"status": "started", "force": force, "limit": limit, "tables": wanted}
+    secs = max_minutes * 60 if max_minutes else None
+    background_tasks.add_task(_run_geo_names_bg, force, limit, wanted, secs)
+    logger.info("geo_names build started by %s (force=%s limit=%s tables=%s max_minutes=%s)",
+                user.email, force, limit, wanted, max_minutes)
+    return {"status": "started", "force": force, "limit": limit, "tables": wanted,
+            "max_minutes": max_minutes}
 
 
 @router.get("/geo-names/state")

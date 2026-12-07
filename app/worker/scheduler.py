@@ -171,14 +171,17 @@ async def init_scheduler() -> None:
     # The name index behind /api/tables/geo/search (app/services/geo_names.py):
     # nightly, after govmap_abroad. Incremental: only layers whose version
     # changed are re-read, so a quiet night costs a catalogue read and one
-    # query per layer for its stamp. The first run indexes every layer.
+    # query per layer for its stamp. The first full index (every layer) is
+    # paced and split over nights by geo_names.NIGHTLY_BUDGET_S.
     async def geo_names_job() -> None:
         if not settings.append_database_url:
             return
         try:
             from app.services import geo_names
             async with async_session() as db:
-                await geo_names.run(db)
+                # paced, and at most NIGHTLY_BUDGET_S a night: the first full
+                # build spreads over a few early mornings instead of one long run
+                await geo_names.run(db, max_seconds=geo_names.NIGHTLY_BUDGET_S)
         except Exception:  # noqa: BLE001
             logger.exception("geo_names scheduled run failed")
 
