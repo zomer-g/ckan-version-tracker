@@ -3,6 +3,8 @@
     GET /api/tables/geo/layers?q=&limit=         every table with a PostGIS geom
     GET /api/tables/{table}/geo-info             geometry type, extent, min zoom
     GET /api/tables/{table}/tiles/{z}/{x}/{y}.mvt  Mapbox Vector Tile of one tile
+    GET /api/tables/geo/search?q=&bbox=&tables=&limit=  features by name, from
+                                                 the index in services/geo_names
 
 Written for topo-il (topo-il-zomerg.xhostd.app), which lets its users search
 OVER's map layers and draw any of them, straight from the browser. A web map
@@ -47,6 +49,7 @@ with ``POST /api/tables/geo/cache/clear``.
 
 import asyncio
 import logging
+import re
 import time
 from collections import OrderedDict
 
@@ -436,6 +439,277 @@ async def geo_tile(
     if not body:
         return Response(status_code=204, headers=CACHE_HEADERS)
     return Response(body, media_type="application/vnd.mapbox-vector-tile", headers=CACHE_HEADERS)
+
+
+# ── feature search ──────────────────────────────────────────────────────────
+#
+# GET /api/tables/geo/search?q=&bbox=&tables=&limit=
+#
+# Reads only the derived name index (app/services/geo_names.py), never the
+# layers themselves: a btree range on the normalised name for prefixes, then
+# the trigram index for substrings. Each step is capped at SEARCH_CANDIDATES
+# rows and runs under its own short statement timeout, so a common substring
+# costs a bounded scan; when a cap or a timeout cut a step short the answer
+# says ``partial: true``. The rows found are ranked here.
+
+SEARCH_TIMEOUT_MS = 2500      # for all steps of one search together
+SEARCH_CANDIDATES = 1000
+SEARCH_MAX_LIMIT = 50
+SEARCH_MAX_TABLES = 200
+SEARCH_TTL = 600.0
+SEARCH_CACHE_ITEMS = 2000
+SEARCH_HEADERS = {"Cache-Control": "public, max-age=600"}
+SEARCH_META_TTL = 600.0
+COLLAPSE_DEG = 0.05        # same layer and name within ~5 km: one result
+_TABLE_RE = re.compile(r"[A-Za-z0-9_]{1,63}")
+
+_search_cache: OrderedDict[str, tuple[float, bytes]] = OrderedDict()
+_meta_cache: dict = {"t": 0.0, "by_lid": None, "by_table": None}
+
+
+def parse_bbox(raw: str | None) -> tuple[float, float, float, float] | None:
+    """``w,s,e,n`` in WGS84 degrees, or None. 422 when malformed."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        w, s, e, n = (float(v) for v in raw.split(","))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="bbox must be w,s,e,n in degrees")
+    if not (-180 <= w <= e <= 180 and -90 <= s <= n <= 90):
+        raise HTTPException(status_code=422, detail="bbox must be w,s,e,n with w<=e and s<=n")
+    return (w, s, e, n)
+
+
+def parse_tables(raw: str | None) -> list[str] | None:
+    """Comma-separated table ids (at most SEARCH_MAX_TABLES), or None."""
+    if raw is None or not raw.strip():
+        return None
+    ids = list(dict.fromkeys(t.strip() for t in raw.split(",") if t.strip()))
+    if len(ids) > SEARCH_MAX_TABLES:
+        raise HTTPException(status_code=422,
+                            detail=f"at most {SEARCH_MAX_TABLES} tables")
+    if not all(_TABLE_RE.fullmatch(t) for t in ids):
+        raise HTTPException(status_code=422, detail="invalid table id")
+    return ids
+
+
+def _like_escape(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def prefix_bounds(nq: str) -> tuple[str, str]:
+    """[lo, hi) of every string that starts with ``nq``, for the
+    text_pattern_ops btree (~>=~ / ~<~ work in a generic plan, LIKE 'x%' with
+    a parameter does not)."""
+    return nq, nq[:-1] + chr(ord(nq[-1]) + 1)
+
+
+def search_sqls(lids: bool, bbox: bool, trgm: bool) -> list[tuple[str, str]]:
+    """[(step, sql)]. Parameters: $1 lo, $2 hi, $3 '%q%' pattern, then $4 the
+    layer ids when ``lids``, then w, s, e, n when ``bbox``. Every step reads
+    the index only and is capped."""
+    from app.services import geo_names as gn
+    k = gn.norm_expr("n.name")
+    base = (f"SELECT n.lid, n.ci, n.name, n.lng, n.lat, n.w, n.s, n.e, n.n, {k} AS k "
+            f"FROM public.{gn.NAMES_TABLE} n WHERE ")
+    extra = ""
+    i = 4
+    if lids:
+        extra += f" AND n.lid = ANY(${i}::int[])"
+        i += 1
+    box = (f" AND n.lng BETWEEN ${i} AND ${i + 2} AND n.lat BETWEEN ${i + 1} AND ${i + 3}"
+           if bbox else "")
+    cap = f" LIMIT {SEARCH_CANDIDATES}"
+    steps = [("prefix", base + f"{k} OPERATOR(pg_catalog.~>=~) $1 AND "
+                               f"{k} OPERATOR(pg_catalog.~<~) $2 AND $3::text IS NOT NULL" + extra + cap)]
+    if trgm:
+        like = f"{k} LIKE $3 AND $1::text IS NOT NULL AND $2::text IS NOT NULL"
+        if bbox:
+            steps.append(("contains_in_view", base + like + extra + box + cap))
+        steps.append(("contains", base + like + extra + cap))
+    return steps
+
+
+def rank(rows: list[dict], nq: str, bbox, limit: int) -> list[dict]:
+    """Best first: inside the view (when there is one), then exact, prefix,
+    word start, substring; then shorter names. One result per layer and name
+    within COLLAPSE_DEG (the index keeps one entry per ~2 km cell, so a long
+    street would otherwise fill the list)."""
+    def tier(k: str) -> int:
+        if k == nq:
+            return 0
+        if k.startswith(nq):
+            return 1
+        if f" {nq}" in k:
+            return 2
+        return 3
+
+    def inside(r) -> bool:
+        if not bbox:
+            return True
+        w, s, e, n = bbox
+        return w <= r["lng"] <= e and s <= r["lat"] <= n
+
+    seen: dict[tuple, dict] = {}
+    for r in rows:
+        key = (r["lid"], r["ci"], r["k"], r["lng"], r["lat"])
+        seen.setdefault(key, r)
+    ordered = sorted(seen.values(), key=lambda r: (
+        not inside(r), tier(r["k"]), len(r["k"]), r["k"], r["lid"], r["lng"], r["lat"]))
+    out: list[dict] = []
+    kept: dict[tuple, list[dict]] = {}
+    for r in ordered:
+        near = kept.setdefault((r["lid"], r["k"]), [])
+        if any(abs(o["lng"] - r["lng"]) <= COLLAPSE_DEG and abs(o["lat"] - r["lat"]) <= COLLAPSE_DEG
+               for o in near):
+            continue
+        near.append(r)
+        out.append(r)
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _search_meta() -> tuple[dict, dict]:
+    """({lid: layer row}, {table_id: lid}) of the name index, cached."""
+    from app.services import geo_names as gn
+    now = time.monotonic()
+    if _meta_cache["by_lid"] is not None and now - _meta_cache["t"] < SEARCH_META_TTL:
+        return _meta_cache["by_lid"], _meta_cache["by_table"]
+    pool = await append_store.get_readonly_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT lid, table_id, title, cols, captions FROM public.{gn.LAYERS_TABLE} "
+            f"WHERE entries > 0")
+    by_lid = {r["lid"]: dict(r) for r in rows}
+    by_table = {r["table_id"]: r["lid"] for r in rows}
+    _meta_cache.update(t=time.monotonic(), by_lid=by_lid, by_table=by_table)
+    return by_lid, by_table
+
+
+def _result(r: dict, meta: dict) -> dict:
+    cols, caps = list(meta.get("cols") or []), list(meta.get("captions") or [])
+    ci = r["ci"]
+    col = (caps[ci] if ci < len(caps) and caps[ci] else (cols[ci] if ci < len(cols) else ""))
+    box = None
+    if r["w"] is not None:
+        box = [round(r["w"], 5), round(r["s"], 5), round(r["e"], 5), round(r["n"], 5)]
+    return {"t": meta["table_id"], "title": meta.get("title") or meta["table_id"],
+            "name": r["name"], "col": col,
+            "lng": round(r["lng"], 5), "lat": round(r["lat"], 5), "bbox": box}
+
+
+def _search_cache_get(key: str) -> bytes | None:
+    hit = _search_cache.get(key)
+    if not hit:
+        return None
+    if time.monotonic() - hit[0] > SEARCH_TTL:
+        del _search_cache[key]
+        return None
+    _search_cache.move_to_end(key)
+    return hit[1]
+
+
+def _search_cache_put(key: str, body: bytes) -> None:
+    _search_cache[key] = (time.monotonic(), body)
+    _search_cache.move_to_end(key)
+    while len(_search_cache) > SEARCH_CACHE_ITEMS:
+        _search_cache.popitem(last=False)
+
+
+@router.get("/geo/search")
+@limiter.limit("30/minute")
+async def geo_search(
+    request: Request,
+    q: str = Query(..., max_length=200),
+    bbox: str | None = Query(None, max_length=120),
+    tables: str | None = Query(None, max_length=20000),
+    limit: int = Query(20, ge=1, le=SEARCH_MAX_LIMIT),
+):
+    """Find features by the text of their name columns, across every map layer
+    (or the ``tables`` given). ``q``: 2 to 60 characters; case, niqqud, quotes,
+    geresh and hyphens are ignored. ``bbox`` (w,s,e,n): features inside it come
+    first. Each result: ``t`` table id, ``title`` layer title, ``name`` the
+    matched value, ``col`` its column caption, ``lng``/``lat`` a point on the
+    feature, ``bbox`` for features larger than a point. ``partial`` is true
+    when a cap or a timeout cut the search short."""
+    from app.services import geo_names as gn
+    q = q.strip()
+    if not (2 <= len(q) <= 60):
+        raise HTTPException(status_code=422, detail="q must be 2 to 60 characters")
+    nq = gn.normalize(q)
+    if len(nq) < 2:
+        raise HTTPException(status_code=422, detail="q must hold at least 2 letters or digits")
+    box = parse_bbox(bbox)
+    ids = parse_tables(tables)
+    key = f"{nq}|{box}|{','.join(sorted(ids)) if ids else ''}|{limit}"
+    body = _search_cache_get(key)
+    if body is not None:
+        return Response(body, media_type="application/json", headers=SEARCH_HEADERS)
+
+    partial = False
+    found: list[dict] = []
+    try:
+        by_lid, by_table = await _search_meta()
+    except Exception as e:  # noqa: BLE001: index not built yet
+        logger.info("geo search: index not available: %s", e)
+        return Response(_dumps({"results": [], "partial": True}),
+                        media_type="application/json", headers={"Cache-Control": "no-store"})
+    lids = None
+    if ids is not None:
+        lids = [by_table[t] for t in ids if t in by_table]
+        if not lids:
+            body = _dumps({"results": [], "partial": False})
+            _search_cache_put(key, body)
+            return Response(body, media_type="application/json", headers=SEARCH_HEADERS)
+    lo, hi = prefix_bounds(nq)
+    params: list = [lo, hi, f"%{_like_escape(nq)}%"]
+    if lids is not None:
+        params.append(lids)
+    if box:
+        params.extend(box)
+    trgm = len(nq) >= 3
+    try:
+        await asyncio.wait_for(_slots.acquire(), WAIT_S)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=503, headers={"Retry-After": "10"},
+                            detail="busy, try again shortly")
+    try:
+        pool = await append_store.get_readonly_pool()
+        async with pool.acquire() as conn:
+            deadline = time.monotonic() + SEARCH_TIMEOUT_MS / 1000
+            for step, sql in search_sqls(lids is not None, bool(box), trgm):
+                left_ms = int((deadline - time.monotonic()) * 1000)
+                if len(found) >= SEARCH_CANDIDATES * 2 or left_ms < 200:
+                    partial = True
+                    break
+                try:
+                    async with conn.transaction(readonly=True):
+                        await conn.execute(f"SET LOCAL statement_timeout = {left_ms}")
+                        rows = await conn.fetch(sql, *_bind(sql, params))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:  # noqa: BLE001: a timeout ends the search, not the answer
+                    logger.info("geo search step %s failed: %s", step, e)
+                    partial = True
+                    break
+                if len(rows) >= SEARCH_CANDIDATES:
+                    partial = True
+                found.extend(dict(r) for r in rows)
+    finally:
+        _slots.release()
+    top = rank(found, nq, box, limit)
+    results = [_result(r, by_lid[r["lid"]]) for r in top if r["lid"] in by_lid]
+    body = _dumps({"results": results, "partial": partial})
+    if not partial or results:
+        _search_cache_put(key, body)
+    return Response(body, media_type="application/json", headers=SEARCH_HEADERS)
+
+
+def _bind(sql: str, params: list) -> list:
+    """The leading parameters a statement uses: up to its highest $n."""
+    hi = max((int(m) for m in re.findall(r"\$(\d+)", sql)), default=0)
+    return params[:hi]
 
 
 def _dumps(obj) -> bytes:
