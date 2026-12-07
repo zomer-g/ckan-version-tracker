@@ -812,6 +812,7 @@ async def ensure_table(table: str, source_cols: list[str], *, key_col: str | Non
                 # one loses with a pg_type_typname duplicate. Benign — the table
                 # now exists; fall through to the column/index reconciliation.
                 pass
+            _catalog_changed()  # a new dataset's first import: list it now
             existing = source_cols  # treat as present for the drift pass below
         else:
             for c in source_cols:
@@ -913,6 +914,21 @@ async def append_rows(
     return inserted
 
 
+def _catalog_changed() -> None:
+    """Tell the /api/tables catalog (and the map-layer list built from it) that
+    a table appeared or changed shape. Imported here, not at the top: the
+    catalog imports this module."""
+    from app.services.data_catalog import invalidate_catalog_cache
+    invalidate_catalog_cache()
+
+
+async def _has_geom(conn, table: str) -> bool:
+    return bool(await conn.fetchval(
+        "SELECT true FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND table_name = $1 AND column_name = 'geom'",
+        table))
+
+
 async def fill_geometry(table: str, source_cols: list[str]) -> dict:
     """Give a table's rows a PostGIS `geom`, once a load has FINISHED.
 
@@ -933,7 +949,11 @@ async def fill_geometry(table: str, source_cols: list[str]) -> dict:
         from app.services import append_geometry
         pool = await get_pool()
         async with pool.acquire() as conn:
+            had_geom = await _has_geom(conn, table)
             result = await append_geometry.fill(conn, table, source_cols)
+            if not had_geom and await _has_geom(conn, table):
+                # The table just became a map layer (/api/tables/geo/layers).
+                _catalog_changed()
     except Exception as exc:  # noqa: BLE001 — never let this reach the caller
         logger.warning("append geometry: unexpected failure on %s", table,
                        exc_info=True)

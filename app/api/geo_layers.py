@@ -36,8 +36,14 @@ cheap per request and bounded in total:
 GovMap index tables (schema ``idx``) accumulate every row ever seen (see
 index_mirror), so a layer can include features since removed at the source.
 Dataset tables with a ``current.`` view are drawn from that view.
+
+**A new layer shows within minutes.** The list follows the /api/tables catalog:
+it is rebuilt whenever data_catalog.invalidate_catalog_cache() runs (a new
+table, a geometry column added, a dataset removed; see catalog_generation), and
+in any case after LIST_TTL, the same 5 minutes the catalog itself is cached.
+Browsers keep it for 5 minutes too. An admin can flush every geo cache by hand
+with ``POST /api/tables/geo/cache/clear``.
 """
-from __future__ import annotations
 
 import asyncio
 import logging
@@ -47,6 +53,7 @@ from collections import OrderedDict
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.dependencies import get_admin_user
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
 from app.services import append_store, data_catalog, postgis_schema
@@ -64,9 +71,12 @@ CONCURRENCY = 4            # tile queries at once in this process
 WAIT_S = 6.0               # how long a tile waits for a slot before 503
 TILE_TTL = 6 * 3600.0
 TILE_CACHE_BYTES = 64 * 1024 * 1024
-LIST_TTL = 3600.0
+LIST_TTL = 300.0           # the data catalog's own TTL; see data_catalog
 INFO_TTL = 6 * 3600.0
 CACHE_HEADERS = {"Cache-Control": "public, max-age=21600"}
+# The list changes when a source adds a layer, so browsers and Cloudflare keep it
+# briefly; stale-while-revalidate still answers at once from the old copy.
+LIST_HEADERS = {"Cache-Control": "public, max-age=300, stale-while-revalidate=3600"}
 
 # Columns that are bookkeeping or duplicate the geometry, never shown.
 HIDDEN = {"geom", "geometry_wkt", "_row_hash", "_first_seen", "first_seen",
@@ -94,7 +104,7 @@ def min_zoom(rows: int | None) -> int:
 
 # ── the compact catalogue ───────────────────────────────────────────────────
 
-_list_cache: dict = {"t": 0.0, "layers": None, "by_table": None}
+_list_cache: dict = {"t": 0.0, "gen": -1, "layers": None, "by_table": None}
 _list_lock = asyncio.Lock()
 
 
@@ -126,14 +136,25 @@ def _compact(rec: dict, est: dict) -> dict:
     return out
 
 
+def _list_fresh() -> bool:
+    """The cached list is still good: built within LIST_TTL and since the last
+    catalog invalidation."""
+    return (_list_cache["layers"] is not None
+            and _list_cache["gen"] == data_catalog.catalog_generation()
+            and time.monotonic() - _list_cache["t"] < LIST_TTL)
+
+
 async def _layers(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
     """(compact list, {table: catalog record}) of every table with geom."""
-    now = time.monotonic()
-    if _list_cache["layers"] is not None and now - _list_cache["t"] < LIST_TTL:
+    if _list_fresh():
         return _list_cache["layers"], _list_cache["by_table"]
     async with _list_lock:
-        if _list_cache["layers"] is not None and time.monotonic() - _list_cache["t"] < LIST_TTL:
+        if _list_fresh():
             return _list_cache["layers"], _list_cache["by_table"]
+        gen = data_catalog.catalog_generation()
+        if gen != _list_cache["gen"]:
+            # Tables changed: a layer's geometry type or extent may have too.
+            _info_cache.clear()
         catalog = await data_catalog.build_catalog(db)
         await release_connection(db)
         geo = [r for r in catalog
@@ -145,7 +166,7 @@ async def _layers(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
             est = {}
         layers = [_compact(r, est) for r in geo]
         layers.sort(key=lambda d: d["title"])
-        _list_cache.update(t=time.monotonic(), layers=layers,
+        _list_cache.update(t=time.monotonic(), gen=gen, layers=layers,
                            by_table={r["table"]: r for r in geo})
         return layers, _list_cache["by_table"]
 
@@ -182,7 +203,24 @@ async def geo_layers(
     return Response(
         _dumps({"layers": out, "total": len(layers), "max_features_per_tile": MAX_FEATURES}),
         media_type="application/json",
-        headers={"Cache-Control": "public, max-age=3600"})
+        headers=LIST_HEADERS)
+
+
+def clear_caches() -> None:
+    """Forget the layer list, every geo-info and every cached tile."""
+    _list_cache.update(t=0.0, gen=-1, layers=None, by_table=None)
+    _info_cache.clear()
+    _tiles.clear()
+
+
+@router.post("/geo/cache/clear")
+async def geo_cache_clear(_=Depends(get_admin_user)):
+    """Admin: rebuild the map-layer list, geo-info and tiles on the next request
+    (and the /api/tables catalog with them), instead of waiting for the TTLs.
+    Browsers that already hold the list keep it until its max-age runs out."""
+    data_catalog.invalidate_catalog_cache()
+    clear_caches()
+    return {"cleared": True}
 
 
 # ── one layer ───────────────────────────────────────────────────────────────
@@ -256,7 +294,10 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
             except Exception:  # noqa: BLE001: no statistics yet
                 bbox = None
         info = {"gt": gt, "bbox": bbox}
-        _info_cache[table] = (time.monotonic(), info)
+        if gt is not None:
+            # No geometry type means no row has geom yet (a load still filling
+            # it) or the query failed: ask again next time rather than for 6 h.
+            _info_cache[table] = (time.monotonic(), info)
     body = {
         **compact, **info,
         "props": _columns(rec),
@@ -301,6 +342,10 @@ class _TileCache:
             return None
         self.d.move_to_end(key)
         return hit[1]
+
+    def clear(self) -> None:
+        self.d.clear()
+        self.size = 0
 
     def put(self, key: str, body: bytes) -> None:
         if len(body) > self.max // 8:

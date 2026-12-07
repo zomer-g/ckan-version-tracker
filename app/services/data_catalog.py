@@ -61,6 +61,16 @@ _CACHE_TTL_SECONDS = 300.0
 _catalog_cache: list[dict] | None = None
 _catalog_cache_at: float = 0.0
 _catalog_lock = asyncio.Lock()
+# Bumped by every invalidation. Caches derived from the catalog elsewhere (the
+# map-layer list in app.api.geo_layers) compare it with the value they were
+# built at and rebuild when it moved, so they follow invalidate_catalog_cache()
+# without this module importing them.
+_catalog_generation: int = 0
+
+
+def catalog_generation() -> int:
+    """How many times the catalog has been invalidated in this process."""
+    return _catalog_generation
 
 
 def invalidate_catalog_cache() -> None:
@@ -69,9 +79,10 @@ def invalidate_catalog_cache() -> None:
     Call after anything that adds/removes/renames a queryable table (a sync that
     swapped a table in, a dataset activation/deletion). Cheap and idempotent —
     when in doubt, call it; the TTL is the backstop for whatever forgets to."""
-    global _catalog_cache, _catalog_cache_at
+    global _catalog_cache, _catalog_cache_at, _catalog_generation
     _catalog_cache = None
     _catalog_cache_at = 0.0
+    _catalog_generation += 1
 
 
 def _source_url(ds: TrackedDataset) -> str:
