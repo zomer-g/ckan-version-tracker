@@ -59,7 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_admin_user
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
-from app.services import append_store, data_catalog, postgis_schema
+from app.services import append_store, data_catalog, layer_styles, postgis_schema
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +268,8 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
     """What a map needs before asking for tiles: ``gt`` (geometry type of a
     sample row), ``bbox`` (estimated extent, WGS84, may be null), ``mz``, ``n``,
     the property names a tile carries (``props``) with their captions
-    (``labels``), and the tile URL template."""
+    (``labels``), the tile URL template and, for a layer whose scrape shipped
+    its style, ``renderer``, ``domains`` and ``legend`` (see layer_styles)."""
     rec, compact = await _record(table, db)
     await release_connection(db)
     hit = _info_cache.get(table)
@@ -305,11 +306,27 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
         **compact, **info,
         "props": _columns(rec),
         "labels": _labels(rec, _columns(rec)),
+        # How the publisher colours the layer and the text behind its codes,
+        # when the scrape shipped them (layer_styles): ``renderer`` as in the
+        # source, ``domains`` {field: {code: name}}, ``legend`` {t, f, c}.
+        **(await _style(rec)),
         "max_features_per_tile": MAX_FEATURES,
         "tiles": f"/api/tables/{table}/tiles/{{z}}/{{x}}/{{y}}.mvt",
         "maxzoom": MAX_Z,
     }
     return Response(_dumps(body), media_type="application/json", headers=CACHE_HEADERS)
+
+
+async def _style(rec: dict) -> dict:
+    st = await layer_styles.load(rec["schema"], rec["table"])
+    if not st:
+        return {}
+    out = {"renderer": st["renderer"], "domains": st["domains"]}
+    if st.get("domains_from_renderer"):
+        out["domains_from_renderer"] = st["domains_from_renderer"]
+    if st.get("legend"):
+        out["legend"] = st["legend"]
+    return out
 
 
 def _parse_box(raw: str | None) -> list[float] | None:

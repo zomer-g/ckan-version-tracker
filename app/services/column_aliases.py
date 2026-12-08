@@ -150,7 +150,16 @@ def _doc_values(mappings: dict | None) -> list[str]:
 
 async def _bundle_dictionary(values: list[str]) -> dict[str, str]:
     """Merge the dictionaries of a version's documentation bundles."""
+    return (await _bundle_docs(values))[0]
+
+
+async def _bundle_docs(values: list[str]) -> tuple[dict[str, str], dict | None]:
+    """The merged field dictionary of a version's documentation bundles, and
+    the layer style (``*_style.json``, see layer_styles) one of them carries."""
+    from app.services import layer_styles
+
     merged: dict[str, str] = {}
+    style: dict | None = None
     for val in values:
         # HEAD first: the whole object is read into memory, and this runs on a
         # 512MB dyno with a documented OOM history.
@@ -164,9 +173,10 @@ async def _bundle_dictionary(values: list[str]) -> dict[str, str]:
             continue
         try:
             merged.update(dictionary_from_bundle(blob))
+            style = layer_styles.style_from_bundle(blob) or style
         except (zipfile.BadZipFile, UnicodeDecodeError, csv.Error) as e:
             logger.info("column_aliases: unreadable bundle %s: %s", val, e)
-    return merged
+    return merged, style
 
 
 # ── refresh ──────────────────────────────────────────────────────────────────
@@ -293,7 +303,9 @@ async def refresh(db: AsyncSession, *, limit: int | None = None,
     # costs nothing per dataset.
     idx_columns = await append_store.schema_table_columns(index_mirror.SCHEMA)
 
-    updated = columns = skipped = missing = 0
+    from app.services import layer_styles
+
+    updated = columns = skipped = missing = styled = 0
     pool = await append_store.get_pool()
     for ds in datasets:
         version_number, maps = latest.get(ds.id, (None, {}))
@@ -311,7 +323,7 @@ async def refresh(db: AsyncSession, *, limit: int | None = None,
             missing += 1
             continue
 
-        dictionary = await _bundle_dictionary(values)
+        dictionary, style = await _bundle_docs(values)
         targets: list[tuple[str, str]] = []
         if idx_table:
             targets.append((index_mirror.SCHEMA, idx_table))
@@ -321,6 +333,15 @@ async def refresh(db: AsyncSession, *, limit: int | None = None,
         async with pool.acquire() as conn:
             wrote = (await _write(conn, targets, dictionary, ds.source_type or "govmap")
                      if targets else 0)
+            # The renderer + coded domains ride in the same bundle (only the
+            # jerusalem_gis scrape writes one so far). A newer bundle without
+            # one clears an older style rather than leaving it stale.
+            if targets and (style or ds.source_type == "scraper"):
+                try:
+                    styled += await layer_styles.write(
+                        conn, targets, style, ds.source_type or "govmap")
+                except Exception as e:  # noqa: BLE001 — never costs the labels
+                    logger.warning("layer_styles: %s failed: %s", ds.id, e)
             await conn.execute(
                 f"""
                 INSERT INTO public.{_qi(STATE_TABLE)}
@@ -345,7 +366,8 @@ async def refresh(db: AsyncSession, *, limit: int | None = None,
         data_catalog.invalidate_catalog_cache()
         invalidate_cache()
     return {"ok": True, "datasets": len(datasets), "updated": updated,
-            "columns": columns, "skipped": skipped, "no_bundle": missing}
+            "columns": columns, "styles": styled, "skipped": skipped,
+            "no_bundle": missing}
 
 
 # ── read side ────────────────────────────────────────────────────────────────
