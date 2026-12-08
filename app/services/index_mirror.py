@@ -151,6 +151,10 @@ ITM_SRID = 6991
 _WKT_FIRST_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 
 
+#: Rows read when the first sample is neither degrees nor ITM (see _wkt_crs).
+WIDE_SAMPLE = 200
+
+
 def classify_wkt_crs(sample: str | None) -> str:
     """Classify one WKT sample as ``"degrees"``, ``"itm"`` or ``"unknown"``.
 
@@ -570,7 +574,23 @@ async def _wkt_crs(conn, table: str, where: str, schema: str = SCHEMA) -> str:
     sample = await conn.fetchval(
         f"SELECT substring({wkt} from 1 for 120) FROM {_qt(table, schema)} "
         f"WHERE {where} LIMIT 1")
-    return "empty" if sample is None else classify_wkt_crs(sample)
+    if sample is None:
+        return "empty"
+    crs = classify_wkt_crs(sample)
+    if crs != "unknown":
+        return crs
+    # A layer whose features reach beyond Israel — the GSI earthquake
+    # catalogue's first row may lie off Crete or in Turkey — is still degrees.
+    # Only then is a wider sample read (unknown is rare: 0 of 235 layers in the
+    # census), so the large polygon layers keep their single read. Degrees if
+    # some row lies in Israel's range and none in ITM's; mixed stays unknown.
+    rows = await conn.fetch(
+        f"SELECT substring({wkt} from 1 for 120) AS s FROM {_qt(table, schema)} "
+        f"WHERE {where} LIMIT {WIDE_SAMPLE}")
+    seen = {classify_wkt_crs(r["s"]) for r in rows or []}
+    if "degrees" in seen and "itm" not in seen:
+        return "degrees"
+    return "unknown"
 
 
 async def _ensure_degrees(conn, table: str, schema: str = SCHEMA) -> tuple[str, dict]:
