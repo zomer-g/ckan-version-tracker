@@ -161,6 +161,28 @@ class Badge(BaseModel):
         return v
 
 
+class SourceLicence(BaseModel):
+    """Where a source's data may be shown, as the source's terms say. Every map
+    layer of the source carries it in /api/tables/geo/layers (see
+    app/services/layer_licences.py, which lists the codes). Set at collection
+    time by the manifest, so a new source needs no OVER change."""
+
+    lic: str
+    lic_url: str | None = None
+    credit: str | None = None
+    owner: str | None = None
+    open_twin: str | None = None
+
+    @field_validator("lic")
+    @classmethod
+    def _check_lic(cls, v: str) -> str:
+        from app.services.layer_licences import LICENCE_CODES
+        v = (v or "").strip()
+        if v not in LICENCE_CODES and not re.fullmatch(r"cc-by(-sa|-nc)?-\d\.\d", v):
+            raise ValueError(f"licence.lic must be one of {sorted(LICENCE_CODES)}")
+        return v
+
+
 class SourceManifest(BaseModel):
     """The contract between GOVSCRAPER and OVER for a declarative source."""
 
@@ -224,6 +246,9 @@ class SourceManifest(BaseModel):
     # verbatim to the worker via /api/worker/poll.
     default_config: dict[str, Any] = Field(default_factory=dict)
     url_patterns: list[UrlPattern]
+    # The source's licence, as its terms say (SourceLicence). Absent means
+    # "unknown" for its layers unless one of OVER's own rules knows the site.
+    licence: SourceLicence | None = None
 
     @field_validator("manifest_version")
     @classmethod
@@ -576,4 +601,5 @@ def display_view(man: SourceManifest) -> dict[str, Any]:
         "neon_eligible": man.neon_eligible,
         "spatial": man.spatial,
         "file_picker": man.file_picker,
+        "licence": man.licence.model_dump(exclude_none=True) if man.licence else None,
     }

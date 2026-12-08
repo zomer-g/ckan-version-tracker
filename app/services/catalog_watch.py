@@ -389,6 +389,15 @@ async def run_catalog_watch(force: bool = False) -> dict | None:
             logger.exception("catalog watch: data.gov.il org %s failed", org)
             out["ckan"].append({"org": org, "error": str(e)[:300]})
 
+    # data.gov.il's whole catalogue, for the map layers' licences: each
+    # dataset's license_id, organisation names, GovMap layers' open twins.
+    from app.services import layer_licences
+    try:
+        out["layer_licences"] = await layer_licences.refresh_digest()
+    except Exception as e:  # noqa: BLE001
+        logger.exception("catalog watch: data.gov.il licence digest failed")
+        out["layer_licences"] = {"error": str(e)[:300]}
+
     # Paced over up to an hour, so it runs beside the pass rather than inside
     # it — the admin "run now" button awaits this function.
     global _retry_task
