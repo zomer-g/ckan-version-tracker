@@ -54,12 +54,13 @@ import time
 from collections import OrderedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_admin_user
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
-from app.services import append_store, data_catalog, layer_styles, postgis_schema
+from app.services import append_store, data_catalog, layer_licences, layer_styles, postgis_schema
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ async def _row_estimates() -> dict[tuple[str, str], int]:
     return {(r["s"], r["t"]): int(r["r"]) for r in rows if r["r"] is not None and r["r"] >= 0}
 
 
-def _compact(rec: dict, est: dict) -> dict:
+def _compact(rec: dict, est: dict, lic: dict | None = None) -> dict:
     n = est.get((rec["schema"], rec["table"]))
     if n is None and rec.get("est_rows"):
         n = int(rec["est_rows"])
@@ -135,6 +136,10 @@ def _compact(rec: dict, est: dict) -> dict:
         "url": rec.get("source_url") or "",
         "n": n,
         "mz": min_zoom(n),
+        # Where the layer came from and under which licence (layer_licences):
+        # lic, lic_url, credit, owner, open_twin. A site embedding the map shows
+        # only layers whose lic allows it.
+        **(lic or {k: None for k in layer_licences.FIELDS} | {"lic": "unknown"}),
     }
     return out
 
@@ -167,7 +172,12 @@ async def _layers(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
         except Exception:  # noqa: BLE001: sizes are a nicety; the list still works
             logger.exception("geo layers: row estimates failed")
             est = {}
-        layers = [_compact(r, est) for r in geo]
+        try:
+            lics = await layer_licences.resolve_all(geo)
+        except Exception:  # noqa: BLE001: a licence is metadata; the list still works
+            logger.exception("geo layers: licences failed")
+            lics = {}
+        layers = [_compact(r, est, lics.get(r["table"])) for r in geo]
         layers.sort(key=lambda d: d["title"])
         _list_cache.update(t=time.monotonic(), gen=gen, layers=layers,
                            by_table={r["table"]: r for r in geo})
@@ -199,14 +209,71 @@ async def geo_layers(
 ):
     """Every map layer (table with a PostGIS ``geom``), compact: ``id`` (the
     table), ``title``, ``org``, ``src`` (govmap, ckan, ...), ``url`` (the
-    source), ``n`` (row estimate, may be null) and ``mz`` (the minimum zoom its
-    tiles are served at). With ``q``, only matching layers."""
+    source), ``n`` (row estimate, may be null), ``mz`` (the minimum zoom its
+    tiles are served at) and the licence: ``lic``, ``lic_url``, ``credit``,
+    ``owner``, ``open_twin`` (see /api/tables/geo/licences for the codes).
+    With ``q``, only matching layers."""
     layers, _ = await _layers(db)
     out = search(layers, q, limit or 2000) if q else (layers[:limit] if limit else layers)
     return Response(
         _dumps({"layers": out, "total": len(layers), "max_features_per_tile": MAX_FEATURES}),
         media_type="application/json",
         headers=LIST_HEADERS)
+
+
+@router.get("/geo/licences")
+@limiter.limit("30/minute")
+async def geo_licences(request: Request, db: AsyncSession = Depends(get_db)):
+    """The licence report: how many layers of each ``lic``, the ``unknown``
+    ones by organisation, the GovMap layers with an open twin, and what each
+    code means."""
+    layers, _ = await _layers(db)
+    return Response(_dumps(layer_licences.report(layers)), media_type="application/json",
+                    headers=LIST_HEADERS)
+
+
+@router.post("/geo/licences/refresh")
+async def geo_licences_refresh(_=Depends(get_admin_user)):
+    """Admin: re-read data.gov.il's catalogue now (each dataset's licence, the
+    organisation names, the open twins) instead of waiting for the daily
+    catalog watch, and rebuild the layer list."""
+    out = await layer_licences.refresh_digest()
+    data_catalog.invalidate_catalog_cache()
+    clear_caches()
+    return out
+
+
+class LicenceOverride(BaseModel):
+    """Fields to pin for one table; a field left out keeps the computed value,
+    one sent as null or "" clears it. ``clear: true`` drops the override."""
+    lic: str | None = None
+    lic_url: str | None = None
+    credit: str | None = None
+    owner: str | None = None
+    open_twin: str | None = None
+    note: str | None = None
+    clear: bool = False
+
+
+@router.put("/{table}/licence")
+async def set_table_licence(table: str, body: LicenceOverride,
+                            db: AsyncSession = Depends(get_db), _=Depends(get_admin_user)):
+    """Admin: override the licence fields of one map layer (a source checked
+    by hand, a twin found by a person). Kept across rebuilds."""
+    rec, _c = await _record(table, db)
+    await release_connection(db)
+    manual = None
+    if not body.clear:
+        manual = body.model_dump(exclude_unset=True, exclude={"clear"})
+        lic = manual.get("lic")
+        if lic and not (lic in layer_licences.LICENCE_CODES or layer_licences.is_open(lic)):
+            raise HTTPException(status_code=422, detail=f"unknown lic {lic!r}")
+        if not manual:
+            raise HTTPException(status_code=422, detail="nothing to set")
+    await layer_licences.set_manual(rec["schema"], rec["table"], manual)
+    data_catalog.invalidate_catalog_cache()
+    clear_caches()
+    return {"table": table, "manual": manual}
 
 
 def clear_caches() -> None:
@@ -269,7 +336,9 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
     sample row), ``bbox`` (estimated extent, WGS84, may be null), ``mz``, ``n``,
     the property names a tile carries (``props``) with their captions
     (``labels``), the tile URL template and, for a layer whose scrape shipped
-    its style, ``renderer``, ``domains`` and ``legend`` (see layer_styles)."""
+    its style, ``renderer``, ``domains`` and ``legend`` (see layer_styles),
+    and the licence fields the catalogue row carries (``lic``, ``lic_url``,
+    ``credit``, ``owner``, ``open_twin``; see layer_licences)."""
     rec, compact = await _record(table, db)
     await release_connection(db)
     hit = _info_cache.get(table)
