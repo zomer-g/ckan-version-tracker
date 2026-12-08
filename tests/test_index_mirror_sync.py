@@ -168,6 +168,46 @@ def test_classify_wkt_crs_separates_degrees_from_itm():
     assert index_mirror.classify_wkt_crs("GEOMETRYCOLLECTION EMPTY") == "unknown"
 
 
+class _SampleConn:
+    """First sample by fetchval, the wider sample by fetch."""
+
+    def __init__(self, first, wide):
+        self.first, self.wide, self.fetched = first, wide, 0
+
+    async def fetchval(self, sql, *a):
+        return self.first
+
+    async def fetch(self, sql, *a):
+        self.fetched += 1
+        return [{"s": s} for s in self.wide]
+
+
+def test_wkt_crs_layer_reaching_abroad_is_degrees():
+    """The GSI earthquake catalogue: the first row may lie off Crete, but the
+    table is degrees — some rows are in Israel, none is ITM."""
+    conn = _SampleConn("POINT (26.67 34.13)",
+                       ["POINT (26.67 34.13)", "POINT (35.11 32.87)", "POINT (30.1 35.7)"])
+    assert asyncio.run(index_mirror._wkt_crs(conn, "t", "true")) == "degrees"
+
+
+def test_wkt_crs_mixed_or_foreign_stays_unknown():
+    mixed = _SampleConn("POINT (26.67 34.13)",
+                        ["POINT (35.11 32.87)", "POINT (245134.2 698829.0)"])
+    assert asyncio.run(index_mirror._wkt_crs(mixed, "t", "true")) == "unknown"
+    foreign = _SampleConn("POINT (-118.24 34.05)", ["POINT (-118.24 34.05)"])
+    assert asyncio.run(index_mirror._wkt_crs(foreign, "t", "true")) == "unknown"
+
+
+def test_wkt_crs_clear_first_sample_reads_once():
+    """Degrees or ITM on the first row: no wider read (large polygon layers)."""
+    for first, want in (("POLYGON((34.78 32.08, 34.79 32.09))", "degrees"),
+                        ("POINT (245134.2 698829.0)", "itm")):
+        conn = _SampleConn(first, [])
+        assert asyncio.run(index_mirror._wkt_crs(conn, "t", "true")) == want
+        assert conn.fetched == 0
+    assert asyncio.run(index_mirror._wkt_crs(_SampleConn(None, []), "t", "true")) == "empty"
+
+
 def test_geometry_step_is_a_no_op_while_the_flag_is_off(monkeypatch):
     """A deploy with the flag still false must behave exactly as before —
     no sample read, no DDL."""
