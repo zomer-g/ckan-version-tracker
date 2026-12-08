@@ -11,7 +11,14 @@ allows third-party display, so every table in the layers catalogue
                 from: a Ministry of Agriculture layer read through GovMap is
                 the Ministry's
 * ``open_twin`` for a GovMap layer also published on data.gov.il, the open
-                dataset; such a layer is then given that dataset's licence
+                dataset (a pointer only; the GovMap layer itself stays
+                source-only, below)
+
+GovMap and Atlas layers, and OVER's tables built from them, record the source
+only (the user's decision, 2026-12-08): ``lic`` and ``lic_url`` are null, and
+``owner`` / ``credit`` name the publisher (else "GovMap"). No terms, rights or
+"all rights reserved" wording is recorded for them. Stored as the internal code
+``none`` (the column is NOT NULL) and served as null.
 
 How a value is set, in order (``resolve``):
 
@@ -22,20 +29,16 @@ How a value is set, in order (``resolve``):
    licence at collection time, with no OVER change.
 3. The rules for OVER's built-in sources (``auto_licence``): data.gov.il (the
    dataset's own ``license_id``, else the site licence), GovMap and Atlas
-   (``govmap``, or the twin's licence), the CBS, nadlan, OVER's own derived
-   tables.
+   (source only, see above), the CBS, nadlan, OVER's own derived tables.
 4. ``unknown``. Better unknown than a guess.
 
 Where the terms were read (2026-12-08):
 
 * data.gov.il/he/terms-of-use — free use, commercial too, with credit and
   without implying state sponsorship; a licence attached to a dataset wins.
-* govmap.gov.il/?content=terms — all rights reserved for MAPI, the partner
-  offices and the other data owners; copying or displaying needs written
-  consent; scraping and "re-stitching" banned. atlas.gov.il runs on GovMap.
 * cbs.gov.il "רישיון שימוש" v2.1 — the same open licence, with its own
   credit line.
-* nadlan.gov.il/?view=termsofprivacy — GovMap's terms plus explicit bans on
+* nadlan.gov.il/?view=termsofprivacy — explicit bans on
   scraping, downloading, screenshots and building databases → ``restricted``.
 * gov.il terms (ministries' sites: Yeela, Mavat, ILA) — copyright reserved;
   publishing or "making available to the public" needs written consent.
@@ -76,7 +79,7 @@ LICENCE_CODES: dict[str, str] = {
     "cc-by": "Creative Commons ייחוס", "cc-by-sa": "Creative Commons ייחוס-שיתוף זהה",
     "cc-by-nc": "Creative Commons ייחוס-שימוש לא מסחרי", "cc0": "Creative Commons Zero",
     "odbl": "Open Database License", "odc-by": "Open Data Commons Attribution",
-    "govmap": "שכבת GovMap בלי תאום פתוח: כל הזכויות שמורות, הצגה דורשת הסכמה בכתב",
+    "none": "מקור בלבד, בלי תנאים או זכויות (שכבות GovMap ואטלס). מוגש כ-null",
     "muni": "שכבה של רשות מקומית בלי רישיון מוצהר",
     "restricted": "תנאי האתר אוסרים במפורש הצגה מחדש, גירוד או \"תפירה מחודשת\"",
     "unknown": "לא נבדק",
@@ -86,11 +89,13 @@ OPEN_CODES = frozenset({"gov-open", "cc-by", "cc-by-sa", "cc-by-nc", "cc0", "odb
 FIELDS = ("lic", "lic_url", "credit", "owner", "open_twin")
 
 DGI_TERMS = "https://data.gov.il/he/terms-of-use"
-GOVMAP_TERMS = "https://www.govmap.gov.il/?content=terms"
 CBS_TERMS = ("https://www.cbs.gov.il/he/CBSNewBrand/Pages/"
              "%D7%A8%D7%99%D7%A9%D7%99%D7%95%D7%9F-%D7%A9%D7%99%D7%9E%D7%95%D7%A9.aspx")
 NADLAN_TERMS = "https://www.nadlan.gov.il/?view=termsofprivacy"
 MAPI = "המרכז למיפוי ישראל"
+GOVMAP = "GovMap"
+# Internal code for a source-only layer; served as lic = null.
+SOURCE_ONLY = "none"
 CBS = "הלשכה המרכזית לסטטיסטיקה"
 
 # data.gov.il license_id → code. The site licence covers a dataset with none
@@ -263,9 +268,9 @@ def auto_licence(rec: dict, *, manifest_licence: dict | None = None,
         if table.startswith(("over_israel_boundary", "over_govmap_abroad")):
             # Built by OVER from GovMap layers (119 districts, Atlas 232711 borders;
             # the abroad features are every mirrored layer's).
-            out.update(lic="govmap", lic_url=GOVMAP_TERMS,
-                       owner=("משרד הפנים; " + MAPI) if table.startswith("over_israel_boundary") else None,
-                       credit=MAPI, basis="over:from-govmap")
+            owner = ("משרד הפנים; " + MAPI) if table.startswith("over_israel_boundary") else None
+            out.update(lic=SOURCE_ONLY, owner=owner, credit=owner or GOVMAP,
+                       basis="over:from-govmap")
         return out
 
     if stype == "govmap" or host.endswith(("govmap.gov.il", "atlas.gov.il")):
@@ -273,15 +278,13 @@ def auto_licence(rec: dict, *, manifest_licence: dict | None = None,
         titles = [t for t in ((publisher or {}).get("caption"),
                               (rec.get("title") or "").split(" — ")[0]) if t]
         twin = find_twin(titles, owner, digest)
+        # Source only: no licence code or terms link, even with a twin (the
+        # twin is a pointer to the open copy, whose own licence is on its page).
+        out.update(lic=SOURCE_ONLY, owner=owner, credit=owner or GOVMAP,
+                   basis="govmap:open-twin" if twin else "govmap")
         if twin:
             name, p = twin
-            code, lic_url = ckan_licence(p)
-            out.update(lic=code, lic_url=lic_url, owner=owner, credit=owner,
-                       open_twin=DGI_PACKAGE_URL.format(org=p.get("org") or "-", name=name),
-                       basis="govmap:open-twin")
-        else:
-            out.update(lic="govmap", lic_url=GOVMAP_TERMS, owner=owner,
-                       credit=owner or MAPI, basis="govmap")
+            out["open_twin"] = DGI_PACKAGE_URL.format(org=p.get("org") or "-", name=name)
         return out
 
     if host.endswith("cbs.gov.il"):
@@ -301,6 +304,8 @@ def resolve(auto: dict, manual: dict | None) -> dict:
         if manual and k in manual:
             out[k] = manual[k] or None
     out["lic"] = out["lic"] or "unknown"
+    if out["lic"] == SOURCE_ONLY:
+        out["lic"] = None
     return out
 
 
@@ -513,15 +518,17 @@ async def set_manual(schema: str, table: str, manual: dict | None) -> None:
 
 # ── the report ──────────────────────────────────────────────────────────────
 def report(layers: list[dict]) -> dict:
-    """Counts by ``lic``, the unknown tables by organisation, and the GovMap
-    layers that were found to have an open twin. ``layers`` are compact
+    """Counts by ``lic`` (null counted as ``none``), the unknown tables by
+    organisation, and the GovMap layers that were found to have an open twin. ``layers`` are compact
     catalogue rows (with the licence fields)."""
     counts: dict[str, int] = {}
     unknown: dict[str, list] = {}
     twins = []
     for d in layers:
-        counts[d.get("lic") or "unknown"] = counts.get(d.get("lic") or "unknown", 0) + 1
-        if (d.get("lic") or "unknown") == "unknown":
+        # lic null = a source-only layer (GovMap), counted as "none".
+        code = d.get("lic") or SOURCE_ONLY
+        counts[code] = counts.get(code, 0) + 1
+        if code == "unknown":
             unknown.setdefault(d.get("org") or "", []).append({"id": d["id"], "title": d["title"]})
         if d.get("open_twin"):
             twins.append({"id": d["id"], "title": d["title"], "owner": d.get("owner"),
