@@ -15,7 +15,7 @@
 
 ## איך מתחברים
 
-**[➕ הוספת המחבר ל-Looker Studio](https://lookerstudio.google.com/datasources/create?connectorId=AKfycbysYqW5DXT1fSzmMeOEN6lQfOCz-CF8gTA3rDcyqi7tk59buf9MEmMDpvGnFZ0AVqyVAA)**
+**[➕ הוספת המחבר ל-Looker Studio](https://lookerstudio.google.com/datasources/create?connectorId=AKfycbz8XAR4jVtxxIweaF2lIlDbNZWI9EjY9lUly4dirJzf78wYXFSpqxHCd-xu2yZ4seWF4Q)**
 
 1. **פותחים את קישור ההוספה** ומתחברים לחשבון Google אם מתבקשים.
 2. **מאשרים את המחבר (פעם אחת).** בהפעלה הראשונה גוגל מציגה מסך אישור. ההרשאה
