@@ -15,6 +15,7 @@ from app.models.llm_budget import LlmDailyUsage
 from app.models.source_registry import SourceRegistry
 from app.models.source_limit import SourceLimit
 from app.models.worker_node import WorkerNode
+from app.models.worker_engine_gap import WorkerEngineGap
 from app.models.decision_analysis import DecisionAnalysis
 from app.models.sql_share import SqlShare
 from app.models.api_access_log import ApiAccessLog
@@ -42,6 +43,7 @@ __all__ = [
     "SourceRegistry",
     "SourceLimit",
     "WorkerNode",
+    "WorkerEngineGap",
     "DecisionAnalysis",
     "SqlShare",
     "ApiAccessLog",

@@ -42,6 +42,7 @@ APP_TABLES = frozenset({
     "tags",
     "tracked_datasets",
     "version_index",
+    "worker_engine_gaps",
     "workers",
 })
 

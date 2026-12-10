@@ -35,7 +35,8 @@ def _migration_066():
 
 # App tables born after 066, created in `app` by name by their own migration.
 CREATED_IN_APP_LATER = {"api_access_log", "history_parts", "health_runs",  # 068, 072, 074
-                        "llm_client_daily_usage"}  # 078
+                        "llm_client_daily_usage",  # 078
+                        "worker_engine_gaps"}  # 082
 
 
 def test_migration_moves_exactly_the_runtime_app_tables():
