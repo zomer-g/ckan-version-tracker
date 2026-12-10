@@ -85,6 +85,7 @@ def test_labels_are_the_column_captions():
 # ── freshness: a new layer shows promptly ───────────────────────────────────
 
 import asyncio  # noqa: E402
+import time  # noqa: E402
 
 from app.services import data_catalog  # noqa: E402
 
@@ -140,15 +141,88 @@ def test_the_list_expires_with_the_catalog_ttl(monkeypatch):
     assert _ids() == ["append_a", "append_b"]
 
 
-def test_a_new_catalog_generation_forgets_geo_info(monkeypatch):
-    _fake_catalog(monkeypatch, [_rec("append_a")])
-    _ids()
-    g._info_cache["append_a"] = (0.0, {"gt": "POINT", "bbox": None})
-    _ids()
-    assert "append_a" in g._info_cache  # same generation: kept
+def _info(rec, gt="POINT"):
+    return (time.monotonic(), g._signature(rec, g._compact_of(rec)), {"gt": gt, "bbox": None})
+
+
+def test_a_new_catalog_generation_keeps_unchanged_geo_info(monkeypatch):
+    catalog = [_rec("append_a"), _rec("append_b")]
+    _fake_catalog(monkeypatch, catalog)
+    _, by = asyncio.run(g._layers(None))
+    g._info_cache["append_a"] = _info(by["append_a"])
+    g._info_cache["append_b"] = _info(by["append_b"])
+    del catalog[1]                      # append_b leaves the catalog
     data_catalog.invalidate_catalog_cache()
+    _, by = asyncio.run(g._layers(None))
+    assert set(g._info_cache) == {"append_a"}
+    assert g._cached_info(by["append_a"], g._compact_of(by["append_a"])) == {"gt": "POINT", "bbox": None}
+
+
+def test_geo_info_is_recomputed_when_the_table_changed(monkeypatch):
+    _fake_catalog(monkeypatch, [_rec("append_a")])
+    _, by = asyncio.run(g._layers(None))
+    rec = by["append_a"]
+    g._info_cache["append_a"] = _info(rec)
+    assert g._cached_info(rec, {"n": None}) is not None
+    assert g._cached_info(rec, {"n": 5000}) is None          # rows came in
+    assert g._cached_info(dict(rec, current_table="current.x"), {"n": None}) is None
+    t, sig, info = g._info_cache["append_a"]
+    g._info_cache["append_a"] = (t - g.INFO_TTL - 1, sig, info)
+    assert g._cached_info(rec, {"n": None}) is None          # expired
+
+
+def test_an_expired_list_is_served_while_it_rebuilds(monkeypatch):
+    catalog = [_rec("append_a")]
+    calls = _fake_catalog(monkeypatch, catalog)
     _ids()
-    assert g._info_cache == {}
+    catalog.append(_rec("append_b"))
+    data_catalog.invalidate_catalog_cache()
+
+    async def go():
+        rebuilt = asyncio.Event()
+
+        async def refresh():
+            await g._rebuild(None)
+            rebuilt.set()
+        monkeypatch.setattr(g, "_refresh_in_background", refresh)
+        layers, _ = await g._layers(None, stale_ok=True)
+        assert [d["id"] for d in layers] == ["append_a"]       # at once, the old list
+        layers, _ = await g._layers(None, stale_ok=True)       # one rebuild, not two
+        await asyncio.wait_for(rebuilt.wait(), 2)
+        layers, _ = await g._layers(None, stale_ok=True)
+        return [d["id"] for d in layers]
+    assert asyncio.run(go()) == ["append_a", "append_b"]
+    assert calls["n"] == 2
+
+
+def test_a_table_missing_from_a_stale_list_waits_for_the_new_one(monkeypatch):
+    catalog = [_rec("append_a")]
+    _fake_catalog(monkeypatch, catalog)
+    _ids()
+    catalog.append(_rec("append_new"))
+    data_catalog.invalidate_catalog_cache()
+
+    async def refresh():
+        return None
+    monkeypatch.setattr(g, "_refresh_in_background", refresh)
+    rec, compact = asyncio.run(g._record("append_new", None))
+    assert compact["id"] == "append_new"
+
+
+def test_warming_fills_geo_info_for_layers_without_it(monkeypatch):
+    _fake_catalog(monkeypatch, [_rec("append_a"), _rec("append_b")])
+    _, by = asyncio.run(g._layers(None))
+    g._info_cache["append_a"] = _info(by["append_a"], gt="LINESTRING")
+    seen = []
+
+    async def compute(rec, compact):
+        seen.append(rec["table"])
+        g._info_cache[rec["table"]] = (time.monotonic(), g._signature(rec, compact),
+                                       {"gt": "POINT", "bbox": None})
+        return {}
+    monkeypatch.setattr(g, "_compute_info", compute)
+    assert asyncio.run(g._warm()) == 1
+    assert seen == ["append_b"]
 
 
 def test_a_table_that_later_gets_geom_is_found(monkeypatch):
@@ -171,7 +245,7 @@ def test_list_is_cached_briefly_by_browsers():
 
 def test_clear_caches_empties_tiles_and_info():
     g._tiles.put("t/1/0/0", b"abc")
-    g._info_cache["t"] = (0.0, {})
+    g._info_cache["t"] = (0.0, (), {})
     g.clear_caches()
     assert g._tiles.get("t/1/0/0") is None and g._tiles.size == 0
     assert g._info_cache == {} and g._list_cache["layers"] is None

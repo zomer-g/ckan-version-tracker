@@ -45,6 +45,13 @@ table, a geometry column added, a dataset removed; see catalog_generation), and
 in any case after LIST_TTL, the same 5 minutes the catalog itself is cached.
 Browsers keep it for 5 minutes too. An admin can flush every geo cache by hand
 with ``POST /api/tables/geo/cache/clear``.
+
+**No request waits for that rebuild.** It takes seconds (the whole catalog and
+the licences), so a request that finds the list expired is answered from the
+list in hand while one rebuild runs in the background; only a table missing
+from that list waits for the new one (it may be new). geo-info is cached per
+table under a signature (source relation and row estimate), not wiped when the
+catalog moves, and warmed in the background after each rebuild.
 """
 
 import asyncio
@@ -152,17 +159,54 @@ def _list_fresh() -> bool:
             and time.monotonic() - _list_cache["t"] < LIST_TTL)
 
 
-async def _layers(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
-    """(compact list, {table: catalog record}) of every table with geom."""
+_refresh_task: asyncio.Task | None = None
+
+
+async def _layers(db: AsyncSession, *, stale_ok: bool = False
+                  ) -> tuple[list[dict], dict[str, dict]]:
+    """(compact list, {table: catalog record}) of every table with geom.
+
+    Rebuilding the list costs seconds (the whole /api/tables catalog plus the
+    licences). With ``stale_ok`` a request that finds the list expired, or
+    built before the last catalog invalidation, gets the list it has at once
+    and the rebuild runs in the background, once; only a process with no list
+    at all waits. Callers that need the current list (the names index, an
+    admin edit) leave ``stale_ok`` off."""
     if _list_fresh():
         return _list_cache["layers"], _list_cache["by_table"]
+    if stale_ok and _list_cache["layers"] is not None:
+        _schedule_refresh()
+        return _list_cache["layers"], _list_cache["by_table"]
+    return await _rebuild(db)
+
+
+def _schedule_refresh() -> None:
+    global _refresh_task
+    if _refresh_task is None or _refresh_task.done():
+        _refresh_task = asyncio.get_running_loop().create_task(_refresh_in_background())
+
+
+async def _refresh_in_background() -> None:
+    from app.database import async_session
+    try:
+        async with async_session() as db:
+            await _rebuild(db)
+    except Exception:  # noqa: BLE001: the old list keeps serving; next request retries
+        logger.exception("geo layers: background rebuild failed")
+
+
+async def prime() -> None:
+    """Build the list (and so start warming geo-info) at boot, so the first
+    map request after a deploy does not wait for it."""
+    if append_store.is_configured() and _list_cache["layers"] is None:
+        await _refresh_in_background()
+
+
+async def _rebuild(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
     async with _list_lock:
         if _list_fresh():
             return _list_cache["layers"], _list_cache["by_table"]
         gen = data_catalog.catalog_generation()
-        if gen != _list_cache["gen"]:
-            # Tables changed: a layer's geometry type or extent may have too.
-            _info_cache.clear()
         catalog = await data_catalog.build_catalog(db)
         await release_connection(db)
         geo = [r for r in catalog
@@ -179,9 +223,15 @@ async def _layers(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
             lics = {}
         layers = [_compact(r, est, lics.get(r["table"])) for r in geo]
         layers.sort(key=lambda d: d["title"])
-        _list_cache.update(t=time.monotonic(), gen=gen, layers=layers,
-                           by_table={r["table"]: r for r in geo})
-        return layers, _list_cache["by_table"]
+        by_table = {r["table"]: r for r in geo}
+        _list_cache.update(t=time.monotonic(), gen=gen, layers=layers, by_table=by_table)
+        # A table that left the list takes its geo-info with it. The others
+        # keep theirs: each entry carries the signature it was computed for
+        # (_signature) and is recomputed only when that changed.
+        for t in [t for t in _info_cache if t not in by_table]:
+            _info_cache.pop(t, None)
+        _schedule_warm()
+        return layers, by_table
 
 
 def search(layers: list[dict], q: str, limit: int) -> list[dict]:
@@ -213,7 +263,7 @@ async def geo_layers(
     tiles are served at) and the licence: ``lic``, ``lic_url``, ``credit``,
     ``owner``, ``open_twin`` (see /api/tables/geo/licences for the codes).
     With ``q``, only matching layers."""
-    layers, _ = await _layers(db)
+    layers, _ = await _layers(db, stale_ok=True)
     out = search(layers, q, limit or 2000) if q else (layers[:limit] if limit else layers)
     return Response(
         _dumps({"layers": out, "total": len(layers), "max_features_per_tile": MAX_FEATURES}),
@@ -227,7 +277,7 @@ async def geo_licences(request: Request, db: AsyncSession = Depends(get_db)):
     """The licence report: how many layers of each ``lic``, the ``unknown``
     ones by organisation, the GovMap layers with an open twin, and what each
     code means."""
-    layers, _ = await _layers(db)
+    layers, _ = await _layers(db, stale_ok=True)
     return Response(_dumps(layer_licences.report(layers)), media_type="application/json",
                     headers=LIST_HEADERS)
 
@@ -295,7 +345,8 @@ async def geo_cache_clear(_=Depends(get_admin_user)):
 
 # ── one layer ───────────────────────────────────────────────────────────────
 
-_info_cache: dict[str, tuple[float, dict]] = {}
+# {table: (computed at, signature, {gt, bbox})}
+_info_cache: dict[str, tuple[float, tuple, dict]] = {}
 
 
 def _source(rec: dict) -> str:
@@ -320,13 +371,124 @@ def _columns(rec: dict) -> list[str]:
 
 
 async def _record(table: str, db: AsyncSession) -> tuple[dict, dict]:
-    _, by_table = await _layers(db)
+    stale = not _list_fresh()
+    _, by_table = await _layers(db, stale_ok=True)
     rec = by_table.get(table)
+    if rec is None and stale:
+        # Not in the list we have, which is older than the catalog: the table
+        # may be new. Wait for the current list rather than answer 404.
+        _, by_table = await _layers(db)
+        rec = by_table.get(table)
     if rec is None:
         raise HTTPException(status_code=404, detail="Unknown table, or a table without geometry")
+    return rec, _compact_of(rec)
+
+
+def _compact_of(rec: dict) -> dict:
     layers = _list_cache["layers"] or []
-    compact = next((d for d in layers if d["id"] == table), None) or _compact(rec, {})
-    return rec, compact
+    return next((d for d in layers if d["id"] == rec["table"]), None) or _compact(rec, {})
+
+
+def _signature(rec: dict, compact: dict) -> tuple:
+    """What a cached geo-info was computed for. The row estimate moves when a
+    load adds or drops rows (and ANALYZE refreshes the extent estimate with
+    it), so a table whose data changed is recomputed and the others keep
+    theirs across catalog rebuilds."""
+    return (rec["schema"], _source(rec), compact.get("n"))
+
+
+def _cached_info(rec: dict, compact: dict) -> dict | None:
+    hit = _info_cache.get(rec["table"])
+    if (hit and time.monotonic() - hit[0] < INFO_TTL
+            and hit[1] == _signature(rec, compact)):
+        return hit[2]
+    return None
+
+
+async def _compute_info(rec: dict, compact: dict) -> dict:
+    """``gt`` and ``bbox`` of one layer, cached under its signature.
+
+    ``geom`` columns are untyped (GEOMETRY, SRID 4326 in geometry_columns), so
+    the type is read from a row. ``geom IS NOT NULL LIMIT 1`` stops at the
+    first row that has one: measured on production at one page for GovMap
+    layers (pg_stats null_frac 0)."""
+    table = rec["table"]
+    ext = postgis_schema.qschema()
+    gt, bbox = None, None
+    pool = await append_store.get_readonly_pool()
+    async with pool.acquire() as conn:
+        async with conn.transaction(readonly=True):
+            await conn.execute(f"SET LOCAL statement_timeout = {TIMEOUT_MS}")
+            try:
+                gt = await conn.fetchval(
+                    f"SELECT {ext}.GeometryType(geom) FROM {_source(rec)} "
+                    f"WHERE geom IS NOT NULL LIMIT 1")
+            except Exception:  # noqa: BLE001
+                logger.warning("geo-info: geometry type of %s failed", table)
+    if rec["schema"] in ("idx", "public"):
+        try:
+            async with pool.acquire() as conn:
+                box = await conn.fetchval(
+                    f"SELECT {ext}.ST_EstimatedExtent($1, $2, 'geom')::text",
+                    rec["schema"], rec["table"])
+            bbox = _parse_box(box)
+        except Exception:  # noqa: BLE001: no statistics yet
+            bbox = None
+    info = {"gt": gt, "bbox": bbox}
+    if gt is not None:
+        # No geometry type means no row has geom yet (a load still filling
+        # it) or the query failed: ask again next time rather than for 6 h.
+        _info_cache[table] = (time.monotonic(), _signature(rec, compact), info)
+    return info
+
+
+# ── warming ─────────────────────────────────────────────────────────────────
+# After each list rebuild, geo-info is computed in the background for every
+# layer that has none (new, changed, or past INFO_TTL), so a map's first
+# request for a layer finds it ready. Two queries a layer, WARM_CONCURRENCY at
+# a time, pausing while tiles are busy: a trickle, not a burst.
+
+WARM = True
+WARM_CONCURRENCY = 2
+_warm_task: asyncio.Task | None = None
+
+
+def _schedule_warm() -> None:
+    global _warm_task
+    if not WARM or not append_store.is_configured():
+        return
+    if _warm_task is not None and not _warm_task.done():
+        return
+    try:
+        _warm_task = asyncio.get_running_loop().create_task(_warm())
+    except RuntimeError:
+        pass
+
+
+async def _warm() -> int:
+    by_table = _list_cache["by_table"] or {}
+    todo = [rec for rec in list(by_table.values())
+            if _cached_info(rec, _compact_of(rec)) is None]
+    sem = asyncio.Semaphore(WARM_CONCURRENCY)
+    done = 0
+
+    async def one(rec: dict) -> None:
+        nonlocal done
+        async with sem:
+            while _slots.locked():        # tiles first
+                await asyncio.sleep(0.5)
+            try:
+                await _compute_info(rec, _compact_of(rec))
+                done += 1
+            except Exception:  # noqa: BLE001: the request path will try again
+                logger.debug("geo-info warm: %s failed", rec.get("table"), exc_info=True)
+
+    t0 = time.monotonic()
+    await asyncio.gather(*(one(r) for r in todo))
+    if todo:
+        logger.info("geo-info warm: %d/%d layers in %.1fs", done, len(todo),
+                    time.monotonic() - t0)
+    return done
 
 
 @router.get("/{table}/geo-info")
@@ -341,36 +503,7 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
     ``credit``, ``owner``, ``open_twin``; see layer_licences)."""
     rec, compact = await _record(table, db)
     await release_connection(db)
-    hit = _info_cache.get(table)
-    if hit and time.monotonic() - hit[0] < INFO_TTL:
-        info = hit[1]
-    else:
-        ext = postgis_schema.qschema()
-        gt, bbox = None, None
-        pool = await append_store.get_readonly_pool()
-        async with pool.acquire() as conn:
-            async with conn.transaction(readonly=True):
-                await conn.execute(f"SET LOCAL statement_timeout = {TIMEOUT_MS}")
-                try:
-                    gt = await conn.fetchval(
-                        f"SELECT {ext}.GeometryType(geom) FROM {_source(rec)} "
-                        f"WHERE geom IS NOT NULL LIMIT 1")
-                except Exception:  # noqa: BLE001
-                    logger.warning("geo-info: geometry type of %s failed", table)
-        if rec["schema"] in ("idx", "public"):
-            try:
-                async with pool.acquire() as conn:
-                    box = await conn.fetchval(
-                        f"SELECT {ext}.ST_EstimatedExtent($1, $2, 'geom')::text",
-                        rec["schema"], rec["table"])
-                bbox = _parse_box(box)
-            except Exception:  # noqa: BLE001: no statistics yet
-                bbox = None
-        info = {"gt": gt, "bbox": bbox}
-        if gt is not None:
-            # No geometry type means no row has geom yet (a load still filling
-            # it) or the query failed: ask again next time rather than for 6 h.
-            _info_cache[table] = (time.monotonic(), info)
+    info = _cached_info(rec, compact) or await _compute_info(rec, compact)
     body = {
         **compact, **info,
         "props": _columns(rec),

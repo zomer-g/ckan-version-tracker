@@ -494,6 +494,10 @@ async def lifespan(app: FastAPI):
     from app.database import async_session
     from app.services import source_registry
     _spawn(source_registry.warm_cache(async_session))
+    # The map-layer list and every layer's geo-info, so a map's first request
+    # after a deploy does not wait seconds for them (app/api/geo_layers.py).
+    from app.api import geo_layers as _geo_layers
+    _spawn(_geo_layers.prime())
     from app.services import ocoi_db as _ocoi_db
     _spawn(_ocoi_db.revoke_private_from_console())
     from app.services import union_views
