@@ -14,11 +14,15 @@ allows third-party display, so every table in the layers catalogue
                 dataset (a pointer only; the GovMap layer itself stays
                 source-only, below)
 
-GovMap and Atlas layers, and OVER's tables built from them, record the source
-only (the user's decision, 2026-12-08): ``lic`` and ``lic_url`` are null, and
-``owner`` / ``credit`` name the publisher (else "GovMap"). No terms, rights or
-"all rights reserved" wording is recorded for them. Stored as the internal code
-``none`` (the column is NOT NULL) and served as null.
+Official government sources record the source only (the user's decisions,
+2026-12-08 for GovMap and Atlas, 2026-12-10 for every government source): any
+host under ``gov.il`` (data.gov.il, GovMap, Atlas, the CBS, nadlan, ministries'
+sites), and OVER's tables built from GovMap. ``lic`` and ``lic_url`` are null,
+and ``owner`` / ``credit`` name the publisher (else the site). No terms, rights,
+licence or "all rights reserved" wording is recorded for them; ``open_twin``
+still points to an open copy. Stored as the internal code ``none`` (the column
+is NOT NULL) and served as null. A local authority (``muni.il``) is not a
+government source.
 
 How a value is set, in order (``resolve``):
 
@@ -30,6 +34,8 @@ How a value is set, in order (``resolve``):
 3. The rules for OVER's built-in sources (``auto_licence``): data.gov.il (the
    dataset's own ``license_id``, else the site licence), GovMap and Atlas
    (source only, see above), the CBS, nadlan, OVER's own derived tables.
+   Every government source then becomes source-only (``auto_licence``), the
+   manifest's block included.
 4. ``unknown``. Better unknown than a guess.
 
 Where the terms were read (2026-12-08):
@@ -79,7 +85,8 @@ LICENCE_CODES: dict[str, str] = {
     "cc-by": "Creative Commons ייחוס", "cc-by-sa": "Creative Commons ייחוס-שיתוף זהה",
     "cc-by-nc": "Creative Commons ייחוס-שימוש לא מסחרי", "cc0": "Creative Commons Zero",
     "odbl": "Open Database License", "odc-by": "Open Data Commons Attribution",
-    "none": "מקור בלבד, בלי תנאים או זכויות (שכבות GovMap ואטלס). מוגש כ-null",
+    "none": "מקור בלבד, בלי תנאים או זכויות (מקורות ממשלתיים רשמיים: GovMap, אטלס, "
+            "data.gov.il, הלמ\"ס ואתרי gov.il). מוגש כ-null",
     "muni": "שכבה של רשות מקומית בלי רישיון מוצהר",
     "restricted": "תנאי האתר אוסרים במפורש הצגה מחדש, גירוד או \"תפירה מחודשת\"",
     "unknown": "לא נבדק",
@@ -259,9 +266,26 @@ def _host(url: str | None) -> str:
     return (urlparse(url or "").hostname or "").lower()
 
 
+def is_gov_host(host: str) -> bool:
+    """An official government site: ``gov.il`` and its subdomains."""
+    return host == "gov.il" or host.endswith(".gov.il")
+
+
 def auto_licence(rec: dict, *, manifest_licence: dict | None = None,
                  publisher: dict | None = None, digest: dict | None = None) -> dict:
-    """The computed values for one catalogue record (steps 2-4 of resolve)."""
+    """The computed values for one catalogue record (steps 2-4 of resolve).
+    A government source keeps its owner, credit and open twin, and drops any
+    licence code or terms link: source only."""
+    out = _auto_licence(rec, manifest_licence=manifest_licence,
+                        publisher=publisher, digest=digest)
+    if is_gov_host(_host(rec.get("source_url"))):
+        out.update(lic=SOURCE_ONLY, lic_url=None)
+        out["credit"] = out["credit"] or out["owner"]
+    return out
+
+
+def _auto_licence(rec: dict, *, manifest_licence: dict | None = None,
+                  publisher: dict | None = None, digest: dict | None = None) -> dict:
     out = _blank()
     url = rec.get("source_url") or ""
     host = _host(url)

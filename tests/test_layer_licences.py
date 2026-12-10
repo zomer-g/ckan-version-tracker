@@ -49,21 +49,23 @@ def test_data_gov_il_site_licence_and_declared_cc_by():
     rec = {"table": "append_universities_x", "source_type": "ckan",
            "source_url": "https://data.gov.il/he/datasets/israel_mapping_center/universities"}
     out = ll.auto_licence(rec, digest=DIGEST)
-    assert out["lic"] == "gov-open" and out["lic_url"] == ll.DGI_TERMS
+    # A government source: source only, whatever the dataset declares.
+    assert out["lic"] == ll.SOURCE_ONLY and out["lic_url"] is None
     assert out["owner"] == out["credit"] == "המרכז למיפוי ישראל"
 
     rec = {"table": "append_fast_lanes_x", "source_type": "ckan",
            "source_url": "https://data.gov.il/he/datasets/ministry_of_transport/fast_lanes"}
     out = ll.auto_licence(rec, digest=DIGEST)
-    assert out["lic"] == "cc-by" and "cc-by" in out["lic_url"]
+    assert out["lic"] == ll.SOURCE_ONLY and out["lic_url"] is None
     assert out["owner"] == "משרד התחבורה והבטיחות בדרכים"
+    assert ll.resolve(out, None)["lic"] is None
 
 
 def test_data_gov_il_without_a_digest_is_still_the_site_licence():
     rec = {"table": "append_x", "source_type": "scraper", "organization": "data.gov.il",
            "source_url": "https://data.gov.il/dataset/industrialareas"}
     out = ll.auto_licence(rec)
-    assert out["lic"] == "gov-open" and out["basis"] == "data.gov.il:site-licence"
+    assert out["lic"] == ll.SOURCE_ONLY and out["basis"] == "data.gov.il:site-licence"
 
 
 def test_ckan_licence_keeps_the_version():
@@ -126,10 +128,12 @@ def test_manifest_licence_wins_and_unknown_is_the_default():
 def test_cbs_nadlan_and_over_tables():
     cbs = {"table": "append_cbs_pub_file_x", "source_type": "scraper",
            "source_url": "https://www.cbs.gov.il/he/publications/x.zip"}
-    assert ll.auto_licence(cbs)["lic"] == "gov-open"
+    assert ll.auto_licence(cbs)["lic"] == ll.SOURCE_ONLY
+    assert ll.auto_licence(cbs)["lic_url"] is None
     assert ll.auto_licence(cbs)["credit"] == "הלשכה המרכזית לסטטיסטיקה"
     nad = {"table": "append_nadlan_x", "source_type": "scraper", "source_url": "https://www.nadlan.gov.il/?x"}
-    assert ll.auto_licence(nad)["lic"] == "restricted"
+    assert ll.auto_licence(nad)["lic"] == ll.SOURCE_ONLY
+    assert ll.auto_licence(nad)["lic_url"] is None and ll.auto_licence(nad)["credit"] == ll.MAPI
     assert ll.auto_licence({"table": "over_israel_boundary", "source_type": "over"})["lic"] == ll.SOURCE_ONLY
     assert ll.auto_licence({"table": "over_something", "source_type": "over"})["lic"] == "unknown"
 
@@ -241,3 +245,19 @@ def test_twin_lookup_is_fast_on_a_large_digest():
     for i in range(1400):
         ll.find_twin([f"מאגר מספר {i}"], f"משרד מספר {i % 100}", digest)
     assert time.perf_counter() - t0 < 0.5
+
+
+def test_government_sources_are_source_only_even_with_a_manifest_licence():
+    rec = {"table": "append_gsi_eq_x", "source_type": "scraper",
+           "source_url": "https://eq.gsi.gov.il/he/earthquake/lastEarthquakes.php"}
+    ml = {"lic": "restricted", "lic_url": "https://www.gov.il/he/terms", "owner": "המכון הגיאולוגי"}
+    out = ll.auto_licence(rec, manifest_licence=ml)
+    assert out["lic"] == ll.SOURCE_ONLY and out["lic_url"] is None
+    assert out["owner"] == out["credit"] == "המכון הגיאולוגי"
+    served = ll.resolve(out, None)
+    assert served["lic"] is None and served["lic_url"] is None
+    # A municipality is not a government source; a look-alike host neither.
+    assert not ll.is_gov_host("gisviewer.jerusalem.muni.il")
+    assert not ll.is_gov_host("notgov.il") and ll.is_gov_host("www.mavat.iplan.gov.il")
+    # An admin's manual override still wins.
+    assert ll.resolve(out, {"lic": "cc-by"})["lic"] == "cc-by"
