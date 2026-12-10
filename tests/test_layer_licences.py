@@ -191,3 +191,53 @@ def test_resolve_all_without_a_database(monkeypatch):
     monkeypatch.setattr(ll.append_store, "is_configured", lambda: False)
     out = asyncio.run(ll.resolve_all([gm(1, "x")]))
     assert out["govmap_1_aa_bb"]["lic"] is None and out["govmap_1_aa_bb"]["credit"] == "GovMap"
+
+
+def _find_twin_by_scan(titles, owner, digest):
+    """find_twin as it was before the index: every package, every time."""
+    if not digest or not owner:
+        return None
+    want = {ll.norm(t) for t in titles if len(ll.norm(t)) >= 4}
+    if not want:
+        return None
+    orgs = digest.get("orgs") or {}
+    hits = []
+    for name, p in (digest.get("packages") or {}).items():
+        if not ll.same_owner(orgs.get(p.get("org") or "", ""), owner):
+            continue
+        if ll.norm(p.get("title")) in want or any(ll.norm(r) in want for r in p.get("res") or []):
+            hits.append((name, p))
+    return hits[0] if len(hits) == 1 else None
+
+
+def test_indexed_twin_lookup_matches_the_full_scan():
+    import random
+    rnd = random.Random(5)
+    words = ["מקלטים", "ראדון", "קרקע", "גני ילדים", "תחנות (2024)", "שכבת חניונים",
+             "קווי חשמל", "בתי ספר", "x"]
+    orgs = {"o1": "משרד החקלאות וביטחון המזון", "o2": "משרד החקלאות",
+            "o3": "עיריית צפת", "o4": "המשרד להגנת הסביבה", "o5": ""}
+    pk = {}
+    for i in range(300):
+        pk[f"p{i}"] = {"org": rnd.choice(list(orgs) + [None, "missing"]),
+                       "title": rnd.choice(words + [None]),
+                       "res": rnd.sample(words, rnd.randint(0, 3))}
+    digest = {"orgs": orgs, "packages": pk}
+    owners = list(orgs.values()) + ["משרד", None, "עיריית מעלה אדומים"]
+    for _ in range(400):
+        titles = rnd.sample(words, rnd.randint(0, 2))
+        owner = rnd.choice(owners)
+        assert ll.find_twin(titles, owner, digest) == _find_twin_by_scan(titles, owner, digest)
+
+
+def test_twin_lookup_is_fast_on_a_large_digest():
+    import time
+    orgs = {f"o{i}": f"משרד מספר {i}" for i in range(100)}
+    pk = {f"p{i}": {"org": f"o{i % 100}", "title": f"מאגר מספר {i}",
+                    "res": [f"קובץ {i} א", f"קובץ {i} ב"]} for i in range(5000)}
+    digest = {"orgs": orgs, "packages": pk}
+    ll.find_twin(["מאגר מספר 1"], "משרד מספר 1", digest)          # builds the index
+    t0 = time.perf_counter()
+    for i in range(1400):
+        ll.find_twin([f"מאגר מספר {i}"], f"משרד מספר {i % 100}", digest)
+    assert time.perf_counter() - t0 < 0.5

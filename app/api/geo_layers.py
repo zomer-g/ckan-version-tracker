@@ -115,7 +115,7 @@ def min_zoom(rows: int | None) -> int:
 
 # ── the compact catalogue ───────────────────────────────────────────────────
 
-_list_cache: dict = {"t": 0.0, "gen": -1, "layers": None, "by_table": None}
+_list_cache: dict = {"t": 0.0, "gen": -1, "layers": None, "by_table": None, "by_id": None}
 _list_lock = asyncio.Lock()
 
 
@@ -224,7 +224,8 @@ async def _rebuild(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
         layers = [_compact(r, est, lics.get(r["table"])) for r in geo]
         layers.sort(key=lambda d: d["title"])
         by_table = {r["table"]: r for r in geo}
-        _list_cache.update(t=time.monotonic(), gen=gen, layers=layers, by_table=by_table)
+        _list_cache.update(t=time.monotonic(), gen=gen, layers=layers, by_table=by_table,
+                           by_id={d["id"]: d for d in layers})
         # A table that left the list takes its geo-info with it. The others
         # keep theirs: each entry carries the signature it was computed for
         # (_signature) and is recomputed only when that changed.
@@ -328,7 +329,7 @@ async def set_table_licence(table: str, body: LicenceOverride,
 
 def clear_caches() -> None:
     """Forget the layer list, every geo-info and every cached tile."""
-    _list_cache.update(t=0.0, gen=-1, layers=None, by_table=None)
+    _list_cache.update(t=0.0, gen=-1, layers=None, by_table=None, by_id=None)
     _info_cache.clear()
     _tiles.clear()
 
@@ -385,8 +386,7 @@ async def _record(table: str, db: AsyncSession) -> tuple[dict, dict]:
 
 
 def _compact_of(rec: dict) -> dict:
-    layers = _list_cache["layers"] or []
-    return next((d for d in layers if d["id"] == rec["table"]), None) or _compact(rec, {})
+    return (_list_cache.get("by_id") or {}).get(rec["table"]) or _compact(rec, {})
 
 
 def _signature(rec: dict, compact: dict) -> tuple:

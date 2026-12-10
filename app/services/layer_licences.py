@@ -202,22 +202,44 @@ def same_owner(a: str | None, b: str | None) -> bool:
 def find_twin(titles: list[str], owner: str | None, digest: dict | None) -> tuple[str, dict] | None:
     """(package name, entry) of the data.gov.il dataset with the layer's title
     (as the package title or a resource name) and the same owner, else None.
-    Both must hold: "מקלטים" alone matches every authority's shelters."""
+    Both must hold: "מקלטים" alone matches every authority's shelters.
+
+    Looked up in _twin_index (normalised title or resource name -> packages),
+    built once per digest: scanning every package with regexes for each of
+    ~1,400 GovMap layers held the event loop for seconds on every rebuild of
+    the map-layer list."""
     if not digest or not owner:
         return None
     want = {norm(t) for t in titles if len(norm(t)) >= 4}
     if not want:
         return None
-    orgs = digest.get("orgs") or {}
-    hits = []
-    for name, p in (digest.get("packages") or {}).items():
-        if not same_owner(orgs.get(p.get("org") or "", ""), owner):
-            continue
-        if norm(p.get("title")) in want or any(norm(r) in want for r in p.get("res") or []):
-            hits.append((name, p))
+    by_title, org_names = _twin_index(digest)
+    hits: dict[str, dict] = {}
+    for w in want:
+        for name, p in by_title.get(w, ()):
+            if name not in hits and same_owner(org_names.get(p.get("org") or "", ""), owner):
+                hits[name] = p
     if len(hits) != 1:      # none, or ambiguous: no twin rather than a guess
         return None
-    return hits[0]
+    return next(iter(hits.items()))
+
+
+_twin_cache: dict = {"digest": None, "index": None}
+
+
+def _twin_index(digest: dict) -> tuple[dict[str, list[tuple[str, dict]]], dict]:
+    """({norm(title or resource name): [(package name, entry)]}, orgs) for one
+    digest, cached until the digest object changes (load_digest replaces it)."""
+    if _twin_cache["digest"] is digest:
+        return _twin_cache["index"]
+    by_title: dict[str, list[tuple[str, dict]]] = {}
+    for name, p in (digest.get("packages") or {}).items():
+        keys = {norm(p.get("title"))} | {norm(r) for r in p.get("res") or []}
+        for k in keys:
+            by_title.setdefault(k, []).append((name, p))
+    index = (by_title, digest.get("orgs") or {})
+    _twin_cache.update(digest=digest, index=index)
+    return index
 
 
 # ── the rules ───────────────────────────────────────────────────────────────
