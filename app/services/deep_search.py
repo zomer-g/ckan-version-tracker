@@ -119,6 +119,52 @@ async def idx_text_search(table: str, columns: tuple[str, ...], search_in: tuple
     return [dict(r) for r in rows]
 
 
+_APPEND_TABLE_RE = re.compile(r"^append_[a-z0-9_]+$")
+
+# How long one name search may run. The page's column ceiling is 25s; a name
+# scan of the largest registry (~1M companies) measured 1.3s, so this is a
+# backstop for a bad day, not a budget anything is expected to use.
+APPEND_NAME_SEARCH_TIMEOUT = "12s"
+
+
+async def append_name_search(table: str, search_in: tuple[str, ...], q: str,
+                             limit: int) -> list[dict]:
+    """Rows of one archive table whose NAME columns contain ``q``.
+
+    Why not the ``query_dataset_rows`` tool: it ILIKEs every column cast to
+    text, then runs an exact ``count(*)`` and an unindexed ORDER BY over the
+    whole match set, so the companies register (~965k rows) cost two full scans
+    per query: 17-24s measured on 2026-12-10, a hair under the column's 25s
+    ceiling. It also held an app-DB connection for that whole time (the tool
+    reads TrackedDataset first), and three registries in flight meant three of
+    the app pool's ten connections parked behind an archive scan. The column
+    shows the name, so the name is what it searches: one LIMITed scan, no count,
+    nothing held on the app side. Measured 1.3s on the companies table.
+
+    The table and column names come from the registry and the catalog; the
+    search term is a BOUND parameter. Same safety argument as idx_text_search.
+    """
+    from app.services import append_store
+
+    if not _APPEND_TABLE_RE.match(table or ""):
+        raise SourceError(f"identifier rejected: {table!r}")
+    cols, _ = await append_store._columns_for(table, False)
+    present = [c for c in search_in if c in cols]
+    if not present:
+        raise SourceError(f"no searchable name column in {table}")
+    where = " OR ".join(f"{append_store._qi(c)} ILIKE $1" for c in present)
+    select_cols = ", ".join(append_store._qi(c) for c in cols)
+    sql = (f'SELECT {select_cols} FROM "public".{append_store._qi(table)} '
+           f"WHERE {where} LIMIT {int(limit)}")
+    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    try:
+        async with append_store.public_read(APPEND_NAME_SEARCH_TIMEOUT) as conn:
+            rows = await conn.fetch(sql, like)
+    except append_store.PublicReadBusy as e:
+        raise SourceError("מסד הנתונים עמוס כרגע — נסו שוב בעוד רגע") from e
+    return [dict(r) for r in rows]
+
+
 # ── token resolution ────────────────────────────────────────────────────────
 
 def resolve_token(source: Source) -> str | None:
@@ -164,6 +210,16 @@ def _local_caller(request, source: Source):
     mod = importlib.import_module(mod_path)
     user = _service_user()
 
+    def _log(**kw) -> None:
+        # Fire-and-forget: the usage row needs an app-DB connection, and when
+        # that pool is exhausted the insert waits up to its 30s pool timeout.
+        # Awaited here, that wait ran INSIDE the column's 25s ceiling, so a
+        # source that had already answered — odata at 11:10:04 on 2026-12-10,
+        # its HTTP reply logged in 0.3s — was reported "לא הספיק לענות בזמן"
+        # 25s later. Telemetry must never decide whether a column paints.
+        _spawn(log_usage(api_user_id=user.id, client_id=None,
+                         session_id=_USAGE_SESSION, result_bytes=None, **kw))
+
     async def call(tool: str, args: dict) -> dict:
         # The tool name always comes from the registry, never from the request.
         # This path bypasses app/mcp/auth.py entirely, and /data/mcp exposes
@@ -183,24 +239,33 @@ def _local_caller(request, source: Source):
         try:
             async with async_session() as db:
                 payload, count = await impl(request, db, user, args or {})
+            # current_server is still cleared here, so the task spawned by
+            # _log copies a context in which these rows are the gateway's.
         except Exception as e:  # noqa: BLE001
-            await log_usage(
-                api_user_id=user.id, client_id=None, session_id=_USAGE_SESSION,
-                tool_name=tool, request_params=args, result_count=None,
-                result_bytes=None, latency_ms=int((time.time() - started) * 1000),
-                status="error", error_message=str(e)[:1000])
+            _log(tool_name=tool, request_params=args, result_count=None,
+                 latency_ms=int((time.time() - started) * 1000),
+                 status="error", error_message=str(e)[:1000])
             raise
         else:
-            await log_usage(
-                api_user_id=user.id, client_id=None, session_id=_USAGE_SESSION,
-                tool_name=tool, request_params=args, result_count=count,
-                result_bytes=None, latency_ms=int((time.time() - started) * 1000),
-                status="ok", error_message=None)
+            _log(tool_name=tool, request_params=args, result_count=count,
+                 latency_ms=int((time.time() - started) * 1000),
+                 status="ok", error_message=None)
         finally:
             current_server.reset(server_token)
         return payload if isinstance(payload, dict) else {}
 
     return call
+
+
+# Strong references to in-flight background writes: the event loop keeps only a
+# weak one, so an unreferenced task can be collected before it runs.
+_BACKGROUND: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> None:
+    task = asyncio.ensure_future(coro)
+    _BACKGROUND.add(task)
+    task.add_done_callback(_BACKGROUND.discard)
 
 
 # ── remote transport ────────────────────────────────────────────────────────

@@ -206,7 +206,63 @@ def _ddl() -> list[str]:
     ]
 
 
-_trgm: dict = {"ok": None}
+_trgm: dict = {"ok": None, "running": False}
+
+TRGM_INDEX = "over_engagements_search_trgm"
+# Building the index over ~4M rows (5.5 GB) takes many minutes. It used to be
+# a plain CREATE INDEX inside ensure_tables, on a pool whose command_timeout is
+# 180s: on a table this size it was cancelled every time, the except below it
+# logged "no pg_trgm" (wrong: pg_trgm is installed), and every search fell back
+# to a sequential scan — 13-24s per query on 2026-12-10, at the edge of the
+# שאלות לעם column's 25s ceiling. Now: CONCURRENTLY (no write lock against the
+# loader), with its own long ceiling, in the background.
+TRGM_BUILD_TIMEOUT_S = 3 * 3600
+
+
+async def ensure_search_index() -> None:
+    """Build the trigram index if it is missing or INVALID. Never raises.
+
+    Substring search over ~4M rows needs it. It is an EXPRESSION index over
+    SEARCH_EXPR rather than a stored text column: the column would add ~280
+    bytes to every row (~1.2 GB) to say what the row already says. Without it
+    search still works, by sequential scan.
+
+    Idempotent and cheap when the index is there (one catalog read), so it runs
+    at boot on the scheduler leader and after every load.
+    """
+    if _trgm["running"] or not append_store.is_configured():
+        return
+    _trgm["running"] = True
+    try:
+        pool = await append_store.get_pool()
+        async with pool.acquire() as conn:
+            if await conn.fetchval("SELECT to_regclass($1)", f"public.{ROWS_TABLE}") is None:
+                return
+            valid = await conn.fetchval(
+                "SELECT x.indisvalid FROM pg_index x WHERE x.indexrelid = to_regclass($1)",
+                f"public.{TRGM_INDEX}")
+            if valid:
+                _trgm["ok"] = True
+                return
+            if valid is False:
+                # An interrupted CONCURRENTLY build leaves an INVALID index that
+                # IF NOT EXISTS would keep, and the planner never uses.
+                await conn.execute(f"DROP INDEX CONCURRENTLY IF EXISTS public.{_qi(TRGM_INDEX)}",
+                                   timeout=TRGM_BUILD_TIMEOUT_S)
+            started = time.monotonic()
+            logger.info("engagements: building %s (CONCURRENTLY)", TRGM_INDEX)
+            await conn.execute(
+                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_qi(TRGM_INDEX)} "
+                f"ON public.{_qi(ROWS_TABLE)} USING gin (({SEARCH_EXPR}) gin_trgm_ops)",
+                timeout=TRGM_BUILD_TIMEOUT_S)
+            _trgm["ok"] = True
+            logger.info("engagements: %s built in %.0fs", TRGM_INDEX, time.monotonic() - started)
+    except Exception:  # noqa: BLE001 — search still works without it, by seq scan
+        _trgm["ok"] = False
+        logger.warning("engagements: could not build %s; search runs by sequential scan",
+                       TRGM_INDEX, exc_info=True)
+    finally:
+        _trgm["running"] = False
 
 
 async def ensure_tables() -> None:
@@ -214,19 +270,6 @@ async def ensure_tables() -> None:
     async with pool.acquire() as conn:
         for stmt in _ddl():
             await conn.execute(stmt)
-        # Substring search over ~4M rows needs a trigram index. It is an
-        # EXPRESSION index over SEARCH_EXPR rather than a stored text column:
-        # the column would add ~280 bytes to every row (~1.2 GB) to say what
-        # the row already says. pg_trgm is optional: without it search still
-        # works, by sequential scan.
-        try:
-            await conn.execute(
-                f"CREATE INDEX IF NOT EXISTS over_engagements_search_trgm "
-                f"ON public.{_qi(ROWS_TABLE)} USING gin (({SEARCH_EXPR}) gin_trgm_ops)")
-            _trgm["ok"] = True
-        except Exception:  # noqa: BLE001 — extension not installed / not ours to install
-            _trgm["ok"] = False
-            logger.info("engagements: no pg_trgm; search runs without a trigram index")
         from app.services.index_mirror import _readonly_role
         role = _readonly_role()
         if role:

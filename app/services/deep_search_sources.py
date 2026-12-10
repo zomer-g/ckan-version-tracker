@@ -547,6 +547,37 @@ def _corporate_row(row: dict, spec: dict, page_url: str | None) -> Card | None:
     )
 
 
+# dataset_id -> archive table. A registry's table changes only when its layout
+# does, so it is read once per process (an hour at most) instead of holding an
+# app-DB connection on every search.
+_CORPORATE_TABLES: dict[str, tuple[float, str]] = {}
+_CORPORATE_TABLE_TTL_S = 3600.0
+
+
+async def _corporate_table(dataset_id: str) -> str:
+    import time
+    import uuid
+
+    from sqlalchemy import select
+
+    from app.database import async_session
+    from app.models.tracked_dataset import TrackedDataset
+    from app.services import append_tables
+
+    hit = _CORPORATE_TABLES.get(dataset_id)
+    if hit and time.monotonic() - hit[0] < _CORPORATE_TABLE_TTL_S:
+        return hit[1]
+    async with async_session() as db:
+        d = (await db.execute(select(TrackedDataset).where(
+            TrackedDataset.id == uuid.UUID(dataset_id)))).scalar_one_or_none()
+        if d is None:
+            raise ValueError("מאגר לא נמצא")
+        tables = await append_tables.resolve_tables(d, db)
+    table = tables[0]["table"]
+    _CORPORATE_TABLES[dataset_id] = (time.monotonic(), table)
+    return table
+
+
 async def _run_corporate(call, q: str, limit: int, filters: dict) -> dict:
     """Query the three corporate registries and merge them into one column.
 
@@ -562,11 +593,17 @@ async def _run_corporate(call, q: str, limit: int, filters: dict) -> dict:
         specs = list(CORPORATE_REGISTRIES)
     per = max(3, -(-limit // len(specs)))
 
+    from app.config import settings
+    from app.services.deep_search import append_name_search
+
+    base = (settings.app_base_url or "https://www.over.org.il").rstrip("/")
+
     async def one(spec: dict) -> list[Card]:
-        payload = await call("query_dataset_rows",
-                             {"dataset_id": spec["dataset_id"], "q": q, "limit": per})
-        rows = payload.get("rows") or []
-        page_url = payload.get("page_url")
+        # Not the query_dataset_rows tool: see append_name_search for the
+        # measurements (17-24s and an app-DB connection held, against 1.3s).
+        table = await _corporate_table(spec["dataset_id"])
+        rows = await append_name_search(table, spec["name"], q, per)
+        page_url = f"{base}/versions/{spec['dataset_id']}"
         out = []
         for r in rows[:per]:
             try:

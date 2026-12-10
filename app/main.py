@@ -412,6 +412,12 @@ async def _start_writers() -> None:
     # synced yet). Non-blocking so it never delays boot. See mmm_activate.py.
     from app.services import mmm_activate
     _spawn(mmm_activate.activate_mmm_archive_if_needed())
+    # The engagements search's trigram index: missing in production until
+    # 2026-12-10 (its in-line build always ran past the pool's 180s timeout),
+    # so every שאלות לעם / engagements search was a 4M-row scan. CONCURRENTLY,
+    # in the background, one catalog read once it exists.
+    from app.services import engagements
+    _spawn(engagements.ensure_search_index())
     # Row validity: pass tables left by a process that died mid-load
     # (append_store.PassTracker). NOT "everything, since nothing is mid-load at
     # boot": during a deploy the old container still is (2026-10-31), so the
