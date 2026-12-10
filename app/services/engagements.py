@@ -209,13 +209,15 @@ def _ddl() -> list[str]:
 _trgm: dict = {"ok": None, "running": False}
 
 TRGM_INDEX = "over_engagements_search_trgm"
-# Building the index over ~4M rows (5.5 GB) takes many minutes. It used to be
-# a plain CREATE INDEX inside ensure_tables, on a pool whose command_timeout is
-# 180s: on a table this size it was cancelled every time, the except below it
-# logged "no pg_trgm" (wrong: pg_trgm is installed), and every search fell back
-# to a sequential scan — 13-24s per query on 2026-12-10, at the edge of the
-# שאלות לעם column's 25s ceiling. Now: CONCURRENTLY (no write lock against the
-# loader), with its own long ceiling, in the background.
+# This index did not exist in production until 2026-12-10. It used to be built
+# in-line in ensure_tables with an UNQUALIFIED gin_trgm_ops, but pg_trgm is
+# installed in the ``ocal`` schema, off this role's search_path, so every
+# attempt failed at once with "operator class does not exist"; the except then
+# logged "no pg_trgm" (wrong: it is installed) and every search fell back to a
+# sequential scan of ~4M rows, 10-24s per query. Even qualified, an in-line
+# build would run into the pool's 180s command_timeout on a table this size.
+# Now: the schema is looked up, the build is CONCURRENTLY (no write lock against
+# the loader), with its own long ceiling, in the background.
 TRGM_BUILD_TIMEOUT_S = 3 * 3600
 
 
@@ -249,11 +251,20 @@ async def ensure_search_index() -> None:
                 # IF NOT EXISTS would keep, and the planner never uses.
                 await conn.execute(f"DROP INDEX CONCURRENTLY IF EXISTS public.{_qi(TRGM_INDEX)}",
                                    timeout=TRGM_BUILD_TIMEOUT_S)
+            # pg_trgm lives in its own schema (``ocal`` on production), which
+            # is not on this role's search_path: an unqualified gin_trgm_ops is
+            # "operator class does not exist" (2026-12-10, the first boot of
+            # the background build). Qualify it, as geo_names does.
+            sch = await conn.fetchval(
+                "SELECT extnamespace::regnamespace::text FROM pg_extension "
+                "WHERE extname = 'pg_trgm'")
+            if not sch:
+                raise RuntimeError("pg_trgm is not installed")
             started = time.monotonic()
             logger.info("engagements: building %s (CONCURRENTLY)", TRGM_INDEX)
             await conn.execute(
                 f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_qi(TRGM_INDEX)} "
-                f"ON public.{_qi(ROWS_TABLE)} USING gin (({SEARCH_EXPR}) gin_trgm_ops)",
+                f"ON public.{_qi(ROWS_TABLE)} USING gin (({SEARCH_EXPR}) {sch}.gin_trgm_ops)",
                 timeout=TRGM_BUILD_TIMEOUT_S)
             _trgm["ok"] = True
             logger.info("engagements: %s built in %.0fs", TRGM_INDEX, time.monotonic() - started)

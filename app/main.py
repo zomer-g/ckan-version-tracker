@@ -413,7 +413,7 @@ async def _start_writers() -> None:
     from app.services import mmm_activate
     _spawn(mmm_activate.activate_mmm_archive_if_needed())
     # The engagements search's trigram index: missing in production until
-    # 2026-12-10 (its in-line build always ran past the pool's 180s timeout),
+    # 2026-12-10 (its in-line build named an opclass off the search_path),
     # so every שאלות לעם / engagements search was a 4M-row scan. CONCURRENTLY,
     # in the background, one catalog read once it exists.
     from app.services import engagements

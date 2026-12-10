@@ -147,8 +147,11 @@ def test_engagements_trigram_index_is_built_concurrently_with_a_long_ceiling():
     src = inspect.getsource(engagements.ensure_search_index)
     assert "CREATE INDEX CONCURRENTLY" in src and "timeout=TRGM_BUILD_TIMEOUT_S" in src
     assert engagements.TRGM_BUILD_TIMEOUT_S >= 3600
-    # Not in ensure_tables any more: there it ran into the pool's 180s
-    # command_timeout on every call and silently fell back to a seq scan.
+    # pg_trgm lives in its own schema in production (``ocal``); an unqualified
+    # opclass failed every build with "operator class does not exist".
+    assert "{sch}.gin_trgm_ops" in src and "extnamespace" in src
+    # Not in ensure_tables any more: an in-line build on 4M rows would also run
+    # into the pool's 180s command_timeout.
     assert "gin_trgm_ops" not in inspect.getsource(engagements.ensure_tables)
     import app.main
     assert "ensure_search_index" in inspect.getsource(app.main._start_writers)
