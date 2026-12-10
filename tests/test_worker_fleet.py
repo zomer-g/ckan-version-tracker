@@ -38,6 +38,7 @@ from app.models.tag import Tag, dataset_tags  # noqa: E402
 from app.models.tracked_dataset import TrackedDataset  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.models.version_index import VersionIndex  # noqa: E402
+from app.models.worker_engine_gap import WorkerEngineGap
 from app.models.worker_node import WorkerNode  # noqa: E402
 from app.rate_limit import limiter  # noqa: E402
 from app.services.worker_fleet import (  # noqa: E402
@@ -47,7 +48,7 @@ from app.services.worker_fleet import (  # noqa: E402
 _TABLES = [
     Organization.__table__, User.__table__, TrackedDataset.__table__,
     Tag.__table__, dataset_tags, ScrapeTask.__table__, SourceLimit.__table__,
-    WorkerNode.__table__,
+    WorkerNode.__table__, WorkerEngineGap.__table__,
     # Dispatch builds its response from the dataset's version history.
     VersionIndex.__table__,
 ]

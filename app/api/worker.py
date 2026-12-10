@@ -37,6 +37,7 @@ from app.services.odata_client import odata_client
 from app.services import storage_client as storage
 from app.services.storage_client import storage_client
 from app.services.version_detector import compute_new_rows
+from app.services.engine_gaps import gaps_for, requeue_for_missing_engine
 from app.services.worker_version import (
     get_required_worker_sha,
     get_required_engine_hash,
@@ -694,10 +695,13 @@ async def poll_for_task(
         # Sources already at their worker cap are excluded from the query rather
         # than claimed-then-refused, so a cap never interrupts work in flight.
         blocked = await saturated_sources(db)
+        # Plus the sources this build has already said it cannot run (see
+        # app/services/engine_gaps.py): their tasks wait for another worker.
+        excluded = set(blocked.keys()) | await gaps_for(db, worker_version)
         result = await db.execute(
             # blocked wins over wanted: a worker asking for a capped source
             # still gets nothing from it (see next_pending_task_q).
-            next_pending_task_q(blocked.keys(), wanted_sources)
+            next_pending_task_q(excluded, wanted_sources)
             # CRITICAL with multiple workers: the claim must be atomic.
             # Without a row lock, two workers polling in the same instant
             # both SELECT the same pending task, both flip it to 'running',
@@ -4064,6 +4068,29 @@ async def report_failure(
     if task.status == "completed":
         logger.info("Ignoring failure report for completed task %s: %s", task_id, body.error)
         return {"status": "completed", "ignored": True}
+
+    # A worker on an old build with no engine for this source: not a failure
+    # of the dataset. Hand the task back for a worker that has the engine, and
+    # keep this build away from the source (app/services/engine_gaps.py).
+    kind = await requeue_for_missing_engine(
+        db, task,
+        worker_version=(request.headers.get("x-worker-version") or "").strip(),
+        worker_id=(request.headers.get("x-worker-id") or "").strip()[:64],
+        error=body.error,
+    )
+    if kind is not None:
+        from app.services.activity_log import log_event
+        ds_row = (await db.execute(
+            select(TrackedDataset).where(TrackedDataset.id == task.tracked_dataset_id)
+        )).scalar_one_or_none()
+        await log_event(
+            event="requeued", dataset=ds_row,
+            dataset_id=str(task.tracked_dataset_id),
+            status="info", actor="worker",
+            message="המשימה הוחזרה לתור: ל-worker שקיבל אותה אין מנוע למקור",
+            detail=body.error,
+        )
+        return {"status": "requeued", "source": kind}
 
     task.status = "failed"
     task.phase = body.phase
