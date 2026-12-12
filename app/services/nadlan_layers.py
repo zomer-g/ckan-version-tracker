@@ -236,7 +236,16 @@ _BY_ID = {c["id"]: c for c in registry()}
 
 
 def cube(cube_id: str) -> dict | None:
+    """A hand-picked cube. The register cubes are found by ``find_cube``."""
     return _BY_ID.get(cube_id)
+
+
+async def find_cube(cube_id: str) -> dict | None:
+    """Any cube: the hand-picked registry, then the גוש/חלקה registers
+    (``nadlan_registers``), which are discovered from the data and so are not
+    in the static registry. The API and the MCP both validate through this."""
+    from app.services import nadlan_registers
+    return cube(cube_id) or await nadlan_registers.find_cube(cube_id)
 
 
 # ── finding the tables ──
@@ -342,7 +351,10 @@ async def _crosswalked(c: dict, geo: dict | None = None) -> list[tuple[str, dict
 
 
 async def catalog() -> list[dict]:
-    """The registry plus whether each cube can be answered here."""
+    """The registry plus whether each cube can be answered here, then one cube
+    per גוש/חלקה register (``nadlan_registers``) — every flagged dataset the
+    registry does not already cover."""
+    from app.services import nadlan_registers
     idx = await _geo_tables()
     crime = await crime_tables()
     out = []
@@ -356,6 +368,9 @@ async def catalog() -> list[dict]:
                          or bool(await _crosswalked(c, idx)))
         out.append({k: v for k, v in c.items() if k != "datasets"}
                    | {"available": available})
+    for c in await nadlan_registers.cubes():
+        out.append({k: v for k, v in c.items() if k not in ("datasets", "register")}
+                   | {"available": True})
     return out
 
 
@@ -832,7 +847,10 @@ async def crime_cube(parcel: dict, year: str | None = None) -> dict:
 async def parcel_catalog(parcel: dict) -> list[dict]:
     """The cube catalog for ONE parcel, each cube carrying how many features it
     would return (``hits``). One UNION of GiST probes; nothing else is read."""
-    cat, hits = await asyncio.gather(catalog(), probe(parcel))
+    from app.services import nadlan_registers
+    cat, hits, reg = await asyncio.gather(catalog(), probe(parcel),
+                                          nadlan_registers.probe(parcel))
+    hits = {**hits, **reg}
     # Every probed table answers a row even at zero (an aggregate without
     # GROUP BY), so a missing key means "not counted", never "none there".
     for c in cat:
@@ -843,14 +861,17 @@ async def parcel_catalog(parcel: dict) -> list[dict]:
 async def parcel_cube(cube_id: str, parcel: dict, year: str | None = None) -> dict | None:
     """One cube for one parcel: ``{cube, parcel_key, ...body}``, or None when
     ``cube_id`` is not a cube."""
-    c = cube(cube_id)
+    from app.services import nadlan_registers
+    c = await find_cube(cube_id)
     if not c:
         return None
-    if c["grain"] == "stat_area":
+    if c.get("register"):
+        body = await nadlan_registers.register_cube(c, parcel)
+    elif c["grain"] == "stat_area":
         body = await crime_cube(parcel, year)
     elif c["grain"] == "gush_helka":
         body = await tenders_cube(parcel)
     else:
         body = await spatial_cube(c, parcel)
-    meta = {k: v for k, v in c.items() if k != "datasets"}
+    meta = {k: v for k, v in c.items() if k not in ("datasets", "register")}
     return {"cube": meta, "parcel_key": parcel["parcel_key"], **body}

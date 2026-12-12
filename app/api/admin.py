@@ -3944,6 +3944,55 @@ async def nadlan_layer_links_state(request: Request, user: User = Depends(get_ad
             "table_bytes": sizes}
 
 
+async def _run_registers_bg(only_missing: bool) -> None:
+    from app.services import nadlan_registers
+    try:
+        res = await nadlan_registers.build(only_missing=only_missing)
+        logger.info("registers build (admin) done: %s", res)
+    except Exception:  # noqa: BLE001
+        logger.exception("registers build (admin) crashed")
+
+
+@router.post("/nadlan/registers/build")
+@limiter.limit("5/minute")
+async def nadlan_registers_build(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    only_missing: bool = False,
+    user: User = Depends(get_admin_user),
+):
+    """Re-link every גוש/חלקה register to the parcels it names
+    (``app.services.nadlan_registers``). Runs nightly after the field-flags
+    recompute; this runs it now. ``only_missing`` links just the tables not
+    linked yet. Progress: GET /api/admin/nadlan/registers/state."""
+    from app.services import append_store as _as
+    from app.services import nadlan_registers
+    if not _as.is_configured():
+        raise HTTPException(status_code=409, detail="Append DB is not configured")
+    if nadlan_registers.is_building():
+        raise HTTPException(status_code=409, detail="the registers are already building")
+    background_tasks.add_task(_run_registers_bg, only_missing)
+    logger.info("registers build started by %s (only_missing=%s)", user.email, only_missing)
+    return {"status": "started",
+            "message": "Building in the background; poll GET /api/admin/nadlan/registers/state."}
+
+
+@router.get("/nadlan/registers/state")
+@limiter.limit("30/minute")
+async def nadlan_registers_state(request: Request, user: User = Depends(get_admin_user)):
+    """Per source table: which columns were read as גוש/חלקה, rows linked,
+    status (ok / too_large / no_columns / failed)."""
+    from app.services import append_store as _as
+    from app.services import nadlan_registers
+    if not _as.is_configured():
+        raise HTTPException(status_code=409, detail="Append DB is not configured")
+    try:
+        tables = await nadlan_registers.state()
+    except Exception:  # noqa: BLE001 — not built yet
+        tables = []
+    return {"building": nadlan_registers.is_building(), "tables": tables}
+
+
 async def _run_harvest_bg(phase: str, per_col_cap: int):
     from app.services import settlement_harvest
     try:

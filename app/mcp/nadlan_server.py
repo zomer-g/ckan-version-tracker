@@ -227,7 +227,10 @@ TOOLS += [
         "description": (
             "כל קוביות המידע (שכבות GIS ומאגרים) שאפשר לפתוח לחלקה: תב\"ע, "
             "מגרשים, מכרזי רמ\"י, נתוני פשיעה, מקלטים, רעש ועוד — עם קבוצה, "
-            "כותרת, אופן הקישור לחלקה (grain) והאם הקובייה זמינה בשרת הזה."
+            "כותרת, אופן הקישור לחלקה (grain) והאם הקובייה זמינה בשרת הזה. "
+            "בקבוצה 'רשומות לפי גוש/חלקה' (מזהים reg_…) — כל מאגר באתר שמציין "
+            "גוש וחלקה: החלטות ועדות השגות, פסקי דין של המפקחים על רישום "
+            "מקרקעין, שמאות מכריעה, תיקי רישוי ועוד, מותאמים לפי המספרים."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -247,7 +250,8 @@ TOOLS += [
             "קובייה אחת לחלקה אחת: הפריטים של שכבת ה-GIS שבתוכם (או סביבם) "
             "נמצאת החלקה, עם כל העמודות שפורסמו וכותרות בעברית; לקוביית "
             "הפשיעה — האזור הסטטיסטי מול היישוב והארץ לכל 1,000 תושבים; "
-            "למכרזי רמ\"י — המתחמים ששווקו על החלקה. cube_id מתוך layer_catalog."
+            "למכרזי רמ\"י — המתחמים ששווקו על החלקה; לקוביית reg_… — רשומות "
+            "המאגר שמציינות את הגוש והחלקה. cube_id מתוך layer_catalog."
         ),
         "inputSchema": {"type": "object",
                         "properties": {**_GH,
@@ -489,7 +493,7 @@ async def _tool_parcel_layers(request, db, user, a) -> tuple[dict, int]:
 
 async def _tool_parcel_layer(request, db, user, a) -> tuple[dict, int]:
     cube_id = str(a.get("cube_id") or "").strip()
-    if not nadlan_layers.cube(cube_id):
+    if not await nadlan_layers.find_cube(cube_id):
         raise ValueError(f"קובייה לא מוכרת: {cube_id!r} — ראו layer_catalog")
     year = str(a["year"]).strip() if a.get("year") is not None else None
     if year is not None and not (len(year) == 4 and year.isdigit()):

@@ -255,7 +255,7 @@ async def nadlan_parcel_layer(
     lookup, because there are dozens of cubes and a lookup returns up to 200
     parcels."""
     await _require_ready()
-    if not nadlan_layers.cube(cube_id):
+    if not await nadlan_layers.find_cube(cube_id):
         raise HTTPException(status_code=404, detail="קובייה לא מוכרת")
     parcel = await _parcel_or_404(gush, helka, suffix)
     body = await nadlan_layers.parcel_cube(cube_id, parcel, year)
