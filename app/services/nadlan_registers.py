@@ -121,9 +121,9 @@ def _rank(c: str) -> tuple:
 
 
 _ORDINALS = (
-    (1, re.compile(r"ראשון|ראשונה|first|(^|[^0-9])1$")),
-    (2, re.compile(r"שני|שניה|שנייה|second|(^|[^0-9])2$")),
-    (3, re.compile(r"שלישי|שלישית|third|(^|[^0-9])3$")),
+    (1, re.compile(r"ראשון|ראשונה|first|rishon|(^|[^0-9])1$")),
+    (2, re.compile(r"שני|שניה|שנייה|second|sheni|shni|(^|[^0-9])2$")),
+    (3, re.compile(r"שלישי|שלישית|third|shlishi|(^|[^0-9])3$")),
 )
 
 
