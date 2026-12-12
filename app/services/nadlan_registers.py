@@ -1,0 +1,626 @@
+"""נדל"ן לעם — every גוש/חלקה register on the site, reached from a parcel.
+
+The cubes in ``nadlan_layers`` are a hand-picked list: a GovMap layer joins it
+when someone writes its dataset id into the registry. That left most of what
+the site holds about a piece of ground out of reach. 88 datasets carry the
+גוש/חלקה flag (``field_flags.has_parcel``, computed from column names) — the
+appraisal-appeals decisions, the land-registry supervisors' verdicts, the
+decisive-appraiser register, Jerusalem's building-licensing files, tree-felling
+licences, cadastre notices — and about fifteen of them had a cube.
+
+This module closes that gap without a list. Every flagged dataset whose table
+names its גוש and חלקה in columns becomes a cube of its own, matched by the
+cadastral NUMBERS (not by location: most of these registers have no geometry
+at all). A dataset the hand-picked registry already covers is left to it, so a
+layer is never listed twice.
+
+How a parcel reaches the rows, cheaply:
+
+    over_re_register_links   (dataset_id, tbl, row_hash, gush, helka)
+                             one row per (source row, parcel) it names;
+                             btree on (gush, helka)
+    over_re_register_tables  one row per source table: which columns were read
+                             as גוש / חלקה, how many rows linked, when
+
+A lookup is one index probe on the links table for all registers at once; the
+source rows themselves are fetched by their row hash only when a cube is
+opened. Nothing is copied from the source but the hash and the two numbers.
+
+The links are rebuilt nightly, after the field-flags recompute that decides
+which datasets qualify, and once after boot for any table not yet built. Each
+table is rebuilt inside one transaction (DELETE its links, INSERT the new ones),
+so a reader sees either the old links or the new, never half.
+
+Reading the numbers, in SQL, from whatever the source wrote:
+
+* גוש — the first number in the value ("6638", "6638.0", "6638-1", "גוש 6638").
+* חלקה — every number in the value, so a list ("12,13,14") links each parcel;
+  a ``.0`` float tail is dropped first so "12.0" is 12, not 12 and 0.
+* a from/to pair (``FromHelka`` … ``ToHelka``, מחלקה … עד חלקה) links the whole
+  range when it is short (``MAX_RANGE``), its two ends otherwise.
+* one combined column ("6638/12", "גוש 6638 חלקה 12") — its first number is the
+  גוש and the rest are חלקות.
+* a row with a גוש and no חלקה links to the whole block (``helka`` NULL), and is
+  shown as a block-level match.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+
+from app.services import append_store
+from app.services.append_store import _qi
+
+logger = logging.getLogger(__name__)
+
+LINKS_TABLE = "over_re_register_links"
+TABLES_TABLE = "over_re_register_tables"
+ALL_TABLES = (LINKS_TABLE, TABLES_TABLE)
+
+CUBE_PREFIX = "reg_"
+GROUP = "רשומות לפי גוש/חלקה"
+
+#: Rows per register a cube returns.
+MAX_FEATURES = 25
+#: A from/to חלקה pair wider than this links its two ends only.
+MAX_RANGE = 300
+#: חלקות read out of one list-valued cell, at most.
+MAX_LIST = 200
+#: A source table larger than this (by the planner's estimate) is not linked.
+#: The largest register today is סוג בעלות בטאבו (~2.9M rows, ~2.9M links); the
+#: cap is a guard against a future table that would swamp the links table.
+MAX_TABLE_ROWS = 4_000_000
+#: A table's rebuild may take this long.
+BUILD_TIMEOUT = "15min"
+
+#: Datasets with a dedicated surface in נדל"ן לעם already — the deals register
+#: (the envelope's deals block), the רמ"י tenders (their own cube and API), and
+#: the parcel layer that IS the spine. Listing them again as registers would
+#: show the same rows twice. The hand-picked spatial cubes are excluded on top
+#: of these, from their registry (``covered_datasets``).
+DEDICATED: frozenset[str] = frozenset({
+    "fd06f5ae-8a4f-4120-b275-8a514ad23499",   # עסקאות נדל"ן — רשות המסים
+    "9fc5bcdc-1a98-4b66-9c08-1965005216e7",   # מכרזי רמ"י — גושים וחלקות
+    "22ec18eb-deda-41b9-85c8-431d85152e9b",   # מכרזי רמ"י — מתחמים
+    "b252fc31-29cb-4a17-ac2e-2f22f8fa0878",   # מכרזי רמ"י (קוביית המכרזים)
+    "ff3176b1-aafc-49c2-976d-ba25571e3564",   # חלקות shape — the spine
+})
+
+
+# ── which columns hold the numbers ──
+def _norm(col: str) -> str:
+    """A column name compared for its meaning: lower-case, without the
+    gov.il collectors' ``Data.`` prefix."""
+    c = col.strip().lower()
+    return c[5:] if c.startswith("data.") else c
+
+
+_GUSH = re.compile(r"gush|block|גוש")
+_HELKA = re.compile(r"helka|chelka|parcel|plot|חלקה|חלקות")
+# A column that mentions a גוש or a חלקה but does not hold its NUMBER: a name,
+# an area, a sub-block or suffix, a status, a count, an id, a text rendering.
+_NOT_A_NUMBER = re.compile(
+    r"name|שם|desc|status|type|סוג|area|שטח|forest|יער|sub|תת|suffi|count|"
+    r"(^|_)n_|_nu$|show|_dis$|txt|text|key|match|link|taba|unique|lottery|"
+    r"(^|[^a-z])id$|_id(_|$)|מספר זהות|יערני|אבו גוש|גוש עציון|גוש חלב|מחלקת|המחלקה")
+_FROM = re.compile(r"from|^מ\s*חלק|^מחלקה$|^מ-")
+_TO = re.compile(r"(^|[^a-z])to($|[^a-z])|^to_?(helka|chelka|parcel|plot|gush|block)|עד")
+
+
+def _rank(c: str) -> tuple:
+    """Prefer the plainest name: ``gush`` over ``gush_num_s``."""
+    n = _norm(c)
+    plain = n in {"gush", "block", "גוש", "מספר גוש", "gush_num", "gushnum",
+                  "block_number", "blocknumber", "block_no", "helka", "chelka",
+                  "parcel", "plot", "חלקה", "מספר חלקה", "parcel_number",
+                  "parcelnumber", "helka_num"}
+    return (0 if plain else 1, len(n), n)
+
+
+def detect_columns(columns: list[str]) -> dict | None:
+    """Which columns of a table carry its גוש and חלקה, or None when it has
+    no usable גוש.
+
+    Returns ``{"gush", "helka", "helka_to", "combined"}`` (each a column name
+    or None). ``combined`` is used when there is no separate גוש column, or no
+    separate חלקה column beside it."""
+    gush, helka, combined = [], [], []
+    for c in columns:
+        n = _norm(c)
+        if _NOT_A_NUMBER.search(n):
+            continue
+        g, h = bool(_GUSH.search(n)), bool(_HELKA.search(n))
+        if g and h:
+            combined.append(c)
+        elif g:
+            if _TO.search(n):
+                continue          # a גוש range's end — the start is enough
+            gush.append(c)
+        elif h:
+            helka.append(c)
+    if not gush:
+        if combined:
+            return {"gush": None, "helka": None, "helka_to": None,
+                    "combined": sorted(combined, key=_rank)[0]}
+        return None
+    froms = [c for c in helka if _FROM.search(_norm(c))]
+    tos = [c for c in helka if _TO.search(_norm(c))]
+    plain = [c for c in helka if c not in froms and c not in tos]
+    helka_col = helka_to = None
+    if plain:
+        helka_col = sorted(plain, key=_rank)[0]
+    elif froms:
+        helka_col = sorted(froms, key=_rank)[0]
+        if tos:
+            helka_to = sorted(tos, key=_rank)[0]
+    elif tos:
+        helka_col = sorted(tos, key=_rank)[0]
+    if helka_col is None and combined:
+        # The חלקה lives only in a combined column (GUSH_NO next to GUSHHELKA
+        # "30044/12"): read that one, whose first number is the גוש anyway.
+        return {"gush": None, "helka": None, "helka_to": None,
+                "combined": sorted(combined, key=_rank)[0]}
+    return {"gush": sorted(gush, key=_rank)[0], "helka": helka_col,
+            "helka_to": helka_to, "combined": None}
+
+
+# ── the SQL that reads them ──
+def _int_sql(expr: str) -> str:
+    """The first number in a value, as an int, or NULL."""
+    return f"NULLIF(substring(({expr})::text from '([0-9]{{1,7}})'), '')::int"
+
+
+def _numbers_sql(expr: str, max_digits: int) -> str:
+    """Every number in a value, as rows ``m`` (text[]), a ``.0`` tail dropped."""
+    return (f"regexp_matches(regexp_replace(coalesce(({expr})::text, ''), "
+            f"'\\.0+(?![0-9])', '', 'g'), '[0-9]{{1,{max_digits}}}', 'g')")
+
+
+def row_hash_sql(row_hash: str | None) -> str:
+    """How a source row is identified: its own hash column, or — for the few
+    mirror tables that have none — an md5 of the whole row."""
+    return f"l.{_qi(row_hash)}::text" if row_hash else "md5(l::text)"
+
+
+def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
+                    current_only: bool) -> str:
+    """``SELECT DISTINCT row_hash, gush, helka`` for one source table."""
+    T = f"{_qi(schema)}.{_qi(table)}"
+    rh = row_hash_sql(row_hash)
+    cur = " AND l.last_seen IS NULL" if current_only else ""
+    if cols.get("combined"):
+        c = f"l.{_qi(cols['combined'])}"
+        return f"""
+            SELECT DISTINCT {rh} AS row_hash, n.a[1] AS gush, h.h AS helka
+            FROM {T} l
+            CROSS JOIN LATERAL (SELECT ARRAY(
+                SELECT m[1]::int FROM {_numbers_sql(c, 7)} AS m LIMIT {MAX_LIST})
+              AS a) n
+            LEFT JOIN LATERAL unnest(n.a[2:{MAX_LIST}]) AS h(h) ON true
+            WHERE n.a[1] > 0 AND {rh} IS NOT NULL{cur}"""
+    g = _int_sql(f"l.{_qi(cols['gush'])}")
+    if cols.get("helka") and cols.get("helka_to"):
+        f_ = _int_sql(f"l.{_qi(cols['helka'])}")
+        t_ = _int_sql(f"l.{_qi(cols['helka_to'])}")
+        helka = f"""
+            LEFT JOIN LATERAL (
+              SELECT generate_series(x.f, CASE WHEN x.t BETWEEN x.f AND x.f + {MAX_RANGE}
+                                               THEN x.t ELSE x.f END) AS h
+              FROM (SELECT {f_} AS f, {t_} AS t) x WHERE x.f IS NOT NULL
+              UNION
+              SELECT x.t FROM (SELECT {f_} AS f, {t_} AS t) x
+              WHERE x.t IS NOT NULL AND NOT (x.t BETWEEN x.f AND x.f + {MAX_RANGE})
+            ) hh ON true"""
+    elif cols.get("helka"):
+        c = f"l.{_qi(cols['helka'])}"
+        helka = f"""
+            LEFT JOIN LATERAL (
+              SELECT m[1]::int AS h FROM {_numbers_sql(c, 6)} AS m LIMIT {MAX_LIST}
+            ) hh ON true"""
+    else:
+        helka = " LEFT JOIN LATERAL (SELECT NULL::int AS h) hh ON true"
+    return f"""
+        SELECT DISTINCT {rh} AS row_hash, gg.g AS gush, hh.h AS helka
+        FROM {T} l
+        CROSS JOIN LATERAL (SELECT {g} AS g) gg
+        {helka}
+        WHERE gg.g > 0 AND {rh} IS NOT NULL{cur}"""
+
+
+# ── tables ──
+_DDL = [
+    f"""
+    CREATE TABLE IF NOT EXISTS public.{_qi(LINKS_TABLE)} (
+        dataset_id  text    NOT NULL,
+        tbl         text    NOT NULL,      -- schema.table of the source
+        row_hash    text    NOT NULL,
+        gush        integer NOT NULL,
+        helka       integer                -- NULL: the row names the block only
+    )
+    """,
+    f"""CREATE INDEX IF NOT EXISTS {_qi(LINKS_TABLE + '_gh')}
+        ON public.{_qi(LINKS_TABLE)} (gush, helka)""",
+    f"""CREATE INDEX IF NOT EXISTS {_qi(LINKS_TABLE + '_src')}
+        ON public.{_qi(LINKS_TABLE)} (dataset_id, tbl)""",
+    f"""
+    CREATE TABLE IF NOT EXISTS public.{_qi(TABLES_TABLE)} (
+        dataset_id   text NOT NULL,
+        tbl          text NOT NULL,
+        title        text,
+        gush_col     text,
+        helka_col    text,
+        helka_to_col text,
+        combined_col text,
+        row_hash_col text,
+        source_rows  bigint,
+        links        bigint,
+        status       text,               -- ok | too_large | no_columns | failed
+        note         text,
+        built_at     timestamptz,
+        duration_ms  bigint,
+        PRIMARY KEY (dataset_id, tbl)
+    )
+    """,
+]
+
+
+async def ensure_tables() -> None:
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        for stmt in _DDL:
+            await conn.execute(stmt)
+    from app.services.index_mirror import _readonly_role
+    role = _readonly_role()
+    if role:
+        async with pool.acquire() as conn:
+            for t in ALL_TABLES:
+                try:
+                    await conn.execute(f"GRANT SELECT ON public.{_qi(t)} TO {_qi(role)}")
+                except Exception:  # noqa: BLE001 — a missing role must not fail a build
+                    logger.debug("registers: grant on %s failed", t, exc_info=True)
+
+
+# ── which datasets ──
+def covered_datasets() -> set[str]:
+    """Datasets a hand-picked cube or a dedicated surface already shows."""
+    from app.services import nadlan_layers
+    return {d for c in nadlan_layers.registry() for d in c["datasets"]} | set(DEDICATED)
+
+
+def candidates(catalog: list[dict], covered: set[str] | None = None) -> list[dict]:
+    """The source tables to link, from /data catalog records: every table of a
+    ``has_parcel`` dataset not otherwise covered, whose גוש can be read.
+
+    Each: ``{dataset_id, schema, table, title, columns, cols, row_hash,
+    current_only, est_rows}``."""
+    covered = covered_datasets() if covered is None else covered
+    out = []
+    for rec in catalog:
+        ds = rec.get("dataset_id")
+        if not ds or ds in covered:
+            continue
+        if not (rec.get("field_flags") or {}).get("has_parcel"):
+            continue
+        schema, table = rec.get("schema"), rec.get("table")
+        if schema not in ("public", "idx") or not table:
+            continue
+        if schema == "public" and not table.startswith("append_"):
+            continue
+        names = [c["name"] if isinstance(c, dict) else str(c)
+                 for c in rec.get("columns") or []]
+        row_hash = "_row_hash" if "_row_hash" in names else (
+            "row_hash" if "row_hash" in names else None)
+        cols = detect_columns(names)
+        out.append({"dataset_id": ds, "schema": schema, "table": table,
+                    "title": rec.get("title") or table, "columns": names,
+                    "cols": cols, "row_hash": row_hash,
+                    "current_only": "last_seen" in names,
+                    "est_rows": rec.get("est_rows")})
+    return out
+
+
+# ── building ──
+_building = False
+
+
+def is_building() -> bool:
+    return _building
+
+
+async def _set_table(conn, c: dict, **fields) -> None:
+    cols = c.get("cols") or {}
+    await conn.execute(f"""
+        INSERT INTO public.{_qi(TABLES_TABLE)} AS t
+          (dataset_id, tbl, title, gush_col, helka_col, helka_to_col, combined_col,
+           row_hash_col, source_rows, links, status, note, built_at, duration_ms)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now(), $13)
+        ON CONFLICT (dataset_id, tbl) DO UPDATE SET
+          title = EXCLUDED.title, gush_col = EXCLUDED.gush_col,
+          helka_col = EXCLUDED.helka_col, helka_to_col = EXCLUDED.helka_to_col,
+          combined_col = EXCLUDED.combined_col, row_hash_col = EXCLUDED.row_hash_col,
+          source_rows = EXCLUDED.source_rows, links = EXCLUDED.links,
+          status = EXCLUDED.status, note = EXCLUDED.note,
+          built_at = EXCLUDED.built_at, duration_ms = EXCLUDED.duration_ms""",
+        c["dataset_id"], f"{c['schema']}.{c['table']}", c["title"][:300],
+        cols.get("gush"), cols.get("helka"), cols.get("helka_to"), cols.get("combined"),
+        c.get("row_hash"), fields.get("source_rows"), fields.get("links"),
+        fields["status"], fields.get("note"), fields.get("duration_ms"))
+
+
+async def build_table(c: dict) -> dict:
+    """Rebuild one source table's links, in one transaction."""
+    tbl = f"{c['schema']}.{c['table']}"
+    t0 = time.monotonic()
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        if not c.get("cols"):
+            status = "no_columns"
+            async with conn.transaction():
+                await conn.execute(
+                    f"DELETE FROM public.{_qi(LINKS_TABLE)} WHERE dataset_id = $1 AND tbl = $2",
+                    c["dataset_id"], tbl)
+                await _set_table(conn, c, status=status, links=0)
+            return {"tbl": tbl, "status": status}
+        est = await conn.fetchval(
+            "SELECT reltuples::bigint FROM pg_class WHERE oid = to_regclass($1)",
+            f"{_qi(c['schema'])}.{_qi(c['table'])}")
+        if est is not None and est > MAX_TABLE_ROWS:
+            async with conn.transaction():
+                await conn.execute(
+                    f"DELETE FROM public.{_qi(LINKS_TABLE)} WHERE dataset_id = $1 AND tbl = $2",
+                    c["dataset_id"], tbl)
+                await _set_table(conn, c, status="too_large", source_rows=est, links=0,
+                                 note=f"more than {MAX_TABLE_ROWS:,} rows")
+            return {"tbl": tbl, "status": "too_large", "rows": est}
+        sel = link_select_sql(c["schema"], c["table"], c["cols"], c["row_hash"],
+                              c["current_only"])
+        try:
+            async with conn.transaction():
+                await conn.execute(f"SET LOCAL statement_timeout = '{BUILD_TIMEOUT}'")
+                await conn.execute(
+                    f"DELETE FROM public.{_qi(LINKS_TABLE)} WHERE dataset_id = $1 AND tbl = $2",
+                    c["dataset_id"], tbl)
+                res = await conn.execute(
+                    f"INSERT INTO public.{_qi(LINKS_TABLE)} "
+                    f"(dataset_id, tbl, row_hash, gush, helka) "
+                    f"SELECT $1, $2, s.row_hash::text, s.gush, s.helka FROM ({sel}) s",
+                    c["dataset_id"], tbl)
+                links = int(res.rsplit(" ", 1)[-1]) if res else 0
+                ms = int((time.monotonic() - t0) * 1000)
+                await _set_table(conn, c, status="ok", source_rows=est, links=links,
+                                 duration_ms=ms)
+        except Exception as e:  # noqa: BLE001 — one table must not stop the rest
+            logger.warning("registers: %s failed: %s", tbl, e)
+            async with conn.transaction():
+                await _set_table(conn, c, status="failed", note=str(e)[:500],
+                                 duration_ms=int((time.monotonic() - t0) * 1000))
+            return {"tbl": tbl, "status": "failed", "error": str(e)[:200]}
+    return {"tbl": tbl, "status": "ok", "links": links}
+
+
+async def build(*, only_missing: bool = False) -> dict:
+    """Link every candidate table; drop the links of tables no longer one.
+
+    ``only_missing`` builds just the tables with no state row yet (the
+    after-boot run: a dataset that qualified since the last night)."""
+    global _building
+    if _building:
+        return {"status": "busy"}
+    _building = True
+    t0 = time.monotonic()
+    try:
+        from app.database import async_session
+        from app.services import data_catalog
+        await ensure_tables()
+        async with async_session() as db:
+            catalog = await data_catalog.build_catalog(db, use_cache=False)
+        cands = candidates(catalog)
+        pool = await append_store.get_pool()
+        async with pool.acquire() as conn:
+            known = {(r["dataset_id"], r["tbl"]) for r in await conn.fetch(
+                f"SELECT dataset_id, tbl FROM public.{_qi(TABLES_TABLE)}")}
+        wanted = {(c["dataset_id"], f"{c['schema']}.{c['table']}") for c in cands}
+        todo = [c for c in cands
+                if not only_missing
+                or (c["dataset_id"], f"{c['schema']}.{c['table']}") not in known]
+        results = []
+        for c in todo:
+            results.append(await build_table(c))
+        gone = known - wanted
+        if gone and not only_missing:
+            async with pool.acquire() as conn:
+                async with conn.transaction():
+                    for ds, tbl in gone:
+                        await conn.execute(
+                            f"DELETE FROM public.{_qi(LINKS_TABLE)} "
+                            f"WHERE dataset_id = $1 AND tbl = $2", ds, tbl)
+                        await conn.execute(
+                            f"DELETE FROM public.{_qi(TABLES_TABLE)} "
+                            f"WHERE dataset_id = $1 AND tbl = $2", ds, tbl)
+        invalidate_cache()
+        by = {}
+        for r in results:
+            by[r["status"]] = by.get(r["status"], 0) + 1
+        stats = {"tables": len(todo), "by_status": by, "dropped": len(gone) if not only_missing else 0,
+                 "links": sum(r.get("links") or 0 for r in results),
+                 "seconds": round(time.monotonic() - t0, 1)}
+        logger.info("registers build%s: %s", " (missing only)" if only_missing else "", stats)
+        return stats
+    finally:
+        _building = False
+
+
+async def state() -> list[dict]:
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT * FROM public.{_qi(TABLES_TABLE)} ORDER BY status, title")
+    return [dict(r) for r in rows]
+
+
+# ── reading ──
+_CACHE_TTL = 600.0
+_cache: tuple[float, list[dict]] | None = None
+_cache_lock = asyncio.Lock()
+
+
+def invalidate_cache() -> None:
+    global _cache
+    _cache = None
+
+
+def cube_id(dataset_id: str) -> str:
+    return CUBE_PREFIX + dataset_id.replace("-", "")[:8].lower()
+
+
+async def _linked_tables() -> list[dict]:
+    """Every source table with links, from the state table (cached)."""
+    global _cache
+    if _cache and time.monotonic() - _cache[0] < _CACHE_TTL:
+        return _cache[1]
+    async with _cache_lock:
+        if _cache and time.monotonic() - _cache[0] < _CACHE_TTL:
+            return _cache[1]
+        from app.services import nadlan_query
+        try:
+            rows = await nadlan_query._fetch(
+                f"SELECT dataset_id, tbl, title, row_hash_col, gush_col, helka_col, "
+                f"helka_to_col, combined_col, links FROM public.{_qi(TABLES_TABLE)} "
+                f"WHERE status = 'ok' AND links > 0 ORDER BY title, tbl")
+        except Exception as e:  # noqa: BLE001 — not built on this deployment yet
+            logger.info("registers: state unavailable: %s", e)
+            rows = []
+        _cache = (time.monotonic(), rows)
+        return rows
+
+
+def _describe(cols: list[dict]) -> str:
+    c = cols[0]
+    how = (f"עמודה {c['combined_col']}" if c.get("combined_col") else
+           f"עמודות {c['gush_col']}" + (f" / {c['helka_col']}" if c.get("helka_col") else "")
+           + (f"–{c['helka_to_col']}" if c.get("helka_to_col") else ""))
+    return ("רשומות במאגר שבהן מופיעים הגוש והחלקה של הנכס — התאמה לפי המספרים "
+            f"({how}), לא לפי מיקום. רשומה שציינה גוש בלבד מוצגת כהתאמה לגוש.")
+
+
+async def cubes() -> list[dict]:
+    """One cube per linked dataset, in the registry's shape."""
+    by_ds: dict[str, list[dict]] = {}
+    for r in await _linked_tables():
+        by_ds.setdefault(r["dataset_id"], []).append(r)
+    out = []
+    for ds, tables in by_ds.items():
+        out.append({"id": cube_id(ds), "group": GROUP, "title": tables[0]["title"],
+                    "grain": "gush_helka", "register": True, "radius_m": None,
+                    "description": _describe(tables), "datasets": [ds]})
+    out.sort(key=lambda c: c["title"])
+    return out
+
+
+async def find_cube(cid: str) -> dict | None:
+    if not cid.startswith(CUBE_PREFIX):
+        return None
+    return next((c for c in await cubes() if c["id"] == cid), None)
+
+
+_MATCH = "gush = $1 AND (helka = $2 OR helka IS NULL)"
+
+
+async def probe(parcel: dict) -> dict[str, int]:
+    """Rows per register cube for one parcel, in one index probe."""
+    if not await _linked_tables():
+        return {}
+    from app.services import nadlan_query
+    try:
+        rows = await nadlan_query._fetch(
+            f"SELECT dataset_id, count(DISTINCT row_hash)::int AS n "
+            f"FROM public.{_qi(LINKS_TABLE)} WHERE {_MATCH} GROUP BY dataset_id",
+            int(parcel["gush"]), int(parcel["parcel"]))
+    except Exception as e:  # noqa: BLE001 — counts are a nicety
+        logger.warning("registers: probe failed: %s", e)
+        return {}
+    hits = {cube_id(r["dataset_id"]): r["n"] for r in rows}
+    # A register with no row on this parcel answers 0, not "not counted".
+    return {c["id"]: hits.get(c["id"], 0) for c in await cubes()}
+
+
+async def register_cube(c: dict, parcel: dict) -> dict:
+    """The rows of one register that name this parcel (or its block)."""
+    from app.services import column_aliases, nadlan_layers, nadlan_query
+    ds = c["datasets"][0]
+    tables = [t for t in await _linked_tables() if t["dataset_id"] == ds]
+    if not tables:
+        return {"available": False}
+    g, h = int(parcel["gush"]), int(parcel["parcel"])
+    aliases = await column_aliases.load_map()
+    features: list[dict] = []
+    sources: list[dict] = []
+    total = 0
+    seen: set[tuple] = set()
+    for t in tables:
+        schema, table = t["tbl"].split(".", 1)
+        T = f"{_qi(schema)}.{_qi(table)}"
+        rh = row_hash_sql(t["row_hash_col"])
+        try:
+            links = await nadlan_query._fetch(
+                f"SELECT row_hash, bool_or(helka IS NOT NULL) AS on_parcel "
+                f"FROM public.{_qi(LINKS_TABLE)} WHERE dataset_id = $3 AND tbl = $4 "
+                f"AND {_MATCH} GROUP BY row_hash "
+                f"ORDER BY bool_or(helka IS NOT NULL) DESC, row_hash",
+                g, h, ds, t["tbl"])
+        except Exception as e:  # noqa: BLE001 — one bad table must not sink the cube
+            logger.warning("registers: %s links failed: %s", t["tbl"], e)
+            continue
+        total += len(links)
+        console = (f"SELECT l.* FROM {T} l WHERE {rh} IN (SELECT row_hash FROM "
+                   f"public.{_qi(LINKS_TABLE)} WHERE dataset_id = {nadlan_query._lit(ds)} "
+                   f"AND gush = {g} AND (helka = {h} OR helka IS NULL))")
+        sources.append({"dataset_id": ds, "table": t["tbl"],
+                        "page_url": f"{nadlan_query.SITE}/versions/{ds}",
+                        "row_url": nadlan_query._console_url(console)})
+        want = links[:MAX_FEATURES]
+        if not want:
+            continue
+        on_parcel = {r["row_hash"]: r["on_parcel"] for r in want}
+        # The table's own column order, which is the order its publisher chose.
+        names = (await nadlan_layers._schema_cols(schema)).get(table) or []
+        shown = [x for x in names
+                 if x.lower() not in nadlan_layers._NOISE_COLS and x != "geom"]
+        if not shown:
+            continue
+        sel = ", ".join(f"l.{_qi(x)}::text AS {_qi(x)}" for x in shown)
+        try:
+            rows = await nadlan_query._fetch(
+                f"SELECT {sel}, {rh} AS \"__rh\" FROM {T} l "
+                f"WHERE {rh} = ANY($1::text[])",
+                list(on_parcel))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("registers: %s rows failed: %s", t["tbl"], e)
+            continue
+        labels = aliases.get((schema, table), {})
+        order = {k: i for i, k in enumerate(on_parcel)}
+        rows.sort(key=lambda r: order.get(r["__rh"], 1 << 30))
+        for r in rows:
+            fields = []
+            if not on_parcel.get(r["__rh"]):
+                fields.append({"key": "_match", "label": "התאמה",
+                               "value": f"גוש {g} (הרשומה אינה מציינת חלקה)"})
+            for k in shown:
+                val = nadlan_layers._clean(r.get(k))
+                if val is None:
+                    continue
+                f = {"key": k, "label": nadlan_layers._label(k, labels), "value": val}
+                link = nadlan_layers._link_for(k, val)
+                if link:
+                    f["url"] = link
+                fields.append(f)
+            sig = (ds, tuple((f["key"], f["value"]) for f in fields))
+            if fields and sig not in seen:
+                seen.add(sig)
+                features.append({"dataset_id": ds, "distance_m": 0.0, "fields": fields})
+    return {"available": True, "features": features[:MAX_FEATURES], "count": total,
+            "sources": sources,
+            "notes": ["ההתאמה לפי מספרי הגוש והחלקה כפי שנרשמו במאגר המקור. "
+                      "מספור שהשתנה מאז (פרצלציה, הסדר) לא יתאים."]}

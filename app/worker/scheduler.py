@@ -543,6 +543,35 @@ async def init_scheduler() -> None:
         misfire_grace_time=3600,
     )
 
+    # The גוש/חלקה registers of נדל"ן לעם (app/services/nadlan_registers.py):
+    # every has_parcel dataset linked to the parcels it names. Nightly, half an
+    # hour after the field-flags recompute that decides which datasets qualify,
+    # and once after boot for any table not linked yet.
+    async def registers_job(only_missing: bool = False) -> None:
+        if not settings.append_database_url:
+            return
+        from app.services import nadlan_registers
+        try:
+            await nadlan_registers.build(only_missing=only_missing)
+        except Exception:  # noqa: BLE001
+            logger.exception("registers build failed")
+
+    scheduler.add_job(
+        registers_job,
+        trigger=CronTrigger(hour=4, minute=53, timezone="Asia/Jerusalem"),
+        id="nadlan_registers",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=6 * 3600,
+    )
+    scheduler.add_job(
+        registers_job,
+        trigger=DateTrigger(run_date=datetime.now(timezone.utc) + timedelta(minutes=20)),
+        kwargs={"only_missing": True},
+        id="nadlan_registers_catch_up",
+        replace_existing=True,
+    )
+
     scheduler.add_job(
         deals_indexes_job,
         trigger=IntervalTrigger(
