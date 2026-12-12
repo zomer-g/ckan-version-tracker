@@ -6,8 +6,12 @@
 #
 #   site    every 15 min  /healthz, scheduler, the daily/weekly checks are running,
 #                         home page, /api/v1. Retried before it counts.
-#   api     daily         scripts/api_docs_test.py + scripts/source_health_check.py
-#   health  daily         the newest daily system-check run found a fault
+#   api     daily         scripts/api_docs_test.py + scripts/source_health_check.py,
+#                         each run again once after 2 min before it counts (a
+#                         short overload of the site is not a broken API)
+#   health  daily         the newest daily system-check run found a NEW fault;
+#                         faults already there the run before keep the issue
+#                         open but do not fail the job again every day
 #
 # GitHub may delay a scheduled run by several minutes; that is fine for this use.
 name: External monitor
@@ -73,10 +77,10 @@ jobs:
         # site's SQL_SERVICE_TOKEN; without it the two SQL checks fail and say so.
         env:
           OVER_SQL_TOKEN: ${{ secrets.OVER_SQL_TOKEN }}
-        run: python3 scripts/api_docs_test.py --base "$BASE" | tee docs.txt
+        run: .github/scripts/retry-once.sh docs.txt python3 scripts/api_docs_test.py --base "$BASE"
       - id: sources
         continue-on-error: true
-        run: python3 scripts/source_health_check.py --base "$BASE" | tee sources.txt
+        run: .github/scripts/retry-once.sh sources.txt python3 scripts/source_health_check.py --base "$BASE"
       - name: Report
         if: always()
         run: |
@@ -107,13 +111,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      # verdict: success | known (faults that were there the run before: the
+      # issue stays open, nothing new is said, the job stays green) | failure
+      # (a new fault, a cut-off run, or no answer).
       - id: check
         continue-on-error: true
-        run: python3 scripts/external_monitor.py --mode health --base "$BASE" --report report.md
+        run: |
+          python3 scripts/external_monitor.py --mode health --base "$BASE" \
+            --report report.md --verdict-file verdict.txt
       - name: Open / close the issue
         if: always()
         run: |
+          verdict=$(cat verdict.txt 2>/dev/null || echo failure)
+          echo "verdict=$verdict" >> "$GITHUB_ENV"
           .github/scripts/monitor-issue.sh monitor-health \
-            "🩺 בדיקת המערכת היומית מצאה תקלות" "${{ steps.check.outcome }}" report.md comment
-      - if: steps.check.outcome == 'failure'
+            "🩺 בדיקת המערכת היומית מצאה תקלות" "$verdict" report.md comment
+      - if: env.verdict == 'failure'
         run: exit 1

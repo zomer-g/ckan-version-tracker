@@ -343,6 +343,7 @@ def test_public_summary_and_catch_up(monkeypatch):
         assert ran == ["weekly"]                    # daily is fresh now
         s = await hc.public_summary(S)
         assert s["daily"]["status"] == "ok" and s["weekly"] is None
+        assert s["daily"]["failing"] == []
         hc._summary, hc._summary_at = None, None
     asyncio.run(go())
 

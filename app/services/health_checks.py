@@ -1143,7 +1143,8 @@ async def _latest_by_tier(session_factory) -> dict:
     async with session_factory() as db:
         for tier in ("daily", "weekly"):
             r = (await db.execute(
-                select(HealthRun.finished_at, HealthRun.status, HealthRun.summary)
+                select(HealthRun.finished_at, HealthRun.status, HealthRun.summary,
+                       HealthRun.results)
                 .where(HealthRun.tier == tier, HealthRun.finished_at.isnot(None),
                        HealthRun.status != "running")
                 .order_by(HealthRun.started_at.desc()).limit(1)
@@ -1152,6 +1153,10 @@ async def _latest_by_tier(session_factory) -> dict:
                 "finished_at": _as_utc(r[0]).isoformat(),
                 "status": r[1],
                 "new_problems": len((r[2] or {}).get("new_problems") or []),
+                # The keys of the checks that failed (no messages, no items), so
+                # the external monitor can say WHAT is broken, not only that.
+                "failing": [x["key"] for x in (r[3] or [])
+                            if x.get("status") in (FAIL, ERROR)],
             }
     return out
 
