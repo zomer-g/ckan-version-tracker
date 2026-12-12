@@ -223,7 +223,7 @@ def test_after_boot_rebuilds_new_failed_and_redetected_tables():
     c = _cand(["gush_rishon", "chelka_rishona", "gush_sheni", "chelka_shnia"], False)
     key = ("d", "idx.t")
     row = {"status": "ok", "gush_col": "gush_rishon", "helka_col": "chelka_rishona",
-           "helka_to_col": None, "combined_col": None}
+           "helka_to_col": None, "combined_col": None, "row_hash_col": None}
     assert nr.needs_build(c, {}) is True                                   # new
     assert nr.needs_build(c, {key: row}) is False                          # unchanged
     assert nr.needs_build(c, {key: {**row, "status": "failed"}}) is True   # failed
@@ -269,3 +269,20 @@ def test_parcel_registers_splits_counts_and_keeps_only_hits(monkeypatch):
     assert (b["hits"], b["hits_parcel"], b["hits_gush"], b["has_geometry"]) == (2, 0, 2, True)
     assert a["built_at"].startswith("2026-12-13T02:53")
     assert "features" not in a
+
+
+def test_bookkeeping_columns_come_from_the_database_not_the_catalog():
+    # the /data catalog hides row_hash / last_seen of an append table
+    rec = {"dataset_id": "e" * 8 + "-0000-0000-0000-000000000000", "schema": "public",
+           "table": "append_x", "title": "t", "field_flags": {"has_parcel": True},
+           "columns": [{"name": "gush"}, {"name": "helka"}]}
+    blind = nr.candidates([rec], covered=set())[0]
+    assert blind["row_hash"] is None and blind["current_only"] is False
+    real = {("public", "append_x"): ["gush", "helka", "first_seen", "row_hash", "last_seen"]}
+    c = nr.candidates([rec], covered=set(), real_columns=real)[0]
+    assert c["row_hash"] == "row_hash" and c["current_only"] is True
+    # a table built blind is rebuilt after boot once its hash column is seen
+    known = {(c["dataset_id"], "public.append_x"): {
+        "status": "ok", "gush_col": "gush", "helka_col": "helka", "helka_to_col": None,
+        "combined_col": None, "row_hash_col": None}}
+    assert nr.needs_build(c, known) is True
