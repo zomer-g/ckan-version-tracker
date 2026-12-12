@@ -245,6 +245,21 @@ TOOLS += [
                         "required": ["gush", "helka"]},
     },
     {
+        "name": "parcel_registers",
+        "description": (
+            "המאגרים שמציינים חלקה אחת לפי גוש וחלקה (קוביות reg_… בלבד, בלי "
+            "הבדיקות המרחביות של parcel_layers — מהיר): לכל מאגר hits (רשומות על "
+            "החלקה או על הגוש שלה), hits_parcel / hits_gush, has_geometry, "
+            "built_at. rows (0–5) מוסיף את הרשומות הראשונות של כל מאגר; את כולן "
+            "פותחים עם parcel_layer."
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {**_GH,
+                                       "rows": {"type": "integer", "minimum": 0, "maximum": 5,
+                                                "description": "רשומות ראשונות לכל מאגר"}},
+                        "required": ["gush", "helka"]},
+    },
+    {
         "name": "parcel_layer",
         "description": (
             "קובייה אחת לחלקה אחת: הפריטים של שכבת ה-GIS שבתוכם (או סביבם) "
@@ -491,6 +506,16 @@ async def _tool_parcel_layers(request, db, user, a) -> tuple[dict, int]:
                     "נספר (לא אפס)."}, len(cat)
 
 
+async def _tool_parcel_registers(request, db, user, a) -> tuple[dict, int]:
+    from app.services import nadlan_registers
+    parcel = await _parcel(a)
+    rows = max(0, min(5, int(a.get("rows") or 0)))
+    data = await nadlan_registers.parcel_registers(
+        int(parcel["gush"]), int(parcel["parcel"]), rows=rows)
+    return {**SOURCE_NOTE, "parcel_key": parcel["parcel_key"], "registers": data,
+            "note": "hits_gush = רשומות שמציינות רק את הגוש, לא את החלקה."}, len(data)
+
+
 async def _tool_parcel_layer(request, db, user, a) -> tuple[dict, int]:
     cube_id = str(a.get("cube_id") or "").strip()
     if not await nadlan_layers.find_cube(cube_id):
@@ -532,6 +557,7 @@ async def _tool_search(request, db, user, a) -> tuple[dict, int]:
 _IMPL = {
     "layer_catalog": _tool_layer_catalog,
     "parcel_layers": _tool_parcel_layers,
+    "parcel_registers": _tool_parcel_registers,
     "parcel_layer": _tool_parcel_layer,
     "parcel_source": _tool_parcel_source,
     "search": _tool_search,
