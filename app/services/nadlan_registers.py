@@ -341,9 +341,16 @@ def covered_datasets() -> set[str]:
     return {d for c in nadlan_layers.registry() for d in c["datasets"]} | set(DEDICATED)
 
 
-def candidates(catalog: list[dict], covered: set[str] | None = None) -> list[dict]:
+def candidates(catalog: list[dict], covered: set[str] | None = None,
+               real_columns: dict[tuple[str, str], list[str]] | None = None) -> list[dict]:
     """The source tables to link, from /data catalog records: every table of a
     ``has_parcel`` dataset not otherwise covered, whose גוש can be read.
+
+    ``real_columns`` ({(schema, table): [names]}, from the database) is what
+    the row hash, ``last_seen`` and the geometry are read from: the catalog
+    hides bookkeeping columns, and without them a table's rows were matched
+    by an md5 of the whole row (a full scan per lookup) and its superseded
+    rows were linked too.
 
     Each: ``{dataset_id, schema, table, title, columns, cols, row_hash,
     current_only, est_rows}``."""
@@ -362,6 +369,8 @@ def candidates(catalog: list[dict], covered: set[str] | None = None) -> list[dic
             continue
         names = [c["name"] if isinstance(c, dict) else str(c)
                  for c in rec.get("columns") or []]
+        if real_columns is not None and (schema, table) in real_columns:
+            names = real_columns[(schema, table)]
         row_hash = "_row_hash" if "_row_hash" in names else (
             "row_hash" if "row_hash" in names else None)
         cols = detect_columns(names)
@@ -416,9 +425,10 @@ def planned_status(c: dict) -> str | None:
     return None
 
 
-def _cols_key(cols: dict | None) -> tuple:
+def _cols_key(cols: dict | None, row_hash: str | None = None) -> tuple:
     cols = cols or {}
-    return (cols.get("gush"), cols.get("helka"), cols.get("helka_to"), cols.get("combined"))
+    return (cols.get("gush"), cols.get("helka"), cols.get("helka_to"), cols.get("combined"),
+            row_hash)
 
 
 def needs_build(c: dict, known: dict) -> bool:
@@ -431,8 +441,9 @@ def needs_build(c: dict, known: dict) -> bool:
     planned = planned_status(c)
     if planned:
         return k["status"] != planned
-    return k["status"] != "ok" or _cols_key(c["cols"]) != (
-        k["gush_col"], k["helka_col"], k["helka_to_col"], k["combined_col"])
+    return k["status"] != "ok" or _cols_key(c["cols"], c.get("row_hash")) != (
+        k["gush_col"], k["helka_col"], k["helka_to_col"], k["combined_col"],
+        k.get("row_hash_col"))
 
 
 async def build_table(c: dict) -> dict:
@@ -504,12 +515,20 @@ async def build(*, only_missing: bool = False) -> dict:
         await ensure_tables()
         async with async_session() as db:
             catalog = await data_catalog.build_catalog(db, use_cache=False)
-        cands = candidates(catalog)
+        real: dict[tuple[str, str], list[str]] = {}
+        for schema in ("public", "idx"):
+            try:
+                for t, cs in (await append_store.schema_table_columns(schema)).items():
+                    real[(schema, t)] = [c["name"] if isinstance(c, dict) else str(c)
+                                         for c in cs]
+            except Exception:  # noqa: BLE001 — fall back to the catalog's columns
+                logger.warning("registers: columns of %s unavailable", schema, exc_info=True)
+        cands = candidates(catalog, real_columns=real)
         pool = await append_store.get_pool()
         async with pool.acquire() as conn:
             known_rows = {(r["dataset_id"], r["tbl"]): dict(r) for r in await conn.fetch(
                 f"SELECT dataset_id, tbl, status, gush_col, helka_col, helka_to_col, "
-                f"combined_col FROM public.{_qi(TABLES_TABLE)}")}
+                f"combined_col, row_hash_col FROM public.{_qi(TABLES_TABLE)}")}
         known = set(known_rows)
         wanted = {(c["dataset_id"], f"{c['schema']}.{c['table']}") for c in cands}
         todo = [c for c in cands if not only_missing or needs_build(c, known_rows)]
