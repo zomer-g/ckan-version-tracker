@@ -196,3 +196,9 @@ def test_transliterated_numbered_pairs():
               "gush_shlishi", "chelka_shlishit", "row_hash"])
     assert out["pairs"] == [("gush_rishon", "chelka_rishona"), ("gush_sheni", "chelka_shnia"),
                             ("gush_shlishi", "chelka_shlishit")]
+
+
+def test_a_cell_with_several_links_opens_the_first():
+    v = "https://a.gov.il/Documents/Tabu/x=; https://a.gov.il/Documents/TabuSrc/x="
+    assert nadlan_layers._link_for("attachment_url", v) == "https://a.gov.il/Documents/Tabu/x="
+    assert nadlan_layers._link_for("link", "https://a.gov.il/p?q=1") == "https://a.gov.il/p?q=1"
