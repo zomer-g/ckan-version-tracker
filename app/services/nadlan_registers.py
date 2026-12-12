@@ -64,8 +64,9 @@ GROUP = "רשומות לפי גוש/חלקה"
 
 #: Rows per register a cube returns.
 MAX_FEATURES = 25
-#: A from/to חלקה pair wider than this links its two ends only.
-MAX_RANGE = 300
+#: A from/to חלקה pair wider than this links its start only: a far end is
+#: usually a typo or a filler ("עד חלקה" = from + 5000), not a range.
+MAX_RANGE = 200
 #: חלקות read out of one list-valued cell, at most.
 MAX_LIST = 200
 #: A source table larger than this (by the planner's estimate) is not linked.
@@ -119,12 +120,35 @@ def _rank(c: str) -> tuple:
     return (0 if plain else 1, len(n), n)
 
 
+_ORDINALS = (
+    (1, re.compile(r"ראשון|ראשונה|first|(^|[^0-9])1$")),
+    (2, re.compile(r"שני|שניה|שנייה|second|(^|[^0-9])2$")),
+    (3, re.compile(r"שלישי|שלישית|third|(^|[^0-9])3$")),
+)
+
+
+def _ordinal(name: str) -> int | None:
+    n = _norm(name)
+    for k, rx in _ORDINALS:
+        if rx.search(n):
+            return k
+    return None
+
+
+def _pairs(gush: list[str], helka: list[str]) -> list[tuple[str, str]]:
+    """Numbered גוש/חלקה pairs (גוש ראשון/חלקה ראשונה, גוש שני/חלקה שניה, …),
+    in order, when a table names several parcels per row."""
+    gs = {_ordinal(c): c for c in gush if _ordinal(c)}
+    hs = {_ordinal(c): c for c in helka if _ordinal(c)}
+    return [(gs[k], hs[k]) for k in sorted(gs) if k in hs]
+
+
 def detect_columns(columns: list[str]) -> dict | None:
     """Which columns of a table carry its גוש and חלקה, or None when it has
     no usable גוש.
 
     Returns ``{"gush", "helka", "helka_to", "combined"}`` (each a column name
-    or None). ``combined`` is used when there is no separate גוש column, or no
+    or None), plus ``pairs`` when the row names several numbered parcels. ``combined`` is used when there is no separate גוש column, or no
     separate חלקה column beside it."""
     gush, helka, combined = [], [], []
     for c in columns:
@@ -145,6 +169,10 @@ def detect_columns(columns: list[str]) -> dict | None:
             return {"gush": None, "helka": None, "helka_to": None,
                     "combined": sorted(combined, key=_rank)[0]}
         return None
+    pairs = _pairs(gush, helka)
+    if len(pairs) > 1:
+        return {"gush": pairs[0][0], "helka": pairs[0][1], "helka_to": None,
+                "combined": None, "pairs": pairs}
     froms = [c for c in helka if _FROM.search(_norm(c))]
     tos = [c for c in helka if _TO.search(_norm(c))]
     plain = [c for c in helka if c not in froms and c not in tos]
@@ -191,17 +219,38 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
     T = f"{_qi(schema)}.{_qi(table)}"
     rh = row_hash_sql(row_hash)
     cur = " AND l.last_seen IS NULL" if current_only else ""
+    if cols.get("pairs"):
+        parts = [link_select_sql(schema, table, {"gush": g, "helka": h,
+                                                 "helka_to": None, "combined": None},
+                                 row_hash, current_only)
+                 for g, h in cols["pairs"]]
+        return ("SELECT DISTINCT row_hash, gush, helka FROM ("
+                + "\n UNION ".join(parts) + "\n) u")
     if cols.get("combined"):
         c = f"l.{_qi(cols['combined'])}"
+        txt = f"coalesce(({c})::text, '')"
+        # "(3634:139,142,148)", "30086/323", "(1:2),(3:4)": each group is a
+        # גוש and its חלקות. Anything else ("גוש 6638 חלקה 12"): the first
+        # number is the גוש and the rest are חלקות.
+        grp = r"([0-9]{1,7})\s*[:/]\s*([0-9][0-9,\s]*)"
         return f"""
-            SELECT DISTINCT {rh} AS row_hash, n.a[1] AS gush, h.h AS helka
+            SELECT DISTINCT {rh} AS row_hash, p.g AS gush, p.h AS helka
             FROM {T} l
-            CROSS JOIN LATERAL (SELECT ARRAY(
-                SELECT m[1]::int FROM {_numbers_sql(c, 7)} AS m LIMIT {MAX_LIST})
-              AS a) n
-            LEFT JOIN LATERAL (SELECT x FROM unnest(n.a[2:{MAX_LIST}]) AS x
-                               WHERE x > 0) AS h(h) ON true
-            WHERE n.a[1] > 0 AND {rh} IS NOT NULL{cur}"""
+            CROSS JOIN LATERAL (
+              SELECT m[1]::int AS g, NULLIF(x::int, 0) AS h
+              FROM regexp_matches({txt}, '{grp}', 'g') AS m
+              LEFT JOIN LATERAL (
+                SELECT x FROM regexp_split_to_table(btrim(m[2], ' ,'), '[,\\s]+') AS x
+                WHERE x ~ '^[0-9]{{1,6}}$' LIMIT {MAX_LIST}) xs ON true
+              UNION ALL
+              SELECT n.a[1], h.h FROM (SELECT ARRAY(
+                  SELECT m[1]::int FROM {_numbers_sql(c, 7)} AS m LIMIT {MAX_LIST})
+                AS a) n
+              LEFT JOIN LATERAL (SELECT x FROM unnest(n.a[2:{MAX_LIST}]) AS x
+                                 WHERE x > 0) AS h(h) ON true
+              WHERE {txt} !~ '[0-9]\\s*[:/]\\s*[0-9]'
+            ) p
+            WHERE p.g > 0 AND {rh} IS NOT NULL{cur}"""
     g = _int_sql(f"l.{_qi(cols['gush'])}")
     if cols.get("helka") and cols.get("helka_to"):
         f_ = _int_sql(f"l.{_qi(cols['helka'])}")
@@ -211,9 +260,6 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
               SELECT generate_series(x.f, CASE WHEN x.t BETWEEN x.f AND x.f + {MAX_RANGE}
                                                THEN x.t ELSE x.f END) AS h
               FROM (SELECT {f_} AS f, {t_} AS t) x WHERE x.f IS NOT NULL
-              UNION
-              SELECT x.t FROM (SELECT {f_} AS f, {t_} AS t) x
-              WHERE x.t IS NOT NULL AND NOT (x.t BETWEEN x.f AND x.f + {MAX_RANGE})
             ) hh ON true"""
     elif cols.get("helka"):
         c = f"l.{_qi(cols['helka'])}"
@@ -549,6 +595,29 @@ async def probe(parcel: dict) -> dict[str, int]:
     return {c["id"]: hits.get(c["id"], 0) for c in await cubes()}
 
 
+_hash_types: dict[tuple[str, str, str], str] = {}
+
+
+async def _fetch_where(schema: str, table: str, col: str | None, current: bool) -> str:
+    """The WHERE that finds rows by hash ($1, text[]) through the table's own
+    index: the hash column compared in its own type (uuid on the mirror and
+    append tables — a ``::text`` cast would hide the index), and on an append
+    table only open rows, which is what its partial unique index covers."""
+    if not col:
+        return "md5(l::text) = ANY($1::text[])"
+    key = (schema, table, col)
+    if key not in _hash_types:
+        from app.services import nadlan_query
+        rows = await nadlan_query._fetch(
+            "SELECT format_type(a.atttypid, a.atttypmod) AS t FROM pg_attribute a "
+            "WHERE a.attrelid = to_regclass($1) AND a.attname = $2",
+            f"{_qi(schema)}.{_qi(table)}", col)
+        t = rows[0]["t"] if rows else "text"
+        _hash_types[key] = t if re.fullmatch(r"[a-z ]+", t or "") else "text"
+    cur = " AND l.last_seen IS NULL" if current else ""
+    return f"l.{_qi(col)} = ANY($1::{_hash_types[key]}[]){cur}"
+
+
 async def register_cube(c: dict, parcel: dict) -> dict:
     """The rows of one register that name this parcel (or its block)."""
     from app.services import column_aliases, nadlan_layers, nadlan_query
@@ -594,10 +663,10 @@ async def register_cube(c: dict, parcel: dict) -> dict:
         if not shown:
             continue
         sel = ", ".join(f"l.{_qi(x)}::text AS {_qi(x)}" for x in shown)
+        where = await _fetch_where(schema, table, t["row_hash_col"], "last_seen" in names)
         try:
             rows = await nadlan_query._fetch(
-                f"SELECT {sel}, {rh} AS \"__rh\" FROM {T} l "
-                f"WHERE {rh} = ANY($1::text[])",
+                f"SELECT {sel}, {rh} AS \"__rh\" FROM {T} l WHERE {where}",
                 list(on_parcel))
         except Exception as e:  # noqa: BLE001
             logger.warning("registers: %s rows failed: %s", t["tbl"], e)
