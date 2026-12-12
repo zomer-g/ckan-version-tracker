@@ -73,8 +73,11 @@ MAX_LIST = 200
 #: The largest register today is סוג בעלות בטאבו (~2.9M rows, ~2.9M links); the
 #: cap is a guard against a future table that would swamp the links table.
 MAX_TABLE_ROWS = 4_000_000
-#: A table's rebuild may take this long.
+#: A table's rebuild may take this long (server side, and the client waits as
+#: long: the pool's own command_timeout is 180 s, which the largest register,
+#: ~2.9M rows, outlasts).
 BUILD_TIMEOUT = "15min"
+BUILD_TIMEOUT_S = 15 * 60
 
 #: Datasets with a dedicated surface in נדל"ן לעם already — the deals register
 #: (the envelope's deals block), the רמ"י tenders (their own cube and API), and
@@ -435,17 +438,18 @@ async def build_table(c: dict) -> dict:
                     f"INSERT INTO public.{_qi(LINKS_TABLE)} "
                     f"(dataset_id, tbl, row_hash, gush, helka) "
                     f"SELECT $1, $2, s.row_hash::text, s.gush, s.helka FROM ({sel}) s",
-                    c["dataset_id"], tbl)
+                    c["dataset_id"], tbl, timeout=BUILD_TIMEOUT_S)
                 links = int(res.rsplit(" ", 1)[-1]) if res else 0
                 ms = int((time.monotonic() - t0) * 1000)
                 await _set_table(conn, c, status="ok", source_rows=est, links=links,
                                  duration_ms=ms)
         except Exception as e:  # noqa: BLE001 — one table must not stop the rest
-            logger.warning("registers: %s failed: %s", tbl, e)
+            err = f"{type(e).__name__}: {e}".rstrip(": ")
+            logger.warning("registers: %s failed: %s", tbl, err)
             async with conn.transaction():
-                await _set_table(conn, c, status="failed", note=str(e)[:500],
+                await _set_table(conn, c, status="failed", note=err[:500],
                                  duration_ms=int((time.monotonic() - t0) * 1000))
-            return {"tbl": tbl, "status": "failed", "error": str(e)[:200]}
+            return {"tbl": tbl, "status": "failed", "error": err[:200]}
     return {"tbl": tbl, "status": "ok", "links": links}
 
 
