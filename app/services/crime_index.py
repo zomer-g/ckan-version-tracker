@@ -206,12 +206,38 @@ def fold(by_year: dict[int, dict], pop_rows: list[dict], meta_rows: list[dict]) 
 
 
 async def index() -> dict | None:
-    """The in-memory index, built on first use and refreshed once a day."""
-    now = time.monotonic()
-    if _state["data"] and now - _state["at"] < REFRESH_S:
+    """The in-memory index, built once and refreshed once a day.
+
+    Only a caller that finds no copy at all waits for the build (about 20 s on a
+    cold database: one of its queries crosses every 2011 area with the 2022
+    areas). A stale copy is answered at once and rebuilt in the background, and
+    the app warms it at boot (``warm()``), so a map's first card after a deploy
+    does not pay for it."""
+    if _state["data"] is not None:
+        if time.monotonic() - _state["at"] >= REFRESH_S:
+            _refresh_in_background()
         return _state["data"]
+    return await _build()
+
+
+async def warm() -> None:
+    """Build the index at boot, in the background. Never raises."""
+    try:
+        await _build()
+    except Exception:  # noqa: BLE001
+        logger.warning("crime index: warm-up failed", exc_info=True)
+
+
+def _refresh_in_background() -> None:
+    task = _state.get("task")
+    if task is not None and not task.done():
+        return
+    _state["task"] = asyncio.create_task(_build())
+
+
+async def _build() -> dict | None:
     async with _lock:
-        if _state["data"] and time.monotonic() - _state["at"] < REFRESH_S:
+        if _state["data"] is not None and time.monotonic() - _state["at"] < REFRESH_S:
             return _state["data"]
         try:
             by_year = {}

@@ -164,3 +164,43 @@ def test_route_is_registered_on_the_app():
     from app.main import app
     paths = {getattr(r, "path", None) for r in app.routes}
     assert "/api/nadlan/card" in paths
+
+
+def test_stale_crime_index_answers_at_once_and_refreshes_in_background(monkeypatch):
+    builds = []
+
+    async def fake_build():
+        builds.append(1)
+        await asyncio.sleep(0.05)
+        ci._state.update(data={"v": len(builds)}, at=ci.time.monotonic())
+        return ci._state["data"]
+
+    monkeypatch.setattr(ci, "_build", fake_build)
+    monkeypatch.setattr(ci, "_state", {"at": 0.0, "data": None})
+
+    async def run():
+        # no copy: the caller waits for the build
+        assert await ci.index() == {"v": 1}
+        # fresh copy: no build
+        assert await ci.index() == {"v": 1} and len(builds) == 1
+        # stale copy: answered at once, one background refresh even if asked twice
+        ci._state["at"] = ci.time.monotonic() - ci.REFRESH_S - 1
+        assert await ci.index() == {"v": 1}
+        assert await ci.index() == {"v": 1}
+        await ci._state["task"]
+        assert len(builds) == 2 and await ci.index() == {"v": 2}
+
+    asyncio.run(run())
+
+
+def test_warm_never_raises(monkeypatch):
+    async def boom():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(ci, "_build", boom)
+    asyncio.run(ci.warm())
+
+
+def test_boot_warms_the_crime_index():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "app", "main.py"), encoding="utf-8").read()
+    assert "_crime_index.warm()" in src
