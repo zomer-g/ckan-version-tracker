@@ -397,8 +397,11 @@ MAVAT_PLAN_URL = "https://mavat.iplan.gov.il/SV4/1/{id}/310"
 
 def _link_for(key: str, value: str) -> str | None:
     """A URL a field's value can be opened at, or None."""
-    if re.match(r"^https?://", value):
-        return value
+    m = re.match(r"^https?://[^\s;,]+", value)
+    if m:
+        # A cell may hold several links ("…/Tabu/x; …/TabuSrc/x"): the first
+        # is the one to open, and the joined string is not a URL at all.
+        return m.group(0)
     if _MAVAT_ID_KEY.search(key) and _MAVAT_ID_VAL.match(value):
         return MAVAT_PLAN_URL.format(id=value)
     return None

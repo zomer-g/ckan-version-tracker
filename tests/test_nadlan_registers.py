@@ -188,3 +188,17 @@ def test_row_fetch_uses_the_hash_index(monkeypatch):
     w = asyncio.run(nr._fetch_where("public", "append_x", "row_hash", True))
     assert w == 'l."row_hash" = ANY($1::uuid[]) AND l.last_seen IS NULL'
     assert asyncio.run(nr._fetch_where("idx", "t", None, False)) == "md5(l::text) = ANY($1::text[])"
+
+
+def test_transliterated_numbered_pairs():
+    # the English copy of the burning permits
+    out = _d(["gush_rishon", "chelka_rishona", "gush_sheni", "chelka_shnia",
+              "gush_shlishi", "chelka_shlishit", "row_hash"])
+    assert out["pairs"] == [("gush_rishon", "chelka_rishona"), ("gush_sheni", "chelka_shnia"),
+                            ("gush_shlishi", "chelka_shlishit")]
+
+
+def test_a_cell_with_several_links_opens_the_first():
+    v = "https://a.gov.il/Documents/Tabu/x=; https://a.gov.il/Documents/TabuSrc/x="
+    assert nadlan_layers._link_for("attachment_url", v) == "https://a.gov.il/Documents/Tabu/x="
+    assert nadlan_layers._link_for("link", "https://a.gov.il/p?q=1") == "https://a.gov.il/p?q=1"
