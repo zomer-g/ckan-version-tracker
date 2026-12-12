@@ -149,3 +149,42 @@ def test_zero_is_no_number():
                                          "helka_to": None, "combined": None}, "_row_hash", False)
     assert "m[1]::int > 0" in sql
     assert ", 0)" in nr._int_sql("x")
+
+
+def test_numbered_pairs_link_every_parcel_starting_with_the_first():
+    # היתרי שריפת גזם: three numbered pairs per row
+    cols = ["ישוב", "מס היתר", "גוש ראשון", "חלקה ראשונה", "גוש שני", "חלקה שניה",
+            "גוש שלישי", "חלקה שלישית", "row_hash", "last_seen"]
+    out = _d(cols)
+    assert out["gush"] == "גוש ראשון" and out["helka"] == "חלקה ראשונה"
+    assert out["pairs"] == [("גוש ראשון", "חלקה ראשונה"), ("גוש שני", "חלקה שניה"),
+                            ("גוש שלישי", "חלקה שלישית")]
+    sql = nr.link_select_sql("public", "append_x", out, "row_hash", True)
+    assert sql.count("UNION") == 2 and '"גוש שלישי"' in sql
+
+
+def test_combined_reads_gush_colon_helka_groups():
+    sql = nr.link_select_sql("public", "append_x", {"gush": None, "helka": None,
+                                                    "helka_to": None, "combined": "gush_helka"},
+                             "row_hash", True)
+    assert "[:/]" in sql and "regexp_split_to_table" in sql
+
+
+def test_far_range_end_is_not_linked():
+    sql = nr.link_select_sql("public", "append_x", {"gush": "גוש", "helka": "מחלקה",
+                                                    "helka_to": "עד חלקה", "combined": None},
+                             "row_hash", True)
+    assert "UNION" not in sql and f"x.f + {nr.MAX_RANGE}" in sql and nr.MAX_RANGE == 200
+
+
+def test_row_fetch_uses_the_hash_index(monkeypatch):
+    import asyncio
+    from app.services import nadlan_query
+
+    async def fake_fetch(sql, *a):
+        return [{"t": "uuid"}]
+    monkeypatch.setattr(nadlan_query, "_fetch", fake_fetch)
+    nr._hash_types.clear()
+    w = asyncio.run(nr._fetch_where("public", "append_x", "row_hash", True))
+    assert w == 'l."row_hash" = ANY($1::uuid[]) AND l.last_seen IS NULL'
+    assert asyncio.run(nr._fetch_where("idx", "t", None, False)) == "md5(l::text) = ANY($1::text[])"
