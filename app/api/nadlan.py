@@ -239,6 +239,32 @@ async def nadlan_parcel_layers(
             "data": await nadlan_layers.parcel_catalog(parcel), "processed": True}
 
 
+@router.get("/parcel/{gush}/{helka}/registers")
+@limiter.limit("120/minute")
+@limiter.shared_limit(NADLAN_PER_CALLER, scope="nadlan")
+async def nadlan_parcel_registers(
+    request: Request,
+    gush: int = Path(..., ge=1, le=99_999_999),
+    helka: int = Path(..., ge=0, le=99_999_999),
+    suffix: int | None = Query(None, ge=0, le=999, description="תת-גוש"),
+    rows: int = Query(0, ge=0, le=5, description="שורות ראשונות לכל מאגר (0 עד 5)"),
+):
+    """The גוש/חלקה registers that name this parcel — the ``reg_…`` cubes of
+    /layers alone, without its spatial probes: one index read. Each with
+    ``hits`` (rows naming the parcel or its block), ``hits_parcel`` /
+    ``hits_gush``, ``has_geometry`` and ``built_at``; only registers with a
+    hit. ``rows`` adds each one's first rows. A parcel that does not exist
+    answers ``data: []``."""
+    await _require_ready()
+    from app.services import nadlan_registers
+    parcel = await nadlan_layers.parcel_row(gush, helka, suffix)
+    if not parcel:
+        return {"parcel_key": None, "data": [], "processed": True}
+    data = await nadlan_registers.parcel_registers(
+        int(parcel["gush"]), int(parcel["parcel"]), rows=rows)
+    return {"parcel_key": parcel["parcel_key"], "data": data, "processed": True}
+
+
 @router.get("/parcel/{gush}/{helka}/layer/{cube_id}")
 @limiter.limit("60/minute")
 @limiter.shared_limit(NADLAN_PER_CALLER, scope="nadlan")

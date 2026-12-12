@@ -369,6 +369,7 @@ def candidates(catalog: list[dict], covered: set[str] | None = None) -> list[dic
                     "title": rec.get("title") or table, "columns": names,
                     "cols": cols, "row_hash": row_hash,
                     "current_only": "last_seen" in names,
+                    "has_geometry": "geom" in names or "geometry_wkt" in names,
                     "est_rows": rec.get("est_rows")})
     return out
 
@@ -401,14 +402,47 @@ async def _set_table(conn, c: dict, **fields) -> None:
         fields["status"], fields.get("note"), fields.get("duration_ms"))
 
 
+def planned_status(c: dict) -> str | None:
+    """A table that will not be linked, and why — decided from its columns
+    alone: ``no_columns`` (no readable גוש), ``block_layer`` (a map of blocks:
+    a גוש and a geometry but no חלקה — גושים shape, תת"ג, מפתחות גושים — whose
+    one row per block would show up on every parcel of it). None: link it."""
+    cols = c.get("cols")
+    if not cols:
+        return "no_columns"
+    if (c.get("has_geometry") and not cols.get("helka") and not cols.get("combined")
+            and not cols.get("pairs")):
+        return "block_layer"
+    return None
+
+
+def _cols_key(cols: dict | None) -> tuple:
+    cols = cols or {}
+    return (cols.get("gush"), cols.get("helka"), cols.get("helka_to"), cols.get("combined"))
+
+
+def needs_build(c: dict, known: dict) -> bool:
+    """For the after-boot run: a table never built, one that failed, or one
+    whose columns or status the detection now reads differently (a fix to the
+    detection reaches the live links on the next boot, not the next night)."""
+    k = known.get((c["dataset_id"], f"{c['schema']}.{c['table']}"))
+    if k is None or k["status"] == "failed":
+        return True
+    planned = planned_status(c)
+    if planned:
+        return k["status"] != planned
+    return k["status"] != "ok" or _cols_key(c["cols"]) != (
+        k["gush_col"], k["helka_col"], k["helka_to_col"], k["combined_col"])
+
+
 async def build_table(c: dict) -> dict:
     """Rebuild one source table's links, in one transaction."""
     tbl = f"{c['schema']}.{c['table']}"
     t0 = time.monotonic()
     pool = await append_store.get_pool()
     async with pool.acquire() as conn:
-        if not c.get("cols"):
-            status = "no_columns"
+        status = planned_status(c)
+        if status:
             async with conn.transaction():
                 await conn.execute(
                     f"DELETE FROM public.{_qi(LINKS_TABLE)} WHERE dataset_id = $1 AND tbl = $2",
@@ -456,8 +490,9 @@ async def build_table(c: dict) -> dict:
 async def build(*, only_missing: bool = False) -> dict:
     """Link every candidate table; drop the links of tables no longer one.
 
-    ``only_missing`` builds just the tables with no state row yet (the
-    after-boot run: a dataset that qualified since the last night)."""
+    ``only_missing`` (the after-boot run) builds just the tables that need it:
+    new since the last night, failed, or read differently by the detection
+    than when they were built (``needs_build``)."""
     global _building
     if _building:
         return {"status": "busy"}
@@ -472,12 +507,12 @@ async def build(*, only_missing: bool = False) -> dict:
         cands = candidates(catalog)
         pool = await append_store.get_pool()
         async with pool.acquire() as conn:
-            known = {(r["dataset_id"], r["tbl"]) for r in await conn.fetch(
-                f"SELECT dataset_id, tbl FROM public.{_qi(TABLES_TABLE)}")}
+            known_rows = {(r["dataset_id"], r["tbl"]): dict(r) for r in await conn.fetch(
+                f"SELECT dataset_id, tbl, status, gush_col, helka_col, helka_to_col, "
+                f"combined_col FROM public.{_qi(TABLES_TABLE)}")}
+        known = set(known_rows)
         wanted = {(c["dataset_id"], f"{c['schema']}.{c['table']}") for c in cands}
-        todo = [c for c in cands
-                if not only_missing
-                or (c["dataset_id"], f"{c['schema']}.{c['table']}") not in known]
+        todo = [c for c in cands if not only_missing or needs_build(c, known_rows)]
         results = []
         for c in todo:
             results.append(await build_table(c))
@@ -540,7 +575,7 @@ async def _linked_tables() -> list[dict]:
         try:
             rows = await nadlan_query._fetch(
                 f"SELECT dataset_id, tbl, title, row_hash_col, gush_col, helka_col, "
-                f"helka_to_col, combined_col, links FROM public.{_qi(TABLES_TABLE)} "
+                f"helka_to_col, combined_col, links, built_at FROM public.{_qi(TABLES_TABLE)} "
                 f"WHERE status = 'ok' AND links > 0 ORDER BY title, tbl")
         except Exception as e:  # noqa: BLE001 — not built on this deployment yet
             logger.info("registers: state unavailable: %s", e)
@@ -622,8 +657,9 @@ async def _fetch_where(schema: str, table: str, col: str | None, current: bool) 
     return f"l.{_qi(col)} = ANY($1::{_hash_types[key]}[]){cur}"
 
 
-async def register_cube(c: dict, parcel: dict) -> dict:
-    """The rows of one register that name this parcel (or its block)."""
+async def register_cube(c: dict, parcel: dict, limit: int = MAX_FEATURES) -> dict:
+    """The rows of one register that name this parcel (or its block), at most
+    ``limit`` of them (the parcel's own rows first)."""
     from app.services import column_aliases, nadlan_layers, nadlan_query
     ds = c["datasets"][0]
     tables = [t for t in await _linked_tables() if t["dataset_id"] == ds]
@@ -656,7 +692,7 @@ async def register_cube(c: dict, parcel: dict) -> dict:
         sources.append({"dataset_id": ds, "table": t["tbl"],
                         "page_url": f"{nadlan_query.SITE}/versions/{ds}",
                         "row_url": nadlan_query._console_url(console)})
-        want = links[:MAX_FEATURES]
+        want = links[:max(0, limit - len(features))]
         if not want:
             continue
         on_parcel = {r["row_hash"]: r["on_parcel"] for r in want}
@@ -696,7 +732,64 @@ async def register_cube(c: dict, parcel: dict) -> dict:
             if fields and sig not in seen:
                 seen.add(sig)
                 features.append({"dataset_id": ds, "distance_m": 0.0, "fields": fields})
-    return {"available": True, "features": features[:MAX_FEATURES], "count": total,
+    return {"available": True, "features": features[:limit], "count": total,
             "sources": sources,
             "notes": ["ההתאמה לפי מספרי הגוש והחלקה כפי שנרשמו במאגר המקור. "
                       "מספור שהשתנה מאז (פרצלציה, הסדר) לא יתאים."]}
+
+
+# ── the fast path: registers alone, for a parcel card ──
+async def _has_geometry(tables: list[dict]) -> bool:
+    """Whether any of a dataset's linked tables carries a geometry (so the
+    dataset is also a map layer on OVER)."""
+    from app.services import nadlan_layers
+    for t in tables:
+        schema, table = t["tbl"].split(".", 1)
+        names = (await nadlan_layers._schema_cols(schema)).get(table) or []
+        if "geom" in names or "geometry_wkt" in names:
+            return True
+    return False
+
+
+async def parcel_registers(gush: int, helka: int, rows: int = 0) -> list[dict]:
+    """The registers that name one parcel, with counts — no spatial probe, one
+    index read on the links table. ``hits`` = rows naming the parcel or its
+    block; ``hits_parcel`` / ``hits_gush`` split it (a row that names only the
+    block counts in ``hits_gush``). Only registers with a hit; the parcel's own
+    rows first. ``rows`` > 0 adds each register's first rows (``features``, as
+    in ``register_cube``)."""
+    tables = await _linked_tables()
+    if not tables:
+        return []
+    from app.services import nadlan_query
+    counts = await nadlan_query._fetch(
+        f"SELECT dataset_id, count(DISTINCT row_hash)::int AS n, "
+        f"count(DISTINCT row_hash) FILTER (WHERE helka IS NOT NULL)::int AS np "
+        f"FROM public.{_qi(LINKS_TABLE)} WHERE {_MATCH} GROUP BY dataset_id",
+        int(gush), int(helka))
+    by_ds: dict[str, list[dict]] = {}
+    for t in tables:
+        by_ds.setdefault(t["dataset_id"], []).append(t)
+    out = []
+    for r in counts:
+        ts = by_ds.get(r["dataset_id"])
+        if not ts or not r["n"]:
+            continue
+        built = max((t["built_at"] for t in ts if t.get("built_at")), default=None)
+        out.append({"id": cube_id(r["dataset_id"]), "title": ts[0]["title"],
+                    "dataset_id": r["dataset_id"], "hits": r["n"],
+                    "hits_parcel": r["np"], "hits_gush": r["n"] - r["np"],
+                    "has_geometry": await _has_geometry(ts),
+                    "built_at": built.isoformat() if built else None})
+    out.sort(key=lambda x: (-x["hits_parcel"], -x["hits"], x["title"]))
+    if rows > 0 and out:
+        parcel = {"gush": gush, "parcel": helka}
+        cubes_by_id = {c["id"]: c for c in await cubes()}
+        sem = asyncio.Semaphore(4)
+
+        async def one(x):
+            async with sem:
+                body = await register_cube(cubes_by_id[x["id"]], parcel, limit=rows)
+            x["features"] = body.get("features", [])
+        await asyncio.gather(*(one(x) for x in out if x["id"] in cubes_by_id))
+    return out

@@ -202,3 +202,70 @@ def test_a_cell_with_several_links_opens_the_first():
     v = "https://a.gov.il/Documents/Tabu/x=; https://a.gov.il/Documents/TabuSrc/x="
     assert nadlan_layers._link_for("attachment_url", v) == "https://a.gov.il/Documents/Tabu/x="
     assert nadlan_layers._link_for("link", "https://a.gov.il/p?q=1") == "https://a.gov.il/p?q=1"
+
+
+def _cand(cols, geom):
+    return {"dataset_id": "d", "schema": "idx", "table": "t", "title": "x",
+            "cols": nr.detect_columns(cols), "has_geometry": geom}
+
+
+def test_block_maps_are_not_linked_but_block_registers_are():
+    # גושים shape: a block number and a geometry → a map of blocks
+    assert nr.planned_status(_cand(["GUSH_NUM", "GUSH_SUFFI", "geom"], True)) == "block_layer"
+    # הודעת עדכון קדסטר: a block number, no geometry → a register about blocks
+    assert nr.planned_status(_cand(["גוש", "תת גוש", "row_hash"], False)) is None
+    # a parcel layer with geometry is still linked
+    assert nr.planned_status(_cand(["gush", "helka", "geom"], True)) is None
+    assert nr.planned_status(_cand(["name"], False)) == "no_columns"
+
+
+def test_after_boot_rebuilds_new_failed_and_redetected_tables():
+    c = _cand(["gush_rishon", "chelka_rishona", "gush_sheni", "chelka_shnia"], False)
+    key = ("d", "idx.t")
+    row = {"status": "ok", "gush_col": "gush_rishon", "helka_col": "chelka_rishona",
+           "helka_to_col": None, "combined_col": None}
+    assert nr.needs_build(c, {}) is True                                   # new
+    assert nr.needs_build(c, {key: row}) is False                          # unchanged
+    assert nr.needs_build(c, {key: {**row, "status": "failed"}}) is True   # failed
+    assert nr.needs_build(c, {key: {**row, "gush_col": "gush_sheni",
+                                    "helka_col": "chelka_shnia"}}) is True  # redetected
+    blk = _cand(["GUSH_NUM", "geom"], True)
+    assert nr.needs_build(blk, {key: {**row, "gush_col": "GUSH_NUM", "helka_col": None}}) is True
+    assert nr.needs_build(blk, {key: {**row, "status": "block_layer"}}) is False
+
+
+def test_parcel_registers_splits_counts_and_keeps_only_hits(monkeypatch):
+    import asyncio
+    import datetime as dt
+    from app.services import nadlan_query
+    t = {"dataset_id": "9628311a-ce45-4d24-8e1f-126f7c4da5e7",
+         "tbl": "idx.tabu_search_verdict_2c31ede5_9628311a", "title": "פסקי דין",
+         "row_hash_col": "_row_hash", "gush_col": "Data.Block", "helka_col": "Data.Plot",
+         "helka_to_col": None, "combined_col": None, "links": 783,
+         "built_at": dt.datetime(2026, 12, 13, 2, 53, tzinfo=dt.timezone.utc)}
+    t2 = {**t, "dataset_id": "aa29e909-0000-0000-0000-000000000000",
+          "tbl": "public.append_subgushallshape_aa29e909", "title": "גושים"}
+
+    async def linked():
+        return [t, t2]
+
+    async def fetch(sql, *a):
+        assert "FILTER (WHERE helka IS NOT NULL)" in sql
+        return [{"dataset_id": t2["dataset_id"], "n": 2, "np": 0},
+                {"dataset_id": t["dataset_id"], "n": 1, "np": 1}]
+
+    async def cols(schema):
+        return {"tabu_search_verdict_2c31ede5_9628311a": ["Data.Block", "_row_hash"],
+                "append_subgushallshape_aa29e909": ["GUSH_NUM", "geom"]}
+
+    from app.services import nadlan_layers
+    monkeypatch.setattr(nr, "_linked_tables", linked)
+    monkeypatch.setattr(nadlan_query, "_fetch", fetch)
+    monkeypatch.setattr(nadlan_layers, "_schema_cols", cols)
+    out = asyncio.run(nr.parcel_registers(6638, 372))
+    assert [x["id"] for x in out] == ["reg_9628311a", "reg_aa29e909"]
+    a, b = out
+    assert (a["hits"], a["hits_parcel"], a["hits_gush"], a["has_geometry"]) == (1, 1, 0, False)
+    assert (b["hits"], b["hits_parcel"], b["hits_gush"], b["has_geometry"]) == (2, 0, 2, True)
+    assert a["built_at"].startswith("2026-12-13T02:53")
+    assert "features" not in a

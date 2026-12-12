@@ -506,6 +506,11 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
         example: "/api/nadlan/parcel/6319/225/layers",
       },
       {
+        path: "/api/nadlan/parcel/{gush}/{helka}/registers",
+        description: "המאגרים שמציינים את החלקה לפי גוש וחלקה (קוביות reg_…), בלי הבדיקות המרחביות — מהיר. לכל מאגר hits, hits_parcel / hits_gush (רשומות על הגוש בלבד), has_geometry ו-built_at; rows=1..5 מוסיף את הרשומות הראשונות.",
+        example: "/api/nadlan/parcel/6638/372/registers?rows=3",
+      },
+      {
         path: "/api/nadlan/parcel/{gush}/{helka}/source/{source}",
         description: "השורות המקוריות של מקור אחד לחלקה, כפי שפורסמו (processed=false), בעמודים: gazetteer, parcels, postal או stat_area.",
         example: "/api/nadlan/parcel/6319/225/source/gazetteer?limit=50",
@@ -802,7 +807,7 @@ const MCP_SERVERS: {
     path: "/nadlan/mcp",
     purpose:
       "שואלים בשפה חופשית על נכס — \"מה יש בגוש 6319 חלקה 225\", \"מה הכתובת הזו\" — ומקבלים את כל צורות הזיהוי האחרות: גוש, חלקה ותת-גוש, יישוב ומחוז, כתובות ומיקודים, הנקודה על המפה, האזור הסטטיסטי (א\"ס) עם אוכלוסייה ומדד חברתי-כלכלי, וסיכום עסקאות מיסוי מקרקעין. השרת יודע את המלכודות שמפילות תשובה שנראית נכונה: צמד גוש-חלקה עמום, שיוך כתובת שהוא ספציאלי ולא השוואת מחרוזות, ומדד חברתי-כלכלי שמתפרסם על חלוקת אזורים אחרת.",
-    tools: ["lookup_property", "search", "parcel_deals", "parcel_tenders", "parcel_layers", "parcel_layer", "layer_catalog", "parcel_source", "suggest_streets", "parcel_geometry", "coverage_stats"],
+    tools: ["lookup_property", "search", "parcel_deals", "parcel_tenders", "parcel_layers", "parcel_registers", "parcel_layer", "layer_catalog", "parcel_source", "suggest_streets", "parcel_geometry", "coverage_stats"],
   },
   {
     key: "deals",

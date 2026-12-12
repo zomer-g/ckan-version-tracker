@@ -25,6 +25,7 @@ PARITY = {
     "/api/nadlan/parcel/{gush}/{helka}/source/{source}": "parcel_source",
     "/api/nadlan/layers": "layer_catalog",
     "/api/nadlan/parcel/{gush}/{helka}/layers": "parcel_layers",
+    "/api/nadlan/parcel/{gush}/{helka}/registers": "parcel_registers",
     "/api/nadlan/parcel/{gush}/{helka}/layer/{cube_id}": "parcel_layer",
     "/api/nadlan/point": "lookup_property",
     "/api/nadlan/zip/{zip_code}": "lookup_property",
