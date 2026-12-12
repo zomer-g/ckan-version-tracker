@@ -504,6 +504,10 @@ async def lifespan(app: FastAPI):
     # after a deploy does not wait seconds for them (app/api/geo_layers.py).
     from app.api import geo_layers as _geo_layers
     _spawn(_geo_layers.prime())
+    # The crime index behind the parcel card's area section: built here, not
+    # by the first /api/nadlan/card after a deploy (which waited ~20-40 s).
+    from app.services import crime_index as _crime_index
+    _spawn(_crime_index.warm())
     from app.services import ocoi_db as _ocoi_db
     _spawn(_ocoi_db.revoke_private_from_console())
     from app.services import union_views
