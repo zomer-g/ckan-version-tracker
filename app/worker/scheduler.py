@@ -120,9 +120,13 @@ async def init_scheduler() -> None:
 
     # Search facets (app/services/dataset_facets.py). file_formats: every 20
     # minutes, re-reading only datasets that gained a version — the first runs
-    # after migration 076 backfill everything. field_flags: all flags nightly
-    # (and once shortly after boot), so a dataset tracked today is findable by
-    # its fields tomorrow; the admin endpoint recomputes on demand.
+    # after migration 076 backfill everything. field_flags: all flags hourly
+    # (and once shortly after boot). It was nightly, which left a collection
+    # tracked in the morning without its גוש/חלקה chip — on /data and in the
+    # content_fields search facet — until the next day, though its table was in
+    # the console within minutes. The recompute is one catalog read plus a write
+    # of only the rows whose flags changed. The admin endpoint still recomputes
+    # on demand.
     async def facets_file_formats_job() -> None:
         try:
             from app.services import dataset_facets
@@ -252,7 +256,7 @@ async def init_scheduler() -> None:
     )
     scheduler.add_job(
         facets_field_flags_job,
-        trigger=CronTrigger(hour=4, minute=23, timezone="Asia/Jerusalem"),
+        trigger=CronTrigger(minute=23, timezone="Asia/Jerusalem"),
         id="facets_field_flags",
         replace_existing=True,
         max_instances=1,
