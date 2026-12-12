@@ -80,9 +80,20 @@ FLAG_PATTERNS: dict[str, _Flag] = {
     # מחלקת/המחלקה is the department sense; the from-parcel column that reads
     # "מחלקה" survives on its table's גוש column anyway, which is the one a join
     # actually starts from.
+    #
+    # English spellings. gush/helka/chelka/parcel match anywhere in the name: a
+    # word boundary in front of them missed real cadastral keys glued to a
+    # prefix — `fromhelka`, `piscalgush` (fiscal block), `chelka`, `sub_chelka`.
+    # block/plot are the other common English pair (`Data.Block`/`Data.Plot` in
+    # gov.il's appraisal-decisions collectors, `blocknumber` in the GovMap block
+    # layers), so they need a boundary — `blockname`, `diblocksreg` and the like
+    # are not keys. `lot` is deliberately left out: in the live catalog it is
+    # the plan lot (מגרש — `lot_no` next to `taba_name`, `lotnum` next to
+    # `cdpnum`), which joins to a plan, not to the parcel map.
     "has_parcel": _Flag(
-        r"גוש|חלקה|חלקות|(^|[^a-z])(gush|parcel|helka)",
-        exclude=r"אבו גוש|גוש עציון|גוש חלב|גוש יער|היערני|מחלקת|המחלקה",
+        r"גוש|חלקה|חלקות|gush|parcel|helka|chelka|"
+        r"(^|[^a-z])(block|plot)(s|_?(num|no|number|id))?($|[^a-z])",
+        exclude=r"אבו גוש|גוש עציון|גוש חלב|גוש יער|היערני|מחלקת|המחלקה|forest",
     ),
     # A SHAPE, or the coordinates of one. Separate from has_parcel because the
     # two answer different questions: this one is "can I draw it", that one is

@@ -62,8 +62,22 @@ def test_parcel_matches_the_cadastral_keys_that_make_a_join_possible():
     a real column name from the live catalog."""
     for col in ["גוש", "מספר גוש", "תת גוש", "מחלקה", "עד חלקה", "מספר חלקה",
                 "gush", "gush_num", "gushnum", "GUSH_NUM", "gush_helka",
-                "parcel", "parcel_id", "parcel_1"]:
+                "parcel", "parcel_id", "parcel_1",
+                # Missed before: glued prefixes and the block/plot pair.
+                "fromhelka", "Data.FromHelka", "Data.Gush", "piscalgush",
+                "chelka", "sub_chelka", "chelka_rishona",
+                "Data.Block", "Data.Plot", "block", "plot", "block_number",
+                "blocknumber", "BlockNumber", "block_no", "block_id"]:
         assert _has("has_parcel", col), col
+
+
+def test_parcel_rejects_plan_lots_and_block_lookalikes():
+    """`lot` in the live catalog is a plan lot (מגרש), joined to a plan, not to
+    the parcel map; and block/plot only count as whole words."""
+    for col in ["lot", "lot_no", "lotnum", "Lot", "PlanLot", "lotteryid",
+                "blockname", "SDE_SDE_diblocksreg_AREA", "blockstatusdesc",
+                "plotting", "forest_gush_name"]:
+        assert not _has("has_parcel", col), col
 
 
 def test_parcel_rejects_place_names_and_forest_blocks():
