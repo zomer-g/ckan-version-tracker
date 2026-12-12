@@ -341,6 +341,22 @@ def covered_datasets() -> set[str]:
     return {d for c in nadlan_layers.registry() for d in c["datasets"]} | set(DEDICATED)
 
 
+async def real_columns() -> dict[tuple[str, str], list[str]]:
+    """{(schema, table): [column names]} for public and idx, straight from
+    information_schema — every column, bookkeeping included. (The append_store
+    column helpers hide ``row_hash``, which is exactly what is needed here.)"""
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT table_schema, table_name, column_name FROM information_schema.columns "
+            "WHERE table_schema IN ('public', 'idx') "
+            "ORDER BY table_schema, table_name, ordinal_position")
+    out: dict[tuple[str, str], list[str]] = {}
+    for r in rows:
+        out.setdefault((r["table_schema"], r["table_name"]), []).append(r["column_name"])
+    return out
+
+
 def candidates(catalog: list[dict], covered: set[str] | None = None,
                real_columns: dict[tuple[str, str], list[str]] | None = None) -> list[dict]:
     """The source tables to link, from /data catalog records: every table of a
@@ -515,14 +531,11 @@ async def build(*, only_missing: bool = False) -> dict:
         await ensure_tables()
         async with async_session() as db:
             catalog = await data_catalog.build_catalog(db, use_cache=False)
-        real: dict[tuple[str, str], list[str]] = {}
-        for schema in ("public", "idx"):
-            try:
-                for t, cs in (await append_store.schema_table_columns(schema)).items():
-                    real[(schema, t)] = [c["name"] if isinstance(c, dict) else str(c)
-                                         for c in cs]
-            except Exception:  # noqa: BLE001 — fall back to the catalog's columns
-                logger.warning("registers: columns of %s unavailable", schema, exc_info=True)
+        try:
+            real = await real_columns()
+        except Exception:  # noqa: BLE001 — fall back to the catalog's columns
+            logger.warning("registers: real columns unavailable", exc_info=True)
+            real = None
         cands = candidates(catalog, real_columns=real)
         pool = await append_store.get_pool()
         async with pool.acquire() as conn:
