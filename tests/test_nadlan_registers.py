@@ -141,3 +141,11 @@ def test_whole_row_hash_when_the_table_has_none():
                              {"gush": "מספר גוש", "helka": "חלקות קרקעיות",
                               "helka_to": None, "combined": None}, None, False)
     assert "md5(l::text)" in sql
+
+
+def test_zero_is_no_number():
+    # Data.Plot = "0" is a block-level row, not parcel 0
+    sql = nr.link_select_sql("idx", "t", {"gush": "Data.Block", "helka": "Data.Plot",
+                                         "helka_to": None, "combined": None}, "_row_hash", False)
+    assert "m[1]::int > 0" in sql
+    assert ", 0)" in nr._int_sql("x")

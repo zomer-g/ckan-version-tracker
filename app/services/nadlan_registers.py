@@ -168,8 +168,9 @@ def detect_columns(columns: list[str]) -> dict | None:
 
 # ── the SQL that reads them ──
 def _int_sql(expr: str) -> str:
-    """The first number in a value, as an int, or NULL."""
-    return f"NULLIF(substring(({expr})::text from '([0-9]{{1,7}})'), '')::int"
+    """The first number in a value, as an int; NULL when there is none or it
+    is 0 (the registers write "0" for "no חלקה")."""
+    return f"NULLIF(NULLIF(substring(({expr})::text from '([0-9]{{1,7}})'), '')::int, 0)"
 
 
 def _numbers_sql(expr: str, max_digits: int) -> str:
@@ -198,7 +199,8 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
             CROSS JOIN LATERAL (SELECT ARRAY(
                 SELECT m[1]::int FROM {_numbers_sql(c, 7)} AS m LIMIT {MAX_LIST})
               AS a) n
-            LEFT JOIN LATERAL unnest(n.a[2:{MAX_LIST}]) AS h(h) ON true
+            LEFT JOIN LATERAL (SELECT x FROM unnest(n.a[2:{MAX_LIST}]) AS x
+                               WHERE x > 0) AS h(h) ON true
             WHERE n.a[1] > 0 AND {rh} IS NOT NULL{cur}"""
     g = _int_sql(f"l.{_qi(cols['gush'])}")
     if cols.get("helka") and cols.get("helka_to"):
@@ -217,7 +219,8 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
         c = f"l.{_qi(cols['helka'])}"
         helka = f"""
             LEFT JOIN LATERAL (
-              SELECT m[1]::int AS h FROM {_numbers_sql(c, 6)} AS m LIMIT {MAX_LIST}
+              SELECT m[1]::int AS h FROM {_numbers_sql(c, 6)} AS m
+              WHERE m[1]::int > 0 LIMIT {MAX_LIST}
             ) hh ON true"""
     else:
         helka = " LEFT JOIN LATERAL (SELECT NULL::int AS h) hh ON true"
