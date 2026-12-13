@@ -58,7 +58,7 @@ TOOLS: list[dict] = [
                 "content_fields": {
                     "type": "array",
                     "items": {"type": "string", "enum": list(dataset_facets.CONTENT_FIELDS)},
-                    "description": "רק מאגרים שהטבלה שלהם כוללת שדה מכל הסוגים האלה (וגם): locality = שם יישוב, authority = רשות מקומית, ministry = משרד ממשלתי, date = תאריך, geometry = מידע מרחבי (גאומטריה/קואורדינטות), parcel = גוש/חלקה. הסיווג לפי שמות העמודות, כמו בקונסולת /data.",
+                    "description": "רק מאגרים שהטבלה שלהם כוללת שדה מכל הסוגים האלה (וגם): locality = שם יישוב, authority = רשות מקומית, ministry = משרד ממשלתי, date = תאריך, geometry = מידע מרחבי (גאומטריה/קואורדינטות), parcel = גוש/חלקה, address = כתובת. הסיווג לפי שמות העמודות, כמו בקונסולת /data.",
                 },
                 "file_formats": {
                     "type": "array",
