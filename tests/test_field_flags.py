@@ -111,3 +111,61 @@ def test_the_two_spatial_flags_answer_different_questions():
     flags = asyncio.run(ff.compute_for_columns(
         {"jlm": jlm}, ("has_parcel", "has_geometry")))
     assert flags["jlm"] == {"has_parcel": True, "has_geometry": False}
+
+
+# ── Transliterated Hebrew column names (measured on the live catalog) ────────
+
+def test_locality_matches_transliterated_yishuv():
+    for col in ["SHEM_YISHUV", "SEMEL_YESHUV", "ISV_SHEM_ISHUV", "yeshuvkod",
+                "shemyishuv", "Data.TeurYshuv", "zurat_ishuv", "semel_ishuv_pnim"]:
+        assert _has("has_locality", col), col
+
+
+def test_locality_rejects_chishuv_calculation():
+    for col in ["CHISHUV_MAS", "shitat_hishuv", "taarich_chishuv"]:
+        assert not _has("has_locality", col), col
+
+
+def test_authority_matches_transliterated_rashut():
+    for col in ["SHEM_RASHUT", "Rashut_Mekomit", "RASHUTMEKO", "rashut_semel",
+                "eshkol_rashut", "RashutMekomitAtarSvivati"]:
+        assert _has("has_authority", col), col
+
+
+def test_authority_rejects_bodies_that_are_not_local_authorities():
+    for col in ["RashutPituach", "rashutnikuz", "codestatusharashut",
+                "yachadmutzarashut", "yachadkayamrashut"]:
+        assert not _has("has_authority", col), col
+
+
+def test_address_matches_street_addresses():
+    for col in ["Address", "KTOVET_MOSAD", "כתובת", "GeneralAddress", "adress",
+                "full_addre", "IesAddress", "mailing_address_", "כתובת - רחוב",
+                "כתובת האתר", "KtovetAtarSvivatiMenifa", "Data.Ktovet", "addr_he"]:
+        assert _has("has_address", col), col
+
+
+def test_address_rejects_internet_mail_and_file_addresses():
+    for col in ["Internet_Address", "WebAddress", "email_address", "IP_Address",
+                "url_address", "mail_addrs", "כתובת מייל", "כתובת באינטרנט",
+                "כתובת  אתר האינטרנט", "כתובת דואר אלקטרוני", "כתובת הקובץ",
+                "in_address_list", "n_addresses"]:
+        assert not _has("has_address", col), col
+
+
+def test_address_vetoed_in_a_documents_index():
+    # שם הקובץ / סוג / גודל (בתים) / כתובת: here "כתובת" is the file's URL.
+    doc_index = [{"name": n} for n in ["כותרת", "שם הקובץ", "סוג", "גודל (בתים)", "כתובת"]]
+    assert not ff._col_has(doc_index, ff.FLAG_PATTERNS["has_address"])
+    # The veto is the address flag's own: the same table may still carry others.
+    assert not ff.FLAG_PATTERNS["has_date"].veto_columns
+
+
+def test_shkifut_bechinuch_datasets_get_their_tags():
+    """The Ministry of Education's שקיפות בחינוך source publishes raw columns."""
+    out = asyncio.run(ff.compute_for_columns({
+        "mosadot": [{"name": "SEMEL_MOSAD"}, {"name": "SHEM_RASHUT"}, {"name": "KTOVET_MOSAD"}],
+        "site_list": [{"name": "Name"}, {"name": "Address"}],
+    }, ("has_authority", "has_address", "has_locality")))
+    assert out["mosadot"] == {"has_authority": True, "has_address": True, "has_locality": False}
+    assert out["site_list"] == {"has_authority": False, "has_address": True, "has_locality": False}

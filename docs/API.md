@@ -58,7 +58,7 @@ List datasets. Returns a paginated envelope.
 | `tag_id` | UUID, **repeatable** | — | Restrict to datasets carrying this tag. Repeat the parameter to require **multiple** tags (AND-logic). |
 | `tag` | string, **repeatable** | — | Same as `tag_id` but matches by tag NAME (case-insensitive). Mix-and-match with `tag_id` is allowed. |
 | `status` | `active` \| `pending` \| `all` | `active` | Default hides rejected and pending submissions. |
-| `has_field` | string, **repeatable** or comma-separated | — | Content field the dataset's table holds: `locality` (יישוב), `authority` (רשות מקומית), `ministry` (משרד ממשלתי), `date` (תאריך), `geometry` (מידע מרחבי), `parcel` (גוש/חלקה). Classified from column names, as on the /data console. **AND**-combined. Unknown name → 400. |
+| `has_field` | string, **repeatable** or comma-separated | — | Content field the dataset's table holds: `locality` (יישוב), `authority` (רשות מקומית), `ministry` (משרד ממשלתי), `date` (תאריך), `geometry` (מידע מרחבי), `parcel` (גוש/חלקה), `address` (כתובת). Classified from column names, as on the /data console. **AND**-combined. Unknown name → 400. |
 | `file_format` | string, **repeatable** or comma-separated | — | Type of file the dataset's versions hold: `csv`, `xlsx` (incl. xls), `json`, `geojson`, `shp`, `gpkg`, `parquet`, `kml`, `pdf`, `docx`, `xml`, `txt`, `zip`. **OR**-combined. Unknown format → 400. |
 | `limit` | integer 1–500 | `100` | Page size. |
 | `offset` | integer ≥ 0 | `0` | Page offset. |

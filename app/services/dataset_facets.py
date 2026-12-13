@@ -41,6 +41,7 @@ CONTENT_FIELDS: dict[str, tuple[str, str]] = {
     "date": ("has_date", "תאריך"),
     "geometry": ("has_geometry", "מידע מרחבי"),
     "parcel": ("has_parcel", "גוש/חלקה"),
+    "address": ("has_address", "כתובת"),
     # Computed from the data, not from column names: a GovMap layer with at
     # least one feature outside Israel, איו"ש and Israel's maritime area
     # together (app/services/govmap_abroad.py).

@@ -35,11 +35,15 @@ class _Flag:
     """A column-name classifier: match if any pattern hits and no exclusion does."""
 
     def __init__(self, include: str, exclude: str | None = None,
-                 column_types: tuple[str, ...] = ()):
+                 column_types: tuple[str, ...] = (),
+                 veto_columns: tuple[str, ...] = ()):
         self.include = re.compile(include)
         self.exclude = re.compile(exclude) if exclude else None
         # A column of one of these SQL types matches whatever its name.
         self.column_types = column_types
+        # A table holding any of these exact column names never has the flag:
+        # it marks a table shape where the matching name means something else.
+        self.veto_columns = frozenset(veto_columns)
 
     def matches(self, col: str) -> bool:
         if not self.include.search(col):
@@ -52,13 +56,22 @@ class _Flag:
 # key -> classifier. Hebrew is case-flat; the English alternatives are lowercased
 # before matching (see _col_has). Mirrors the audited /data detection query.
 FLAG_PATTERNS: dict[str, _Flag] = {
+    # Transliterated Hebrew is matched too: many sources publish raw column
+    # names like SHEM_YISHUV / SEMEL_YESHUV / ISV_SHEM_ISHUV / teuryshuv. Every
+    # spelling below was measured on the live catalog (information_schema,
+    # 2026-12). chishuv/hishuv ("calculation") contain "ishuv" — excluded.
     "has_locality": _Flag(
-        r"יישוב|ישוב|עיר|(^|[^a-z])(city|town|locality)",
-        exclude=r"עירוני|capacity",
+        r"יישוב|ישוב|עיר|(^|[^a-z])(city|town|locality)|ishuv|yeshuv|yshuv",
+        exclude=r"עירוני|capacity|chishuv|hishuv",
     ),
+    # rashut: SHEM_RASHUT, Rashut_Mekomit, RASHUTMEKO, rashut_semel. Measured
+    # false friends: RashutPituach (a developing body in רמ"י tenders),
+    # rashutnikuz (a drainage authority), and a planning layer's
+    # codestatusharashut / yachad*rashut (plan status and housing units, not a
+    # named authority).
     "has_authority": _Flag(
-        r"רשות|מועצה|(^|[^a-z])(authority|municipal)",
-        exclude=r"לרשות|ברשות|רשותם",
+        r"רשות|מועצה|(^|[^a-z])(authority|municipal)|rashut",
+        exclude=r"לרשות|ברשות|רשותם|pituach|nikuz|statusharashut|yachad",
     ),
     "has_ministry": _Flag(
         r"משרד|ministry|(^|[^a-z])office($|[^a-z])",
@@ -108,6 +121,25 @@ FLAG_PATTERNS: dict[str, _Flag] = {
         # anyway, but a renamed one must not fall through.
         column_types=("geometry",),
     ),
+    # A street ADDRESS: address / adress / addr / ktovet / כתובת (KTOVET_MOSAD,
+    # GeneralAddress, full_addre, IesAddress, mailing_address_). The exclusions
+    # were measured on the live catalog: internet / web / e-mail / URL / IP
+    # addresses (Internet_Address, "כתובת באינטרנט", "כתובת מייל",
+    # "כתובת דואר אלקטרוני", mail_addrs next to street_nam/house_num), a file's
+    # link ("כתובת הקובץ"), and the address index's own bookkeeping columns
+    # (in_address_list, n_addresses). A postal mailing address IS an address
+    # (a GovMap layer's mailing_address_ holds street addresses), so it stays.
+    # "כתובת האתר" stays too: in the cellular-antennas register it is the
+    # antenna site's street address.
+    "has_address": _Flag(
+        r"כתובת|addr|adress|ktovet",
+        exclude=r"אינטרנט|מייל|דואר אלקטרוני|דוא\"ל|הקובץ|קישור|"
+                r"internet|web|e_?mail|(^|[^a-z])mail_?addr|(^|[^a-z])ip_?addr|url|"
+                r"(^|_)(in|n)_address",
+        # A documents index (שם הקובץ, סוג, גודל (בתים), כתובת) calls the
+        # file's URL just "כתובת": in such a table no column is a street address.
+        veto_columns=("גודל (בתים)",),
+    ),
 }
 
 DEFAULT_FIELDS = ("has_locality",)
@@ -118,6 +150,10 @@ ALL_FIELDS = tuple(FLAG_PATTERNS)
 
 def _col_has(columns: list, flag: _Flag) -> bool:
     """True if any column name in this table matches the flag."""
+    if flag.veto_columns and any(
+        (c["name"] if isinstance(c, dict) else str(c)) in flag.veto_columns for c in columns
+    ):
+        return False
     for c in columns:
         name = c["name"] if isinstance(c, dict) else str(c)
         if flag.column_types and isinstance(c, dict) and c.get("type") in flag.column_types:
