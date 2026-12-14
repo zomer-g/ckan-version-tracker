@@ -35,10 +35,8 @@ import logging
 import re
 import statistics
 import time
-from contextlib import asynccontextmanager
 from datetime import date
 
-import asyncpg
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -260,65 +258,15 @@ async def _require(db: AsyncSession, chain_filter: list[str] | None, role: str =
     return entries
 
 
-# Every price query is a UNION over all the chains' tables. On 2026-12-14 a
-# client walking barcodes (compare + promotions + history, ~1 request a second,
-# under the per-IP rate limit) kept enough of them running at once to saturate
-# the database: statement timeouts here, then the app's own pool ran dry and
-# every other route answered 500 for an hour. So at most PRICES_CONCURRENCY of
-# them run at a time, at most PRICES_QUEUE wait, and the rest are told to come
-# back (503 + Retry-After, via append_store.PublicReadBusy) instead of piling on.
+# Every price query is a UNION over all the chains' tables; a barcode crawler
+# saturated the database with them on 2026-12-14 (see append_store.ReadGate).
 PRICES_CONCURRENCY = 4
 PRICES_QUEUE = 8
-
-
-class _Gate:
-    """A semaphore with a bounded queue. Rebinds to the running loop, so a
-    process that runs several loops (the test suite) never shares one."""
-
-    def __init__(self):
-        self.active = 0
-        self.waiting = 0
-        self.busy = 0
-        self._sem: asyncio.Semaphore | None = None
-        self._loop = None
-
-    @asynccontextmanager
-    async def admit(self):
-        loop = asyncio.get_running_loop()
-        if self._loop is not loop:
-            self._loop, self._sem = loop, asyncio.Semaphore(PRICES_CONCURRENCY)
-            self.active = self.waiting = 0
-        if self.active >= PRICES_CONCURRENCY and self.waiting >= PRICES_QUEUE:
-            self.busy += 1
-            raise append_store.PublicReadBusy("price queries are at capacity")
-        self.waiting += 1
-        try:
-            await self._sem.acquire()
-        finally:
-            self.waiting -= 1
-        self.active += 1
-        try:
-            yield
-        finally:
-            self.active -= 1
-            self._sem.release()
-
-
-_gate = _Gate()
+_gate = append_store.ReadGate("price", PRICES_CONCURRENCY, PRICES_QUEUE)
 
 
 async def _fetch(sql: str, params: list) -> list[dict]:
-    async with _gate.admit():
-        pool = await append_store.get_readonly_pool()
-        async with pool.acquire() as conn:
-            async with conn.transaction(readonly=True):
-                await conn.execute(f"SET LOCAL statement_timeout = {SQL_TIMEOUT_MS}")
-                try:
-                    rows = await conn.fetch(sql, *params)
-                except asyncpg.exceptions.QueryCanceledError as e:
-                    raise append_store.PublicReadBusy(
-                        "price query ran past its time limit") from e
-    return [dict(r) for r in rows]
+    return await append_store.gated_fetch(_gate, sql, params, SQL_TIMEOUT_MS)
 
 
 def _f(value) -> float | None:

@@ -44,17 +44,15 @@ CAVEATS = [
 
 
 async def _fetch(sql: str, *args, timeout_ms: int = _TIMEOUT_MS) -> list[dict]:
-    pool = await append_store.get_readonly_pool()
-    async with pool.acquire() as conn:
-        async with conn.transaction(readonly=True):
-            await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
-            rows = await conn.fetch(sql, *args)
-    return [dict(r) for r in rows]
+    from app.services import deals_query
+    return await append_store.gated_fetch(deals_query.gate, sql, args, timeout_ms)
 
 
 async def _require_ready() -> dict:
     try:
         rows = await _fetch(f"SELECT version_number, rows, with_point, loaded_at FROM {STATE}")
+    except append_store.PublicReadBusy:
+        raise                       # busy is busy (503), not "not loaded yet"
     except Exception:  # noqa: BLE001 — table not created yet
         rows = []
     if not rows:
