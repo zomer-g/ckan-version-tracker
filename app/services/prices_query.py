@@ -31,6 +31,7 @@ Prices are parsed in Python (``_f``) rather than cast in SQL, so one chain's
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import statistics
@@ -197,13 +198,27 @@ def _schedule_indexes(entries: list[dict]) -> None:
     millions of rows per chain."""
     todo = [e for e in entries
             if any(t not in _indexed for t in e["tables"].values())]
-    if not todo:
+    if not todo or _index_task.get("running"):
+        # One pass at a time: two passes racing on the same CREATE INDEX IF NOT
+        # EXISTS leave one of them on "duplicate key … pg_class_relname_nsp_index"
+        # (55 such warnings after the 2026-12-14 deploy).
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    loop.create_task(_ensure_indexes(todo))
+
+    async def run():
+        _index_task["running"] = True
+        try:
+            await _ensure_indexes(todo)
+        finally:
+            _index_task["running"] = False
+
+    loop.create_task(run())
+
+
+_index_task: dict = {"running": False}
 
 
 # Item lookups compare the code with its leading zeros stripped (see
@@ -272,8 +287,84 @@ PRICES_QUEUE = 8
 _gate = append_store.ReadGate("price", PRICES_CONCURRENCY, PRICES_QUEUE)
 
 
+# Where a slow price query spends its time. The public SQL console refuses
+# EXPLAIN, and guessing cost a deploy (#124: an index that changed nothing). So
+# a price query that took longer than PROFILE_SLOW_S is, at most once every
+# PROFILE_EVERY_S, run again under EXPLAIN (ANALYZE, BUFFERS) in the background
+# — after its answer has gone out, through the same gate — and the plan's
+# costliest nodes are logged as "prices plan: …".
+PROFILE_SLOW_S = 2.0
+PROFILE_EVERY_S = 600.0
+_profile: dict = {"last": 0.0, "running": False}
+
+
 async def _fetch(sql: str, params: list) -> list[dict]:
-    return await append_store.gated_fetch(_gate, sql, params, SQL_TIMEOUT_MS)
+    started = time.monotonic()
+    rows = await append_store.gated_fetch(_gate, sql, params, SQL_TIMEOUT_MS)
+    took = time.monotonic() - started
+    if took >= PROFILE_SLOW_S:
+        _maybe_profile(sql, params, took)
+    return rows
+
+
+def _maybe_profile(sql: str, params: list, took: float) -> None:
+    now = time.monotonic()
+    if _profile["running"] or now - _profile["last"] < PROFILE_EVERY_S:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _profile.update(running=True, last=now)
+
+    async def run():
+        try:
+            plan = await append_store.gated_fetch(
+                _gate, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params,
+                SQL_TIMEOUT_MS * 2)
+            raw = next(iter(plan[0].values())) if plan else None
+            doc = json.loads(raw) if isinstance(raw, str) else raw
+            logger.info("prices plan: took %.1fs; %s", took, summarize_plan(doc))
+        except Exception as e:  # noqa: BLE001 — a diagnostic must never hurt a read
+            logger.info("prices plan: could not profile: %s", e)
+        finally:
+            _profile["running"] = False
+
+    loop.create_task(run())
+
+
+def summarize_plan(doc, top: int = 8) -> str:
+    """The plan's costliest nodes by their OWN time (total × loops, less their
+    children's), with loops, rows and blocks read from disk."""
+    root = (doc[0] if isinstance(doc, list) else doc or {}).get("Plan") or {}
+    nodes: list[dict] = []
+
+    def walk(n: dict) -> float:
+        loops = n.get("Actual Loops") or 1
+        total = (n.get("Actual Total Time") or 0.0) * loops
+        kids = sum(walk(c) for c in n.get("Plans") or [])
+        nodes.append({
+            "self_ms": max(0.0, total - kids),
+            "node": n.get("Node Type"),
+            "rel": n.get("Relation Name") or n.get("Index Name") or n.get("Function Name"),
+            "index": n.get("Index Name"),
+            "loops": loops,
+            "rows": n.get("Actual Rows"),
+            "read": n.get("Shared Read Blocks", 0),
+            "hit": n.get("Shared Hit Blocks", 0),
+        })
+        return total
+
+    total = walk(root) if root else 0.0
+    nodes.sort(key=lambda x: -x["self_ms"])
+    parts = [f"total {total:.0f}ms"]
+    for x in nodes[:top]:
+        parts.append(
+            f"{x['self_ms']:.0f}ms {x['node']}"
+            + (f" on {x['rel']}" if x["rel"] else "")
+            + (f" via {x['index']}" if x["index"] and x["index"] != x["rel"] else "")
+            + f" loops={x['loops']} rows={x['rows']} read={x['read']} hit={x['hit']}")
+    return " | ".join(parts)
 
 
 def _f(value) -> float | None:
