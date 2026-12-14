@@ -40,7 +40,7 @@ travel with it rather than being left for the UI to remember.
 """
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 
-from app.rate_limit import limiter
+from app.rate_limit import NADLAN_PER_HOUR, limiter
 from app.services import (nadlan_layers, nadlan_query, nadlan_search, nadlan_sources,
                           nadlan_text)
 
@@ -51,7 +51,7 @@ router = APIRouter(prefix="/api/nadlan", tags=["nadlan"])
 # A person on the site opens a parcel in ~5-15 calls (envelope, geometry, deals,
 # layers, a card or two); 300/minute is far above that and far below the
 # 1,277/minute a sweep reached on 25.11. Signed-in callers get the usual multiple.
-NADLAN_PER_CALLER = "300/minute"
+NADLAN_PER_CALLER = "300/minute;" + NADLAN_PER_HOUR
 
 # Stated on every response so a caller cannot mistake the crosswalk for a
 # primary source. Each is a measured limit, not a guess — see docs/nadlan.md.

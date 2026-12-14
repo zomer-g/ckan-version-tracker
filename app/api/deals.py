@@ -37,7 +37,7 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
-from app.rate_limit import limiter
+from app.rate_limit import DEALS_PER_HOUR, limiter
 from app.services import deals_notes, deals_query, nadlan_query
 
 router = APIRouter(prefix="/api/deals", tags=["deals"])
@@ -155,6 +155,7 @@ async def _with_address(f: dict) -> tuple[dict, dict | None, dict | None]:
 
 @router.get("/stats")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_stats(request: Request):
     """Hero counters: rows, span, settlements, parcels, and the tracked dataset
     they come from, so every number on the page is one click from its source."""
@@ -164,6 +165,7 @@ async def deals_stats(request: Request):
 
 @router.get("/settlements")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_settlements(request: Request):
     """Every settlement name in the register, with its deal count.
 
@@ -176,6 +178,7 @@ async def deals_settlements(request: Request):
 
 @router.get("/natures")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_natures(request: Request):
     await _require_ready()
     data = deals_notes.annotate_natures(await deals_query.natures())
@@ -184,6 +187,7 @@ async def deals_natures(request: Request):
 
 @router.get("/areas")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_areas(
     request: Request,
     settlement: str = Query(..., max_length=100, description="שם היישוב כפי שפורסם במאגר"),
@@ -201,6 +205,7 @@ async def deals_areas(
 
 @router.get("/search")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_search(
     request: Request,
     filters: DealFilters = Depends(),
@@ -222,6 +227,7 @@ async def deals_search(
 
 @router.get("/series")
 @limiter.limit("30/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_series(request: Request, filters: DealFilters = Depends()):
     """Deals and the MEDIAN reported price per year, under the same filter as
     /search. Median, because one sale of a whole building moves a mean by
@@ -237,6 +243,7 @@ async def deals_series(request: Request, filters: DealFilters = Depends()):
 
 @router.get("/breakdown")
 @limiter.limit("30/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_breakdown(
     request: Request,
     filters: DealFilters = Depends(),
@@ -253,6 +260,7 @@ async def deals_breakdown(
 
 @router.get("/compare")
 @limiter.limit("20/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_compare(
     request: Request,
     year_from: int = Query(..., ge=1998, le=2100),
@@ -293,6 +301,7 @@ _LOG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file_
 
 @router.get("/log")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_log(request: Request):
     """What was found in the register and what was fixed here, newest first.
     The rows themselves are never changed; this is where every change around
@@ -303,6 +312,7 @@ async def deals_log(request: Request):
 
 @router.get("/parcel/{gush}/{helka}")
 @limiter.limit("120/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def deals_parcel(
     request: Request,
     gush: int = Path(..., ge=1, le=99_999_999),
