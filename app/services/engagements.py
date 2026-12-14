@@ -781,6 +781,7 @@ _ready: dict = {"at": 0.0, "ok": False}
 
 def invalidate_cache() -> None:
     _ready["at"] = 0.0
+    _stats["at"] = 0.0
 
 
 async def _fetch(sql: str, *args) -> list[dict]:
@@ -989,8 +990,43 @@ async def history(key: str, limit: int = 100) -> list[dict]:
     return [with_links(r) for r in rows]
 
 
+#: The stats box counts every row of the tables — exact count(*) over millions
+#: of rows, on every page view. With the database short of cache on 2026-12-14
+#: that ran past its 15 s limit and the page opened on an error. The figures
+#: change only when a load runs (which calls invalidate_cache), so they are
+#: kept for STATS_TTL_S, computed by one request at a time with a longer limit,
+#: and a failed refresh keeps serving the last good copy.
+STATS_TTL_S = 1800
+STATS_TIMEOUT_MS = 60_000
+_stats: dict = {"at": 0.0, "value": None, "lock": None, "loop": None}
+
+
 async def stats() -> dict:
-    rows = await _fetch(
+    if _stats["value"] is not None and time.time() - _stats["at"] < STATS_TTL_S:
+        return _stats["value"]
+    loop = asyncio.get_running_loop()
+    if _stats["loop"] is not loop:
+        _stats["loop"], _stats["lock"] = loop, asyncio.Lock()
+    async with _stats["lock"]:
+        if _stats["value"] is not None and time.time() - _stats["at"] < STATS_TTL_S:
+            return _stats["value"]
+        try:
+            value = await _stats_now()
+        except append_store.PublicReadBusy:
+            if _stats["value"] is not None:
+                return _stats["value"]
+            raise
+        _stats.update(at=time.time(), value=value)
+        return value
+
+
+async def _stats_fetch(sql: str) -> list[dict]:
+    async with append_store.public_read(f"{STATS_TIMEOUT_MS}ms") as conn:
+        return [dict(r) for r in await conn.fetch(sql)]
+
+
+async def _stats_now() -> dict:
+    rows = await _stats_fetch(
         f"""SELECT
               (SELECT count(*) FROM public.{_qi(ROWS_TABLE)}) AS rows,
               (SELECT count(*) FROM public.{_qi(ROWS_TABLE)} WHERE is_latest) AS latest_rows,
@@ -1002,7 +1038,7 @@ async def stats() -> dict:
               (SELECT max(report_year) FROM public.{_qi(FILES_TABLE)} WHERE status = 'loaded') AS year_max,
               (SELECT max(version_number) FROM public.{_qi(FILES_TABLE)}) AS version_number,
               (SELECT max(loaded_at) FROM public.{_qi(FILES_TABLE)}) AS loaded_at""")
-    by_status = await _fetch(
+    by_status = await _stats_fetch(
         f"SELECT status, count(*) AS files, sum(rows_loaded) AS rows "
         f"FROM public.{_qi(FILES_TABLE)} GROUP BY status ORDER BY files DESC")
     return {**_jsonable(rows[0]), "by_status": [_jsonable(r) for r in by_status]}

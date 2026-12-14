@@ -354,3 +354,36 @@ def test_a_postal_point_only_fills_or_upgrades_our_own_centroid():
 
 def test_the_merge_re_applies_postal_points_after_a_rebuild():
     assert "_apply_postal()" in inspect.getsource(gp.merge)
+
+
+def test_the_scheduled_merge_skips_when_nothing_it_reads_changed(monkeypatch):
+    """A no-op full pass took 11 minutes of disk by 2026-12-14. The hourly job
+    runs the merge once, then again only when a write counter moved."""
+    import asyncio
+
+    from app.services import address_govmap_parcels as gmp
+
+    state = {"fp": ("a", 1), "merges": 0}
+
+    async def noop():
+        return None
+
+    async def fingerprint():
+        return state["fp"]
+
+    async def merge(**kw):
+        state["merges"] += 1
+        return {"inserted": 0}
+
+    monkeypatch.setattr(gmp, "ensure_tables", noop)
+    monkeypatch.setattr(gmp, "resolve_parcels", noop)
+    monkeypatch.setattr(gmp, "_fingerprint", fingerprint)
+    monkeypatch.setattr(gmp, "merge", merge)
+    monkeypatch.setattr(gmp, "_last_fingerprint", None)
+
+    assert asyncio.run(gmp.merge_if_changed()) == {"inserted": 0}   # first run after boot
+    assert asyncio.run(gmp.merge_if_changed()) is None             # nothing moved
+    assert state["merges"] == 1
+    state["fp"] = ("a", 2)                                         # a new row arrived
+    assert asyncio.run(gmp.merge_if_changed()) == {"inserted": 0}
+    assert state["merges"] == 2

@@ -742,6 +742,56 @@ async def merge(*, dry_run: bool = False) -> dict:
     return out
 
 
+#: What the tables looked like when the last scheduled merge finished. In
+#: memory only: a restart (or a crash, which also resets the counters) runs the
+#: merge once more, which is the safe direction.
+_last_fingerprint: tuple | None = None
+
+
+async def _fingerprint() -> tuple:
+    """A cheap "did anything the merge reads change?" — Postgres's own write
+    counters, not a copy of any data.
+
+    The merge reads the ledger (new rows, exact points, resolved parcels), the
+    postal points, and the spine it writes into (a rebuild drops what earlier
+    merges filled, so a rebuilt spine must be merged again). Inserts, updates
+    and deletes on the first two and inserts/deletes on the spine — its updates
+    come from the geocoder all day and change nothing the merge depends on —
+    plus each table's relid, so a table swapped in by a rebuild counts too."""
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT relname, relid, n_tup_ins, n_tup_upd, n_tup_del "
+            "FROM pg_stat_user_tables WHERE schemaname = 'public' "
+            "AND relname = ANY($1::text[]) ORDER BY relname",
+            [TABLE, POSTAL_TABLE, ADDRESSES_TABLE])
+    return tuple(
+        (r["relname"], r["relid"], r["n_tup_ins"], r["n_tup_del"],
+         None if r["relname"] == ADDRESSES_TABLE else r["n_tup_upd"])
+        for r in rows)
+
+
+async def merge_if_changed() -> dict | None:
+    """The scheduled merge: skip it when nothing it reads has changed.
+
+    The full merge re-reads the whole ledger. At 36k rows that was 13 s and an
+    hourly re-scan was the honest price; by 2026-12-14 one no-op pass took 11
+    minutes of the database's disk (06:58–07:09, every count 0), hourly and again
+    five minutes after every deploy, while the database was already short of
+    cache. Returns None when skipped."""
+    global _last_fingerprint
+    await ensure_tables()
+    await resolve_parcels()
+    before = await _fingerprint()
+    if _last_fingerprint is not None and before == _last_fingerprint:
+        return None
+    res = await merge()
+    # Taken AFTER the merge: its own writes to the spine are not a reason to
+    # run again next hour.
+    _last_fingerprint = await _fingerprint()
+    return res
+
+
 async def stats() -> dict:
     await ensure_tables()
     pool = await append_store.get_pool()
