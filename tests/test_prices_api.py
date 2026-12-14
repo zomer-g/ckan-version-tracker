@@ -354,3 +354,38 @@ def test_deals_and_nadlan_reads_go_through_their_gates(monkeypatch):
         assert deals_query.gate.active == 0 and nadlan_query._gate.active == 0
 
     asyncio.run(run())
+
+
+def test_the_per_row_store_lookups_are_indexed(monkeypatch):
+    """_as_of and the store LATERAL look a store up once per answer row; without
+    an index on store_id a common item re-scanned the coverage table per row
+    (14–16 s for milk on 2026-12-14)."""
+    from app.services import append_store
+
+    assert ("store", ['"store_id"', '"snapshot_date"']) in pq._INDEXES["coverage"]
+    assert ("store", ['"store_id"']) in pq._INDEXES["stores"]
+
+    executed: list[str] = []
+
+    class _Conn:
+        async def execute(self, sql):
+            executed.append(sql)
+
+    class _Pool:
+        def acquire(self):
+            class _A:
+                async def __aenter__(self):
+                    return _Conn()
+
+                async def __aexit__(self, *a):
+                    return False
+            return _A()
+
+    async def pool():
+        return _Pool()
+
+    monkeypatch.setattr(append_store, "get_pool", pool)
+    monkeypatch.setattr(pq, "_indexed", set())
+    asyncio.run(pq._ensure_indexes([{"tables": {"coverage": "cov_t", "stores": "st_t"}}]))
+    assert any('ON "cov_t" ("store_id", "snapshot_date")' in s for s in executed)
+    assert any('ON "st_t" ("store_id")' in s for s in executed)

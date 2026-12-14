@@ -214,6 +214,13 @@ _INDEXES = {
     "products": [("bare", [_BARE])],
     "promo_items": [("bare", [_BARE]), ("promo", ['"promotion_id"'])],
     "promos": [("promo", ['"promotion_id"']), ("store", ['"store_id"'])],
+    # Every row of a price answer looks up its store's latest snapshot date
+    # (_as_of) and its store's name (the LATERAL in _current_prices), once per
+    # row. Neither table had an index on store_id, so a common item — sold at
+    # every store of every chain — re-scanned the coverage table once per row:
+    # 14–16 s for milk on 2026-12-14, the database's heaviest statement.
+    "coverage": [("store", ['"store_id"', '"snapshot_date"'])],
+    "stores": [("store", ['"store_id"'])],
 }
 
 
