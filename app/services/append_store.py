@@ -2172,7 +2172,7 @@ CAST_NOTES = (
 
 GEOM_NOTES = (
     "-- geometry_wkt היא טקסט. עמודת geom היא PostGIS (EPSG:4326):\n"
-    "--   ST_AsText(geom) לקריאה — בחירת geom עצמה מחזירה hex.\n"
+    "--   בחירת geom מחזירה WKT (המרה אוטומטית; ST_AsText(geom) עובד באותה מידה).\n"
     "--   ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(lon,lat),4326)::geography, 500)\n"
     "--   למרחק במטרים; בלי ::geography המרחק יוצא במעלות וחסר משמעות.\n"
     "-- שכבות ממ\"ג מפרסמות שמות שדה של המקור (shem_yishuv, pop_total) ולא את\n"
