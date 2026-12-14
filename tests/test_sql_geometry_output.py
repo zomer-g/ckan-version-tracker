@@ -108,10 +108,7 @@ class _FakeConn:
 
 def _patch(monkeypatch, conn):
     async def cols(table, validity):
-        return ["name", "geom", "first_seen"], False
-
-    async def geo(table):
-        return {"geom"}
+        return ["name", "geom", "first_seen"], False, {"geom"}
 
     async def meta(table):
         return []
@@ -120,8 +117,7 @@ def _patch(monkeypatch, conn):
     async def read(*a, **k):
         yield conn
 
-    monkeypatch.setattr(append_store, "_columns_for", cols)
-    monkeypatch.setattr(append_store, "_geometry_columns", geo)
+    monkeypatch.setattr(append_store, "_read_columns", cols)
     monkeypatch.setattr(append_store, "column_meta", meta)
     monkeypatch.setattr(append_store, "public_read", read)
 
@@ -149,3 +145,25 @@ def test_table_csv_reads_geom_as_wkt(monkeypatch):
             pass
     asyncio.run(drain())
     assert 'ST_AsText("geom") AS "geom"' in conn.sql[-1]
+
+
+def test_the_catalog_read_marks_postgis_columns(monkeypatch):
+    class _C:
+        async def fetch(self, sql, *a):
+            return [{"column_name": "name", "udt_name": "text"},
+                    {"column_name": "geom", "udt_name": "geometry"},
+                    {"column_name": "last_seen", "udt_name": "timestamptz"}]
+
+    class _P:
+        def acquire(self):
+            @asynccontextmanager
+            async def ctx():
+                yield _C()
+            return ctx()
+
+    async def pool():
+        return _P()
+
+    monkeypatch.setattr(append_store, "get_pool", pool)
+    cols, has, geo = asyncio.run(append_store._read_columns("t", False))
+    assert cols == ["name", "geom"] and has is True and geo == {"geom"}

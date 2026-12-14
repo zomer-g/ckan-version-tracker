@@ -2334,18 +2334,6 @@ def wkt_projection(attrs: list[tuple[str, str | None]]) -> str | None:
     )
 
 
-async def _geometry_columns(table: str) -> set[str]:
-    """The table's PostGIS columns — the ones the readers below render as WKT."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema='public' AND table_name=$1 AND udt_name = ANY($2::text[])",
-            table, list(_GEOMETRY_TYPES),
-        )
-    return {r["column_name"] for r in rows}
-
-
 def _select_list(cols: list[str], geo: set[str]) -> str:
     """A SELECT list naming ``cols``, with every geometry column as WKT under
     its own name — the table readers' counterpart of wkt_projection.
@@ -2799,15 +2787,22 @@ _BULK_COLS = {"geometry_wkt", "geometry", "geom", "wkt"}
 MAX_PAGE = 500
 
 
-async def _all_columns(table: str) -> list[str]:
+async def _column_rows(table: str) -> list[tuple[str, str | None]]:
+    """``(name, udt_name)`` of the table's columns, bookkeeping hidden — one
+    catalog read that also says which columns are PostGIS (see _select_list)."""
     pool = await get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT column_name FROM information_schema.columns "
+            "SELECT column_name, udt_name FROM information_schema.columns "
             "WHERE table_schema='public' AND table_name=$1 ORDER BY ordinal_position",
             table,
         )
-    return [r["column_name"] for r in rows if r["column_name"] not in _HIDDEN_COLS]
+    return [(r["column_name"], r.get("udt_name")) for r in rows
+            if r["column_name"] not in _HIDDEN_COLS]
+
+
+async def _all_columns(table: str) -> list[str]:
+    return [n for n, _ in await _column_rows(table)]
 
 
 async def user_columns(table: str) -> list[str]:
@@ -2816,13 +2811,22 @@ async def user_columns(table: str) -> list[str]:
     return [c for c in await _all_columns(table) if c != VALIDITY_COL]
 
 
-async def _columns_for(table: str, validity: bool) -> tuple[list[str], bool]:
-    """``(columns, has_last_seen)`` in one catalog read: the default view, plus
-    ``last_seen`` when the caller asked a validity question."""
-    cols = await _all_columns(table)
+async def _read_columns(table: str, validity: bool) -> tuple[list[str], bool, set[str]]:
+    """``(columns, has_last_seen, geometry_columns)`` in one catalog read: the
+    default view, plus ``last_seen`` when the caller asked a validity question,
+    plus which of them are PostGIS and so are read as WKT (_select_list)."""
+    rows = await _column_rows(table)
+    cols = [n for n, _ in rows]
+    geo = {n for n, t in rows if (t or "") in _GEOMETRY_TYPES}
     has = VALIDITY_COL in cols
     if not validity:
         cols = [c for c in cols if c != VALIDITY_COL]
+    return cols, has, geo
+
+
+async def _columns_for(table: str, validity: bool) -> tuple[list[str], bool]:
+    """``(columns, has_last_seen)`` — _read_columns without the geometry."""
+    cols, has, _ = await _read_columns(table, validity)
     return cols, has
 
 
@@ -2999,7 +3003,7 @@ async def query(
     rows in force then / now (see validity_where); either adds ``last_seen``
     to the columns returned."""
     validity = as_of is not None or bool(current)
-    cols, has_seen = await _columns_for(table, validity)
+    cols, has_seen, geo = await _read_columns(table, validity)
     if not cols:
         return {"columns": [], "rows": [], "total": 0, "limit": limit, "offset": offset}
     filters = {k: v for k, v in (filters or {}).items() if k in cols}
@@ -3011,7 +3015,7 @@ async def query(
     vcond, params = validity_where(as_of=as_of, current=current, has_last_seen=has_seen)
     where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1)
     params = params + wparams
-    select_cols = _select_list(cols, await _geometry_columns(table))
+    select_cols = _select_list(cols, geo)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
     async with public_read() as conn:
@@ -3125,7 +3129,7 @@ async def datastore_search(
     gone. All column names are validated against the live schema; values are
     parameterized. ``as_of`` / ``current``: see query."""
     validity = as_of is not None or bool(current)
-    all_cols, has_seen = await _columns_for(table, validity)
+    all_cols, has_seen, geo = await _read_columns(table, validity)
     if not all_cols:
         return None
     colset = set(all_cols)
@@ -3163,7 +3167,7 @@ async def datastore_search(
         ' ORDER BY "first_seen" DESC' if "first_seen" in colset else ""
     )
     select = (("SELECT DISTINCT " if distinct else "SELECT ")
-              + _select_list(sel, await _geometry_columns(table)))
+              + _select_list(sel, geo))
     source = latest_source(table, all_cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
 
@@ -3207,7 +3211,7 @@ async def iter_csv(
     import io as _io
 
     validity = as_of is not None or bool(current)
-    cols, has_seen = await _columns_for(table, validity)
+    cols, has_seen, geo = await _read_columns(table, validity)
     if not cols:
         yield "﻿".encode("utf-8")
         return
@@ -3217,7 +3221,7 @@ async def iter_csv(
     vcond, params = validity_where(as_of=as_of, current=current, has_last_seen=has_seen)
     where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1)
     params = params + wparams
-    select_cols = _select_list(cols, await _geometry_columns(table))
+    select_cols = _select_list(cols, geo)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
     sql = (
