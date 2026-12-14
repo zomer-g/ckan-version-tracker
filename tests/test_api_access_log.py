@@ -250,12 +250,81 @@ def test_admin_queries_name_every_table_in_full():
     try:
         f = A._filters(days=7, exclude_site=True, area=None, channel=None, actor_kind=None, ip=None,
                        actor_id=None, client=None, status=None, route=None, target=None)
-        stats = getattr(A.api_access_stats, "__wrapped__", A.api_access_stats)
         recent = getattr(A.api_access_recent, "__wrapped__", A.api_access_recent)
-        asyncio.run(stats(None, f, None, None))
+        asyncio.run(A._compute_stats(None, f))
         asyncio.run(recent(None, f, 10, 0, None, None))
     finally:
         A._rows = orig
     joins = [s for s in seen if " JOIN " in s]
     assert len(joins) == 2
     assert all("JOIN auth.users u" in s for s in joins)
+
+
+def _stats_filters(A, days=1):
+    return A._filters(days=days, exclude_site=True, area=None, channel=None, actor_kind=None, ip=None,
+                      actor_id=None, client=None, status=None, route=None, target=None)
+
+
+def _reset_stats(A):
+    A._stats_cache.clear(); A._stats_tasks.clear(); A._stats_errors.clear()
+
+
+def test_stats_run_in_background_and_answer_pending(monkeypatch):
+    """A slow computation must not hold the request: 202 {pending}, then the cached result."""
+    import asyncio
+    import app.api.admin_api_access as A
+    from starlette.responses import Response
+    _reset_stats(A)
+    gate = {"n": 0}
+
+    async def fake_run(key, f):
+        gate["n"] += 1
+        await asyncio.sleep(0.2)
+        out = {"totals": {}, "computed_at": "x"}
+        A._stats_cache[key] = (A.time.monotonic(), out)
+        return out
+
+    monkeypatch.setattr(A, "_run_stats", fake_run)
+    monkeypatch.setattr(A, "STATS_WAIT_S", 0.05)
+    stats = getattr(A.api_access_stats, "__wrapped__", A.api_access_stats)
+    f = _stats_filters(A)
+
+    async def go():
+        r1 = Response()
+        first = await stats(None, r1, f, False, None)
+        assert r1.status_code == 202 and first["pending"] is True
+        second = await stats(None, Response(), f, False, None)  # joins the running task
+        assert second.get("pending") is True
+        await asyncio.sleep(0.3)
+        third = await stats(None, Response(), f, False, None)  # from the cache
+        assert third["computed_at"] == "x"
+    asyncio.run(go())
+    assert gate["n"] == 1
+    _reset_stats(A)
+
+
+def test_stats_failure_is_reported_once(monkeypatch):
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    from starlette.responses import Response
+    import app.api.admin_api_access as A
+    _reset_stats(A)
+
+    async def boom(key, f):
+        await asyncio.sleep(0.1)
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(A, "_run_stats", boom)
+    monkeypatch.setattr(A, "STATS_WAIT_S", 0.01)
+    stats = getattr(A.api_access_stats, "__wrapped__", A.api_access_stats)
+    f = _stats_filters(A)
+
+    async def go():
+        assert (await stats(None, Response(), f, False, None))["pending"] is True
+        await asyncio.sleep(0.2)
+        with pytest.raises(HTTPException) as e:
+            await stats(None, Response(), f, False, None)
+        assert e.value.status_code == 500 and "statement timeout" in e.value.detail
+    asyncio.run(go())
+    _reset_stats(A)

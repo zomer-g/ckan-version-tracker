@@ -2445,7 +2445,12 @@ export interface ApiAccessGroup {
   key: string | null; requests: number; ips: number; bytes: number; errors: number; avg_ms: number | null;
 }
 
+// The stats are computed in the background; until they land the server answers 202.
+export interface ApiAccessPending { pending: true; stale: ApiAccessStats | null }
+
 export interface ApiAccessStats {
+  computed_at?: string;
+  compute_s?: number;
   bucket: "hour" | "day";
   retention_days: number;
   totals: {
@@ -2594,8 +2599,9 @@ export const admin = {
   overCoverageFix: () => request<CoverageReport>("/admin/over-coverage/fix", { method: "POST" }),
   mcpUsers: () => request<McpUser[]>("/admin/mcp-users"),
   // API access log (admin "גישה ל-API" tab): statistics + raw rows.
-  apiAccessStats: (f: ApiAccessFilters) =>
-    request<ApiAccessStats>(`/admin/api-access/stats?${apiAccessParams(f)}`),
+  apiAccessStats: (f: ApiAccessFilters, refresh = false) =>
+    request<ApiAccessStats | ApiAccessPending>(
+      `/admin/api-access/stats?${apiAccessParams(f)}${refresh ? "&refresh=true" : ""}`),
   apiAccessRecent: (f: ApiAccessFilters, limit = 200, offset = 0) =>
     request<{ rows: ApiAccessRow[] }>(
       `/admin/api-access/recent?${apiAccessParams(f)}&limit=${limit}&offset=${offset}`),
