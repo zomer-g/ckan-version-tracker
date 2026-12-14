@@ -246,3 +246,91 @@ def test_a_manifest_may_open_many_companions():
                           "companions": [f"https://example.org/c{i}" for i in range(33)]}],
     }
     assert len(sr.validate_manifest(manifest).url_patterns[0].companions) == 33
+
+
+class _FakeConn:
+    def __init__(self, release: asyncio.Event | None = None, cancel: bool = False):
+        self.release, self.cancel = release, cancel
+
+    def transaction(self, readonly=True):
+        conn = self
+
+        class _Tx:
+            async def __aenter__(self):
+                return conn
+
+            async def __aexit__(self, *a):
+                return False
+        return _Tx()
+
+    async def execute(self, sql):
+        return None
+
+    async def fetch(self, sql, *params):
+        if self.cancel:
+            import asyncpg
+            raise asyncpg.exceptions.QueryCanceledError("canceling statement due to statement timeout")
+        if self.release is not None:
+            await self.release.wait()
+        return [{"ok": 1}]
+
+
+class _FakePool:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def acquire(self):
+        conn = self.conn
+
+        class _Acq:
+            async def __aenter__(self):
+                return conn
+
+            async def __aexit__(self, *a):
+                return False
+        return _Acq()
+
+
+def test_price_queries_past_capacity_are_told_to_come_back(monkeypatch):
+    """A barcode crawler under the per-IP limit still saturated the database
+    (2026-12-14). Past PRICES_CONCURRENCY running + PRICES_QUEUE waiting, a
+    price query is refused at once (PublicReadBusy → 503 Retry-After)."""
+    from app.services import append_store
+
+    async def run():
+        release = asyncio.Event()
+
+        async def pool():
+            return _FakePool(_FakeConn(release))
+        monkeypatch.setattr(append_store, "get_readonly_pool", pool)
+        pq._gate.__init__()
+        held = [asyncio.create_task(pq._fetch("SELECT 1", []))
+                for _ in range(pq.PRICES_CONCURRENCY + pq.PRICES_QUEUE)]
+        await asyncio.sleep(0.01)
+        assert pq._gate.active == pq.PRICES_CONCURRENCY
+        assert pq._gate.waiting == pq.PRICES_QUEUE
+        with pytest.raises(append_store.PublicReadBusy):
+            await pq._fetch("SELECT 1", [])
+        release.set()
+        results = await asyncio.gather(*held)
+        assert all(r == [{"ok": 1}] for r in results)
+        assert pq._gate.active == 0 and pq._gate.waiting == 0
+        # Room again once they drained.
+        assert await pq._fetch("SELECT 1", []) == [{"ok": 1}]
+
+    asyncio.run(run())
+
+
+def test_a_price_query_past_its_time_limit_is_busy_not_a_crash(monkeypatch):
+    from app.services import append_store
+
+    async def run():
+        async def pool():
+            return _FakePool(_FakeConn(cancel=True))
+        monkeypatch.setattr(append_store, "get_readonly_pool", pool)
+        pq._gate.__init__()
+        with pytest.raises(append_store.PublicReadBusy):
+            await pq._fetch("SELECT 1", [])
+        assert pq._gate.active == 0
+
+    asyncio.run(run())
