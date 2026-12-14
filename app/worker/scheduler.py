@@ -460,10 +460,12 @@ async def init_scheduler() -> None:
         if not settings.append_database_url:
             return
         try:
-            res = await _gmp.merge()
+            # Skipped when nothing it reads changed (merge_if_changed): a no-op
+            # full pass had grown to 11 minutes of disk by 2026-12-14.
+            res = await _gmp.merge_if_changed()
             # Silence when nothing moved: this runs 24 times a day and a log
             # line per no-op would bury the runs that did something.
-            if any(res.values()):
+            if res and any(res.values()):
                 logger.info("govmap_parcels scheduled merge: %s", res)
         except Exception:  # noqa: BLE001 — a bad merge must not kill the job
             logger.exception("govmap_parcels scheduled merge failed")
