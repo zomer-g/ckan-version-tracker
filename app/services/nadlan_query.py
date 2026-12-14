@@ -45,18 +45,18 @@ MAX_RADIUS_M = 2000
 MAX_LIMIT = 200
 
 
+NADLAN_CONCURRENCY = 4
+NADLAN_QUEUE = 8
+_gate = append_store.ReadGate("nadlan", NADLAN_CONCURRENCY, NADLAN_QUEUE)
+
+
 async def _fetch(sql: str, *args) -> list[dict]:
-    pool = await append_store.get_readonly_pool()
-    async with pool.acquire() as conn:
-        async with conn.transaction(readonly=True):
-            await conn.execute(f"SET LOCAL statement_timeout = {_TIMEOUT_MS}")
-            # The read-only pool carries no search_path of its own. Functions and
-            # casts here are schema-qualified, but OPERATORS resolve only through
-            # the path — so name it explicitly rather than depend on the role's
-            # default (see the OPERATOR(extensions.&&) note in nadlan_index).
-            await conn.execute("SET LOCAL search_path = public, extensions, postgis")
-            rows = await conn.fetch(sql, *args)
-    return [dict(r) for r in rows]
+    # The read-only pool carries no search_path of its own. Functions and
+    # casts here are schema-qualified, but OPERATORS resolve only through
+    # the path — so name it explicitly rather than depend on the role's
+    # default (see the OPERATOR(extensions.&&) note in nadlan_index).
+    return await append_store.gated_fetch(_gate, sql, args, _TIMEOUT_MS,
+                                          search_path="public, extensions, postgis")
 
 
 def _console_url(sql: str) -> str:

@@ -94,13 +94,14 @@ SORT_MODES = {
 }
 
 
+# Shared with deals_govmap: both read the deals corpora (see append_store.ReadGate).
+DEALS_CONCURRENCY = 4
+DEALS_QUEUE = 8
+gate = append_store.ReadGate("deals", DEALS_CONCURRENCY, DEALS_QUEUE)
+
+
 async def _fetch(sql: str, *args, timeout_ms: int = _TIMEOUT_MS) -> list[dict]:
-    pool = await append_store.get_readonly_pool()
-    async with pool.acquire() as conn:
-        async with conn.transaction(readonly=True):
-            await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
-            rows = await conn.fetch(sql, *args)
-    return [dict(r) for r in rows]
+    return await append_store.gated_fetch(gate, sql, args, timeout_ms)
 
 
 def _int(v):

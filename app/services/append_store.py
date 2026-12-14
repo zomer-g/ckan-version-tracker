@@ -249,6 +249,67 @@ class PublicReadBusy(Exception):
     statement_timeout. The API answers 503 with Retry-After (see app.main)."""
 
 
+class ReadGate:
+    """At most ``concurrency`` reads of one kind run at a time and at most
+    ``queue`` wait; past that, PublicReadBusy at once (503 + Retry-After).
+
+    The public query APIs (prices, deals, nadlan) each run app-built SQL over
+    multi-million-row tables. On 2026-12-14 a barcode crawler, under the per-IP
+    rate limit, kept enough price queries running to saturate the database: the
+    app's own pool ran dry and the whole site answered 500 for an hour. A gate
+    per API bounds what any one of them can take. Rebinds to the running loop,
+    so a process that runs several loops (the test suite) never shares one."""
+
+    def __init__(self, name: str, concurrency: int, queue: int):
+        self.name, self.concurrency, self.queue = name, concurrency, queue
+        self.active = 0
+        self.waiting = 0
+        self.busy = 0
+        self._sem: asyncio.Semaphore | None = None
+        self._loop = None
+
+    @asynccontextmanager
+    async def admit(self):
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop, self._sem = loop, asyncio.Semaphore(self.concurrency)
+            self.active = self.waiting = 0
+        if self.active >= self.concurrency and self.waiting >= self.queue:
+            self.busy += 1
+            raise PublicReadBusy(f"{self.name} queries are at capacity")
+        self.waiting += 1
+        try:
+            await self._sem.acquire()
+        finally:
+            self.waiting -= 1
+        self.active += 1
+        try:
+            yield
+        finally:
+            self.active -= 1
+            self._sem.release()
+
+
+async def gated_fetch(gate: ReadGate, sql: str, args, timeout_ms: int,
+                      search_path: str | None = None) -> list[dict]:
+    """Run one app-built public read on the read-only pool, through ``gate``.
+
+    READ ONLY transaction, ``statement_timeout = timeout_ms``; a statement the
+    timeout cancels is PublicReadBusy (503), not a 500."""
+    async with gate.admit():
+        pool = await get_readonly_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction(readonly=True):
+                await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+                if search_path:
+                    await conn.execute(f"SET LOCAL search_path = {search_path}")
+                try:
+                    rows = await conn.fetch(sql, *args)
+                except asyncpg.exceptions.QueryCanceledError as e:
+                    raise PublicReadBusy(f"{gate.name} query ran past its time limit") from e
+    return [dict(r) for r in rows]
+
+
 # Public archive reads (rows page, datastore_search, item history, CSV
 # download) used to borrow from get_pool(): the WRITE pool, five connections,
 # no statement_timeout and no acquire timeout. Five slow ILIKE searches over

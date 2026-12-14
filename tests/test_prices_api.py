@@ -303,7 +303,7 @@ def test_price_queries_past_capacity_are_told_to_come_back(monkeypatch):
         async def pool():
             return _FakePool(_FakeConn(release))
         monkeypatch.setattr(append_store, "get_readonly_pool", pool)
-        pq._gate.__init__()
+        pq._gate.__init__("price", pq.PRICES_CONCURRENCY, pq.PRICES_QUEUE)
         held = [asyncio.create_task(pq._fetch("SELECT 1", []))
                 for _ in range(pq.PRICES_CONCURRENCY + pq.PRICES_QUEUE)]
         await asyncio.sleep(0.01)
@@ -328,9 +328,29 @@ def test_a_price_query_past_its_time_limit_is_busy_not_a_crash(monkeypatch):
         async def pool():
             return _FakePool(_FakeConn(cancel=True))
         monkeypatch.setattr(append_store, "get_readonly_pool", pool)
-        pq._gate.__init__()
+        pq._gate.__init__("price", pq.PRICES_CONCURRENCY, pq.PRICES_QUEUE)
         with pytest.raises(append_store.PublicReadBusy):
             await pq._fetch("SELECT 1", [])
         assert pq._gate.active == 0
+
+    asyncio.run(run())
+
+
+def test_deals_and_nadlan_reads_go_through_their_gates(monkeypatch):
+    """Deals, GovMap deals and nadlan share the same bound as prices: a
+    statement the timeout cancels is busy (503), not a 500."""
+    from app.api import deals_govmap
+    from app.services import append_store, deals_query, nadlan_query
+
+    async def run():
+        async def pool():
+            return _FakePool(_FakeConn(cancel=True))
+        monkeypatch.setattr(append_store, "get_readonly_pool", pool)
+        for fetch in (lambda: deals_query._fetch("SELECT 1"),
+                      lambda: deals_govmap._fetch("SELECT 1"),
+                      lambda: nadlan_query._fetch("SELECT 1")):
+            with pytest.raises(append_store.PublicReadBusy):
+                await fetch()
+        assert deals_query.gate.active == 0 and nadlan_query._gate.active == 0
 
     asyncio.run(run())
