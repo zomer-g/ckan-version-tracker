@@ -389,3 +389,50 @@ def test_the_per_row_store_lookups_are_indexed(monkeypatch):
     asyncio.run(pq._ensure_indexes([{"tables": {"coverage": "cov_t", "stores": "st_t"}}]))
     assert any('ON "cov_t" ("store_id", "snapshot_date")' in s for s in executed)
     assert any('ON "st_t" ("store_id")' in s for s in executed)
+
+
+def test_a_plan_is_summarised_by_each_nodes_own_time():
+    doc = [{"Plan": {
+        "Node Type": "Append", "Actual Total Time": 100.0, "Actual Loops": 1,
+        "Actual Rows": 50, "Plans": [
+            {"Node Type": "Index Scan", "Relation Name": "prices_t",
+             "Index Name": "prices_t_px_bare", "Actual Total Time": 10.0,
+             "Actual Loops": 1, "Actual Rows": 50, "Shared Read Blocks": 3},
+            {"Node Type": "Seq Scan", "Relation Name": "coverage_t",
+             "Actual Total Time": 1.5, "Actual Loops": 50, "Actual Rows": 1,
+             "Shared Hit Blocks": 900},
+        ]}}]
+    out = pq.summarize_plan(doc)
+    assert out.startswith("total 100ms")
+    # 1.5 ms × 50 loops = 75 ms of its own — the costliest node, listed first.
+    first = out.split(" | ")[1]
+    assert first.startswith("75ms Seq Scan on coverage_t loops=50")
+    assert "via prices_t_px_bare" in out
+
+
+def test_profiling_runs_at_most_once_per_window(monkeypatch):
+    from app.services import append_store
+
+    calls: list[str] = []
+
+    async def fetch(gate, sql, params, timeout_ms):
+        calls.append(sql)
+        if sql.startswith("EXPLAIN"):
+            return [{"QUERY PLAN": [{"Plan": {"Node Type": "Result",
+                                              "Actual Total Time": 1.0}}]}]
+        return [{"ok": 1}]
+
+    monkeypatch.setattr(append_store, "gated_fetch", fetch)
+    monkeypatch.setattr(pq, "PROFILE_SLOW_S", 0.0)
+    pq._profile.update(last=0.0, running=False)
+    monkeypatch.setattr(pq.time, "monotonic", lambda: 10_000.0)
+
+    async def run():
+        await pq._fetch("SELECT 1", [])
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        await pq._fetch("SELECT 1", [])
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert sum(1 for c in calls if c.startswith("EXPLAIN")) == 1
