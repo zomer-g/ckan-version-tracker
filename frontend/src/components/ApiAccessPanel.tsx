@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   admin as adminApi, ApiAccessFilters, ApiAccessGroup, ApiAccessRow, ApiAccessStats,
 } from "../api/client";
@@ -165,24 +165,44 @@ function Heatmap({ stats }: { stats: ApiAccessStats }) {
 }
 
 export default function ApiAccessPanel() {
-  const [filters, setFilters] = useState<ApiAccessFilters>({ days: 7, exclude_site: true });
+  // One day by default: a week is ~7x the rows and takes minutes to aggregate.
+  const [filters, setFilters] = useState<ApiAccessFilters>({ days: 1, exclude_site: true });
   const [stats, setStats] = useState<ApiAccessStats | null>(null);
   const [rows, setRows] = useState<ApiAccessRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [computing, setComputing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [showRaw, setShowRaw] = useState(false);
+  const gen = useRef(0);
 
-  const load = async (f: ApiAccessFilters) => {
+  const load = async (f: ApiAccessFilters, refresh = false) => {
+    const my = ++gen.current;
     setLoading(true);
     setErr(null);
+    // The raw rows are one indexed read: show them without waiting for the stats.
+    adminApi.apiAccessRecent(f, 200)
+      .then((r) => { if (gen.current === my) setRows(r.rows); })
+      .catch((e) => { if (gen.current === my) setErr((e as Error)?.message ?? String(e)); });
     try {
-      const [s, r] = await Promise.all([adminApi.apiAccessStats(f), adminApi.apiAccessRecent(f, 200)]);
-      setStats(s);
-      setRows(r.rows);
+      let first = true;
+      // The server computes in the background and answers {pending} until done.
+      for (let i = 0; i < 120 && gen.current === my; i++) {
+        const s = await adminApi.apiAccessStats(f, refresh && first);
+        first = false;
+        if (gen.current !== my) return;
+        if ("pending" in s) {
+          setComputing(true);
+          if (s.stale) setStats(s.stale);
+          await new Promise((res) => setTimeout(res, 5000));
+          continue;
+        }
+        setStats(s);
+        break;
+      }
     } catch (e) {
-      setErr((e as Error)?.message ?? String(e));
+      if (gen.current === my) setErr((e as Error)?.message ?? String(e));
     } finally {
-      setLoading(false);
+      if (gen.current === my) { setLoading(false); setComputing(false); }
     }
   };
   useEffect(() => { load(filters); }, [filters]);
@@ -207,13 +227,14 @@ export default function ApiAccessPanel() {
               onChange={(e) => setFilters((f) => ({ ...f, exclude_site: e.target.checked }))} />
             בלי קריאות של האתר עצמו
           </label>
-          <button className="btn-secondary" type="button" onClick={() => load(filters)} style={{ padding: "0.25rem 0.7rem" }}>רענון</button>
+          <button className="btn-secondary" type="button" onClick={() => load(filters, true)} disabled={computing} style={{ padding: "0.25rem 0.7rem" }}>רענון</button>
         </div>
       </div>
 
       <div className="text-sm" style={{ margin: "0.5rem 0", color: "var(--text-muted)", lineHeight: 1.6 }}>
         שורה לכל קריאה ל-<code>/api/*</code> ולשרתי ה-MCP (בלי worker ובלי admin). טוקנים ומפתחות לא נשמרים.
         לחיצה על שורה בכל פילוח מסננת את כל המסך לפיה.{stats ? ` הנתונים נשמרים ${stats.retention_days} ימים.` : ""}
+        {stats?.computed_at ? ` הסטטיסטיקה חושבה ב-${new Date(stats.computed_at).toLocaleTimeString("he-IL")} (נשמרת 5 דקות).` : ""}
       </div>
 
       {active.length > 0 && (
@@ -230,7 +251,12 @@ export default function ApiAccessPanel() {
       )}
 
       {err && <div className="text-sm" style={{ color: "var(--danger)", marginBottom: "0.5rem" }}>{err}</div>}
-      {loading && !stats && <div className="empty-state" style={{ padding: "1.5rem" }}>טוען…</div>}
+      {computing && (
+        <div className="text-sm" style={{ color: "var(--text-muted)", marginBottom: "0.5rem" }}>
+          מחשב את הסטטיסטיקה ברקע… בטווח של כמה ימים זה יכול לקחת כמה דקות.
+        </div>
+      )}
+      {loading && !stats && !computing && <div className="empty-state" style={{ padding: "1.5rem" }}>טוען…</div>}
 
       {stats && t && (
         <div style={{ opacity: loading ? 0.6 : 1 }}>

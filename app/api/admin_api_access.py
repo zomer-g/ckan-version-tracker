@@ -10,17 +10,25 @@ Both take the same filters. Every count is ``sum(hits)``, not ``count(*)``: past
 frontend makes, which otherwise outnumber everything external by far.
 """
 
-from fastapi import APIRouter, Depends, Query, Request
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_admin_user
 from app.config import settings
-from app.database import get_db
+from app.database import async_session, get_db
 from app.models.api_key import ApiKey
 from app.models.mcp import ApiUser
 from app.models.user import User
 from app.rate_limit import limiter
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/api-access", tags=["admin-api-access"])
 
@@ -98,14 +106,86 @@ def _iso(rows: list[dict], *keys: str) -> list[dict]:
     return rows
 
 
+# The stats are ~16 aggregate scans over the log (1.6M rows, ~600 MB a week).
+# Run inside a request they outlived the 120 s statement timeout and the panel
+# hung on "טוען…". They now run in the background — one computation at a time,
+# with its own timeout and enough work_mem to sort in memory — and the result is
+# cached per filter set; the endpoint answers {"pending": true} until it lands.
+STATS_TTL_S = 300
+STATS_WAIT_S = 20.0
+STATS_TIMEOUT_MS = 600_000
+STATS_WORK_MEM = "128MB"
+_stats_cache: dict[str, tuple[float, dict]] = {}
+_stats_tasks: dict[str, asyncio.Task] = {}
+_stats_errors: dict[str, str] = {}
+_stats_lock = asyncio.Lock()
+
+
+def _stats_key(f: dict) -> str:
+    return json.dumps(f, sort_keys=True, default=str)
+
+
+async def _run_stats(key: str, f: dict) -> dict:
+    async with _stats_lock:  # never two of these scans at once
+        async with async_session() as db:
+            async with db.begin():
+                await db.execute(text(f"SET LOCAL statement_timeout = {STATS_TIMEOUT_MS}"))
+                await db.execute(text(f"SET LOCAL work_mem = '{STATS_WORK_MEM}'"))
+                t0 = time.monotonic()
+                out = await _compute_stats(db, f)
+        out["computed_at"] = datetime.now(timezone.utc).isoformat()
+        out["compute_s"] = round(time.monotonic() - t0, 1)
+        _stats_cache[key] = (time.monotonic(), out)
+        if len(_stats_cache) > 50:
+            oldest = min(_stats_cache, key=lambda k: _stats_cache[k][0])
+            _stats_cache.pop(oldest, None)
+        log.info("api-access stats computed in %.1fs (%s)", out["compute_s"], key)
+        return out
+
+
+def _on_done(key: str, task: asyncio.Task) -> None:
+    _stats_tasks.pop(key, None)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        _stats_errors[key] = f"{type(exc).__name__}: {str(exc).splitlines()[0][:300]}"
+        log.warning("api-access stats failed: %s", _stats_errors[key])
+
+
 @router.get("/stats")
 @limiter.limit("30/minute")
 async def api_access_stats(
     request: Request,
+    response: Response,
     f: dict = Depends(_filters),
+    refresh: bool = False,
     user: User = Depends(get_admin_user),
-    db: AsyncSession = Depends(get_db),
 ):
+    key = _stats_key(f)
+    hit = _stats_cache.get(key)
+    if hit and not refresh and time.monotonic() - hit[0] < STATS_TTL_S:
+        return hit[1]
+    task = _stats_tasks.get(key)
+    if task is None:
+        if key in _stats_errors and not refresh:
+            err = _stats_errors.pop(key)
+            raise HTTPException(status_code=500, detail=f"חישוב הסטטיסטיקה נכשל: {err}")
+        _stats_errors.pop(key, None)
+        task = asyncio.create_task(_run_stats(key, f))
+        _stats_tasks[key] = task
+        task.add_done_callback(lambda t, k=key: _on_done(k, t))
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=STATS_WAIT_S)
+    except asyncio.TimeoutError:
+        response.status_code = 202
+        return {"pending": True, "stale": hit[1] if hit else None}
+    except Exception as e:  # noqa: BLE001 — surfaced to the admin
+        _stats_errors.pop(key, None)
+        raise HTTPException(status_code=500, detail=f"חישוב הסטטיסטיקה נכשל: {type(e).__name__}")
+
+
+async def _compute_stats(db: AsyncSession, f: dict) -> dict:
     where, p = _where(**f)
     frm = f"FROM api_access_log l WHERE {where}"
 
