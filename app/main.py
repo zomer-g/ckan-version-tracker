@@ -641,6 +641,12 @@ app.openapi = _public_openapi
 # Personal API keys (X-API-Key / Bearer over_…) on the scoped REST families:
 # refuses a bad or out-of-scope key, and hands a good one to the rate limiter.
 # Innermost of these, so CORS and the access log wrap its 401/403.
+# One request budget per caller across the whole /api surface (callers without
+# a personal API key). Added before ApiKeyMiddleware so it runs INSIDE it and
+# sees the key that middleware put on request.state. See app/api_request_budget.py.
+from app.api_request_budget import ApiRequestBudgetMiddleware
+app.add_middleware(ApiRequestBudgetMiddleware)
+
 from app.api_key_middleware import ApiKeyMiddleware
 app.add_middleware(ApiKeyMiddleware)
 
