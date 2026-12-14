@@ -115,6 +115,20 @@ class TieredLimiter(Limiter):
 limiter = TieredLimiter(key_func=rate_limit_key, key_style="endpoint")
 
 
+# Hourly ceilings for anonymous callers on the routes item-by-item crawlers
+# sweep. The per-minute limits stop a burst but not a steady sweep: on
+# 2026-12-14 one address read 2,130 parcels an hour at ~35/minute, another ran
+# 1,230 deal searches an hour, another walked the cadastre map in ~1 km tiles —
+# each under every per-minute limit, around the clock, on a database that does
+# not fit in memory. A person browsing stays far below these; a signed-in user
+# or an API key gets the usual tier multiple (TieredLimiter), and the 429 says
+# where the bulk downloads are.
+NADLAN_PER_HOUR = "600/hour"
+DEALS_PER_HOUR = "400/hour"
+MAP_FEATURES_PER_HOUR = "300/hour"
+PRICES_TABLE_PER_HOUR = "300/hour"
+
+
 # Sent with every 429, so a collector that hits a limit learns the sanctioned
 # ways to get data at scale instead of rotating addresses.
 BULK_HINT = {

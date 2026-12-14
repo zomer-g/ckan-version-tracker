@@ -128,3 +128,71 @@ def test_every_nadlan_route_counts_against_the_family_bucket():
 def test_every_route_in_the_app_is_keyed_by_endpoint():
     """The one setting the 25.11 sweep slipped through."""
     assert limiter._key_style == "endpoint"
+
+
+# ── hourly ceilings on the routes crawlers sweep (2026-12-14) ─────────────────
+
+hourly = APIRouter(prefix="/h")
+
+
+@hourly.get("/a/{i}")
+@limiter.limit("100/minute;4/hour")
+async def _hourly_a(request: Request, i: int):
+    return {"i": i}
+
+
+@hourly.get("/b/{i}")
+@limiter.limit("100/minute")
+@limiter.shared_limit("4/hour", scope="hourly-family")
+async def _hourly_b(request: Request, i: int):
+    return {"i": i}
+
+
+@hourly.get("/c/{i}")
+@limiter.limit("100/minute")
+@limiter.shared_limit("4/hour", scope="hourly-family")
+async def _hourly_c(request: Request, i: int):
+    return {"i": i}
+
+
+def _hourly_client() -> TestClient:
+    app = FastAPI()
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+    app.include_router(hourly)
+    limiter.reset()
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_a_steady_sweep_under_the_minute_limit_still_hits_the_hourly_one():
+    c = _hourly_client()
+    codes = [c.get(f"/h/a/{i}").status_code for i in range(6)]
+    assert codes == [200] * 4 + [429, 429], codes
+
+
+def test_the_hourly_family_ceiling_is_shared_across_its_routes():
+    c = _hourly_client()
+    codes = [c.get(f"/h/{'b' if i % 2 else 'c'}/{i}").status_code for i in range(6)]
+    assert codes == [200] * 4 + [429, 429], codes
+
+
+def test_the_crawled_routes_carry_an_hourly_ceiling():
+    from app.rate_limit import (DEALS_PER_HOUR, MAP_FEATURES_PER_HOUR,
+                                NADLAN_PER_HOUR, PRICES_TABLE_PER_HOUR)
+
+    import app.api.deals  # noqa: F401 — registers the routes' limits
+    import app.api.deals_govmap  # noqa: F401
+    import app.api.prices  # noqa: F401
+    import app.api.tables  # noqa: F401
+
+    assert NADLAN_PER_HOUR in NADLAN_PER_CALLER
+    own = limiter.declared
+    shared = limiter.declared_shared
+    assert any(MAP_FEATURES_PER_HOUR in v for v in own["app.api.tables.table_features"])
+    assert any(PRICES_TABLE_PER_HOUR in v for k, vs in own.items()
+               if k.startswith("app.api.prices.") for v in vs)
+    for mod in ("app.api.deals.", "app.api.deals_govmap."):
+        routes = [k for k in own if k.startswith(mod)]
+        assert routes
+        for k in routes:
+            assert DEALS_PER_HOUR in shared.get(k, []), k

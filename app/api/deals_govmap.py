@@ -18,7 +18,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.rate_limit import limiter
+from app.rate_limit import DEALS_PER_HOUR, limiter
 from app.services import append_store, govmap_deals
 
 router = APIRouter(prefix="/api/deals/govmap", tags=["deals"])
@@ -174,6 +174,7 @@ async def _cached(key: str, producer):
 
 @router.get("/stats")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def govmap_stats(request: Request):
     state = await _require_ready()
 
@@ -198,6 +199,7 @@ async def govmap_stats(request: Request):
 
 @router.get("/settlements")
 @limiter.limit("30/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def govmap_settlements(request: Request):
     state = await _require_ready()
 
@@ -213,6 +215,7 @@ async def govmap_settlements(request: Request):
 
 @router.get("/search")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def govmap_search(
     request: Request,
     filters: GovmapFilters = Depends(),
@@ -238,6 +241,7 @@ async def govmap_search(
 
 @router.get("/points")
 @limiter.limit("60/minute")
+@limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
 async def govmap_points(
     request: Request,
     filters: GovmapFilters = Depends(),

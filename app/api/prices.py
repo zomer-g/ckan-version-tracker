@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.rate_limit import limiter
+from app.rate_limit import PRICES_TABLE_PER_HOUR, limiter
 from app.services import prices_query as pq
 from app.services import prices_unified as pu
 
@@ -196,7 +196,7 @@ async def tables(request: Request):
 
 
 @router.get("/table/{name}")
-@limiter.limit("60/minute")
+@limiter.limit("60/minute;" + PRICES_TABLE_PER_HOUR)
 async def table(request: Request, name: str,
                 q: str | None = Query(None, max_length=100),
                 city: str | None = Query(None, max_length=60),

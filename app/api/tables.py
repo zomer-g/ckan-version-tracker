@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import require_signed_in_user
 from app.database import get_db, release_connection
 from app.models.user import User
-from app.rate_limit import limiter
+from app.rate_limit import MAP_FEATURES_PER_HOUR, limiter
 from app.sql_concurrency import SQL_RATE, sql_client_key, sql_slot
 from app.services import append_store, data_catalog, sql_shares
 from app.api.utils import public_error
@@ -142,7 +142,7 @@ def _parse_bbox(raw: str | None) -> tuple[float, float, float, float] | None:
 
 
 @router.get("/{table}/features")
-@limiter.limit("30/minute")
+@limiter.limit("30/minute;" + MAP_FEATURES_PER_HOUR)
 async def table_features(
     table: str,
     request: Request,
