@@ -13,6 +13,7 @@ from fastapi import (
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.api.utils import parse_uuid, sanitize_ckan_name
 from app.auth.dependencies import get_admin_user
@@ -689,6 +690,13 @@ async def seed_neon_endpoint(
             "message": "Seeding NEON in the background; check /api/append/{id}/schema."}
 
 
+# The queue panels show a dataset's id and title, nothing else. Loading the whole
+# tracked_datasets row (scraper_config, field_flags, metadata JSON …) for every
+# pending task — ~2,700 rows, every 5 s while an admin tab was open — cost 5–8 s
+# of database time per call and kept the database busy on its own (2026-12-14).
+_DS_TITLE = load_only(TrackedDataset.id, TrackedDataset.title)
+
+
 async def _open_failures(db, now: datetime | None = None, limit: int = 20):
     """The last 24h's failed scrape tasks that no later run has resolved, and
     how many were left out because one did."""
@@ -720,6 +728,7 @@ async def _open_failures(db, now: datetime | None = None, limit: int = 20):
             ~resolved,
         )
         .order_by(ScrapeTask.completed_at.desc())
+        .options(_DS_TITLE)
         .limit(limit)
     )).all()
     resolved_count = (await db.execute(
@@ -752,6 +761,7 @@ async def list_scrape_tasks(
         .join(TrackedDataset, ScrapeTask.tracked_dataset_id == TrackedDataset.id)
         .where(ScrapeTask.status == "running")
         .order_by(ScrapeTask.created_at.asc())
+        .options(_DS_TITLE)
     )
     running = [
         {
@@ -784,6 +794,7 @@ async def list_scrape_tasks(
         .join(TrackedDataset, ScrapeTask.tracked_dataset_id == TrackedDataset.id)
         .where(ScrapeTask.status == "pending")
         .order_by(ScrapeTask.priority.desc(), ScrapeTask.created_at.asc())
+        .options(_DS_TITLE)
     )
     pending = [
         {
@@ -1571,6 +1582,9 @@ async def list_scheduled_jobs(
             TrackedDataset.ckan_name.notlike("knesset-committee-single-%"),
         )
         .order_by(TrackedDataset.title.asc())
+        .options(load_only(TrackedDataset.id, TrackedDataset.title,
+                           TrackedDataset.source_type, TrackedDataset.poll_interval,
+                           TrackedDataset.last_polled_at))
     )
     datasets = db_result.scalars().all()
     by_id: dict[str, TrackedDataset] = {str(d.id): d for d in datasets}

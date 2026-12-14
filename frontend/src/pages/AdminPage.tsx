@@ -327,11 +327,20 @@ export default function AdminPage() {
     loadTags();
     loadQueue();
     loadSchedule();
-    const id = setInterval(() => {
+    // Every 15 s, and not while the tab is in the background: each refresh is
+    // two database queries, and an admin tab left open polling every 5 s kept
+    // the database busy on its own (2026-12-14).
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
       loadQueue();
       loadSchedule();
-    }, 5000);
-    return () => clearInterval(id);
+    };
+    const id = setInterval(refresh, 15000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, []);
 
   // Datasets tab only: fetch the current page whenever the search, the filters
