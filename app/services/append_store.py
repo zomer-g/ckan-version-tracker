@@ -2334,6 +2334,31 @@ def wkt_projection(attrs: list[tuple[str, str | None]]) -> str | None:
     )
 
 
+async def _geometry_columns(table: str) -> set[str]:
+    """The table's PostGIS columns — the ones the readers below render as WKT."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name=$1 AND udt_name = ANY($2::text[])",
+            table, list(_GEOMETRY_TYPES),
+        )
+    return {r["column_name"] for r in rows}
+
+
+def _select_list(cols: list[str], geo: set[str]) -> str:
+    """A SELECT list naming ``cols``, with every geometry column as WKT under
+    its own name — the table readers' counterpart of wkt_projection.
+
+    Without it a ``geom`` reaches the rows API and the CSV downloads as hex
+    EWKB (``0103000020E6100000…``), a binary encoding no client outside PostGIS
+    reads. WKT is the standard text form, and it is what the console returns."""
+    return ", ".join(
+        f"{postgis_schema.qschema()}.ST_AsText({_qi(c)}) AS {_qi(c)}" if c in geo else _qi(c)
+        for c in cols
+    )
+
+
 async def run_readonly_sql(sql: str, *, table: str | None = None,
                            search_path: str | None = None,
                            max_rows: int = 1000, timeout_ms: int = 10000) -> dict:
@@ -2710,7 +2735,17 @@ async def iter_sql_csv(sql: str, *, search_path: str | None = None,
             await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
             if search_path:
                 await conn.execute(f"SET LOCAL search_path = {_safe_search_path(search_path)}")
-            cur = await conn.cursor(wrapped)
+            stmt = await conn.prepare(wrapped)
+            # Geometry out as WKT, exactly as run_readonly_sql returns it.
+            proj = wkt_projection(
+                [(a.name, getattr(a.type, "name", None)) for a in stmt.get_attributes()])
+            if proj:
+                try:
+                    stmt = await conn.prepare(sql_result_guard.guard_rows(
+                        f"SELECT {proj} FROM (\n{s}\n) _q LIMIT {int(max_rows)}"))
+                except asyncpg.PostgresError:
+                    logger.debug("append_store: WKT projection skipped", exc_info=True)
+            cur = await stmt.cursor()
             first = await cur.fetch(1)
             if not first:
                 yield "﻿".encode("utf-8")
@@ -2976,7 +3011,7 @@ async def query(
     vcond, params = validity_where(as_of=as_of, current=current, has_last_seen=has_seen)
     where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1)
     params = params + wparams
-    select_cols = ", ".join(_qi(c) for c in cols)
+    select_cols = _select_list(cols, await _geometry_columns(table))
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
     async with public_read() as conn:
@@ -3127,7 +3162,8 @@ async def datastore_search(
     order = _parse_sort(sort, colset) or (
         ' ORDER BY "first_seen" DESC' if "first_seen" in colset else ""
     )
-    select = ("SELECT DISTINCT " if distinct else "SELECT ") + ", ".join(_qi(c) for c in sel)
+    select = (("SELECT DISTINCT " if distinct else "SELECT ")
+              + _select_list(sel, await _geometry_columns(table)))
     source = latest_source(table, all_cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
 
@@ -3181,7 +3217,7 @@ async def iter_csv(
     vcond, params = validity_where(as_of=as_of, current=current, has_last_seen=has_seen)
     where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1)
     params = params + wparams
-    select_cols = ", ".join(_qi(c) for c in cols)
+    select_cols = _select_list(cols, await _geometry_columns(table))
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
     sql = (

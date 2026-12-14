@@ -64,3 +64,88 @@ def test_every_column_keeps_its_name_and_position():
     # order preserved, one entry per column, aliases restore the original names
     assert proj.count(",") == 2
     assert proj.index('"z"') < proj.index('"geom"') < proj.index('"label"')
+
+
+# ── The table readers: rows API, datastore_search, table CSV download ────────
+# Same hex, other door: these build their own SELECT from the table's column
+# list instead of running user SQL, so wkt_projection never saw them, and a
+# `geom` reached /rows and download.csv as EWKB until 2026-12.
+
+from contextlib import asynccontextmanager  # noqa: E402
+
+import asyncio  # noqa: E402
+
+from app.services import append_store  # noqa: E402
+from app.services.append_store import _select_list  # noqa: E402
+
+
+def test_select_list_renders_only_the_geometry_columns():
+    assert _select_list(["name", "geom"], {"geom"}) == \
+        '"name", "extensions".ST_AsText("geom") AS "geom"'
+    assert _select_list(["a", "b"], set()) == '"a", "b"'
+
+
+class _FakeConn:
+    def __init__(self):
+        self.sql: list[str] = []
+
+    async def fetchval(self, sql, *a):
+        self.sql.append(sql)
+        return 0
+
+    async def fetch(self, sql, *a):
+        self.sql.append(sql)
+        return []
+
+    def cursor(self, sql, *a):
+        self.sql.append(sql)
+
+        async def gen():
+            if False:
+                yield None
+        return gen()
+
+
+def _patch(monkeypatch, conn):
+    async def cols(table, validity):
+        return ["name", "geom", "first_seen"], False
+
+    async def geo(table):
+        return {"geom"}
+
+    async def meta(table):
+        return []
+
+    @asynccontextmanager
+    async def read(*a, **k):
+        yield conn
+
+    monkeypatch.setattr(append_store, "_columns_for", cols)
+    monkeypatch.setattr(append_store, "_geometry_columns", geo)
+    monkeypatch.setattr(append_store, "column_meta", meta)
+    monkeypatch.setattr(append_store, "public_read", read)
+
+
+def test_rows_api_reads_geom_as_wkt(monkeypatch):
+    conn = _FakeConn()
+    _patch(monkeypatch, conn)
+    asyncio.run(append_store.query("t"))
+    assert 'ST_AsText("geom") AS "geom"' in conn.sql[-1]
+
+
+def test_datastore_search_reads_geom_as_wkt(monkeypatch):
+    conn = _FakeConn()
+    _patch(monkeypatch, conn)
+    asyncio.run(append_store.datastore_search("t"))
+    assert 'ST_AsText("geom") AS "geom"' in conn.sql[-1]
+
+
+def test_table_csv_reads_geom_as_wkt(monkeypatch):
+    conn = _FakeConn()
+    _patch(monkeypatch, conn)
+
+    async def drain():
+        async for _ in append_store.iter_csv("t"):
+            pass
+    asyncio.run(drain())
+    assert 'ST_AsText("geom") AS "geom"' in conn.sql[-1]
