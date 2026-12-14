@@ -122,15 +122,17 @@ SERVER_INSTRUCTIONS = (
     "עם GROUP BY לפני ה-JOIN במקום לחבר אליה ישירות, סננו טקסט לפני המרה "
     "(col LIKE '%/2024' לפני to_date), ולפלט ברמת שורה השתמשו ב-"
     "WITH x AS MATERIALIZED (...) כדי שהטבלה הגדולה תיסרק פעם אחת.\n\n"
-    "מרחב: עמודת geom היא PostGIS ב-EPSG:4326. ST_AsText(geom) לקריאה, "
+    "מרחב: עמודת geom היא PostGIS ב-EPSG:4326, ובחירה בה מחזירה WKT (המרה "
+    "אוטומטית; ST_AsText(geom) עובד באותה מידה), "
     "ST_DWithin(geom::geography, ..., מטרים) למרחק אמיתי — בלי ::geography "
     "המרחק במעלות. שכבות ממ\"ג מפרסמות שמות שדה של המקור (shem_yishuv, "
     "pop_total) ולא כיתוב בעברית; הכיתוב מוחזר כהערה ליד כל עמודה "
     "ב-describe_schema, ו-list_tables מחפש גם בו.\n\n"
     "שאילתה שנועדה למפה של /data — שלושה כללים שבלעדיהם היא רצה ולא מצטיירת:\n"
-    "(א) החזירו ST_AsText(geom) ולא geom. המפה מזהה גאומטריה לפי התוכן, וערך "
-    "geom גולמי חוזר כ-WKB הקסדצימלי (0106000020E610...) שאינו נראה כמו WKT — "
-    "כך שלא נמצאת עמודת גאומטריה כלל וכפתור המפה נשאר כבוי.\n"
+    "(א) עמודת גאומטריה יוצאת כ-WKT אוטומטית, גם בלי ST_AsText. החריג: שתי "
+    "עמודות באותו שם (a.geom, b.geom) לא מומרות וחוזרות כ-WKB הקסדצימלי "
+    "(0106000020E610...), שהמפה לא מזהה — תנו לכל אחת כינוי משלה או עטפו "
+    "ב-ST_AsText.\n"
     "(ב) הצבע נקבע בבורר 'צבע לפי' שבממשק, לא בשאילתה. עמודת color עם ערכי "
     "hex לא עושה דבר; מה שנדרש הוא עמודת קטגוריה אחת עם מעט ערכים (למשל "
     "layer) שהמשתמש יבחר בה.\n"
@@ -473,17 +475,16 @@ async def _tool_run_sql(request, db, user, a) -> tuple[dict, int]:
     if res.get("truncated"):
         notes.append(f"התוצאה נקטעה ב-{max_rows} שורות. השתמשו ב-GROUP BY / "
                      "aggregate, או בהעלאת max_rows / הוספת LIMIT ו-OFFSET.")
-    # Said on the RESULT, not only in the server instructions: a model that did
-    # not read them (or a client holding an older copy) still finds out here,
-    # while it is looking at the very query that produced it. The query is not
-    # wrong — it simply cannot be drawn, and nothing else in the response says so.
+    # run_readonly_sql renders geometry as WKT, so hex reaches here only when it
+    # could not: duplicate column names (wkt_projection refuses those). Said on
+    # the RESULT, where the model is looking at the query that produced it.
     wkb = _wkb_columns(res.get("rows") or [])
     if wkb:
         cols = ", ".join(wkb)
         notes.append(
-            f"עמודה {cols} חזרה כגאומטריה בקידוד WKB (hex). המפה של /data מזהה "
-            f"גאומטריה לפי התוכן, ולכן לא תזהה את התוצאה הזו כניתנת למיפוי — "
-            f"עטפו ב-ST_AsText({wkb[0]}) (או ST_AsGeoJSON) אם המטרה היא מפה.")
+            f"עמודה {cols} חזרה כגאומטריה בקידוד WKB (hex) — בדרך כלל כי שתי "
+            f"עמודות בתוצאה נושאות אותו שם, ואז ההמרה האוטומטית ל-WKT לא חלה. "
+            f"תנו לכל אחת כינוי משלה, או עטפו ב-ST_AsText({wkb[0]}).")
     if notes:
         res["note"] = " ".join(notes)
     res["source"] = "over.org.il — גרסאות לעם (קונסולת SQL)"
