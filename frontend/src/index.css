@@ -3219,7 +3219,6 @@ abbr[title] {
   margin-bottom: 1.25rem;
   font-size: 0.95rem;
   line-height: 1.7;
-  max-width: 72ch;
 }
 .plain-summary h2 {
   font-size: 0.78rem;
@@ -3229,6 +3228,9 @@ abbr[title] {
 }
 .plain-summary p {
   margin: 0;
+  /* The line length stays readable; the box itself spans the column like
+     every other panel on the page (a 72ch box looked like a stray card). */
+  max-width: 72ch;
 }
 
 /* 1.4.11 — the sticky table header must not let rows bleed through. */
