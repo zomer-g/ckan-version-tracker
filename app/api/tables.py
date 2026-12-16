@@ -26,7 +26,7 @@ from app.database import get_db, release_connection
 from app.models.user import User
 from app.rate_limit import MAP_FEATURES_PER_HOUR, limiter
 from app.sql_concurrency import SQL_RATE, sql_client_key, sql_slot
-from app.services import append_store, data_catalog, sql_shares
+from app.services import append_store, current_views, data_catalog, sql_shares
 from app.api.utils import public_error
 
 logger = logging.getLogger(__name__)
@@ -150,10 +150,17 @@ async def table_features(
     columns: str | None = None,
     limit: int = 500,
     offset: int = 0,
+    history: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
     """One table's rows as a **GeoJSON FeatureCollection**, optionally clipped to
     a bounding box.
+
+    A dataset table that keeps history in place (``last_seen``) is read from
+    its ``current.<table>`` view: the rows as the source stands now, as the map
+    tiles already are (geo_layers._source). Without it a snapshot read every
+    hour (air_sviva's latest readings) answered every reading it ever had.
+    ``?history=1`` reads the whole table, superseded rows included.
 
     The spatial half of the SQL console, without the SQL. Every mirrored mapping
     layer that carries a PostGIS ``geom`` column is served here — 815 of them at
@@ -195,6 +202,13 @@ async def table_features(
     if rec is None:
         raise HTTPException(status_code=404, detail="Unknown table")
     names = [c["name"] for c in (rec.get("columns") or [])]
+    schema = rec["schema"]
+    current = bool(rec.get("current_table")) and not history
+    if current:
+        # Same table name in the current schema; the view leaves out the
+        # validity stamp and the dedup hash.
+        schema = current_views.SCHEMA
+        names = current_views.view_columns(names)
     if "geom" not in names:
         raise HTTPException(
             status_code=404,
@@ -221,7 +235,7 @@ async def table_features(
 
     try:
         res = await append_store.geo_features(
-            table, schema=rec["schema"], columns=picked, bbox=box,
+            table, schema=schema, columns=picked, bbox=box,
             limit=limit, offset=offset,
         )
     except ValueError as e:
@@ -240,6 +254,9 @@ async def table_features(
                 "properties": {"name": "urn:ogc:def:crs:OGC:1.3:CRS84"}},
         "table": table,
         "schema": rec["schema"],
+        # True when the rows are the source as it stands now (the current
+        # view); false for a table without history or with ?history=1.
+        "current": current,
         "title": rec.get("title"),
         "source_url": rec.get("source_url"),
         "limit": limit,
