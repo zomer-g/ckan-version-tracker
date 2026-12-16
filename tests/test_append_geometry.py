@@ -47,6 +47,13 @@ def test_the_two_spellings_the_corpus_actually_uses():
         "X_Coordinate", "Y_Coordinate")
 
 
+def test_gis_and_itm_prefixed_spellings_are_pairs():
+    # welfare frames (data.gov.il) — ITM metres in GisX/GisY
+    assert ag.find_pair(["Misgeret_Id", "GisX", "GisY"]) == ("GisX", "GisY")
+    assert ag.find_pair(["geo_x", "geo_y"]) == ("geo_x", "geo_y")
+    assert ag.find_pair(["ITM_X", "ITM_Y"]) == ("ITM_X", "ITM_Y")
+
+
 def test_a_table_with_no_coordinates_is_left_alone():
     assert ag.find_pair(["id", "שם", "כתובת"]) is None
     assert ag.find_pair([]) is None

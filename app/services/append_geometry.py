@@ -57,8 +57,17 @@ ITM_N_MIN, ITM_N_MAX = 350_000, 800_000
 
 # Column names that carry a coordinate. Which of the pair is which is NOT read
 # from the name — see the module docstring — only the pairing is.
-_FIRST = ("lon", "long", "longitude", "x_coordinate", "x", "east", "easting")
-_SECOND = ("lat", "latitude", "y_coordinate", "y", "north", "northing")
+#
+# The GIS-prefixed spellings come from a census of append tables with no `geom`
+# (2026-12-16): the welfare-frames register (data.gov.il, 9,247 rows) carries
+# ITM in `GisX`/`GisY`; fire-rescue stations use `geo_x`/`geo_y`, the Be'er
+# Sheva trees `ITM_X`/`ITM_Y`. None matched, so none became a map layer.
+_FIRST = ("lon", "long", "longitude", "x_coordinate", "x", "east", "easting",
+          "gisx", "gis_x", "geo_x", "geox", "itm_x", "x_itm",
+          "coord_x", "coordx", "x_coord", "xcoord")
+_SECOND = ("lat", "latitude", "y_coordinate", "y", "north", "northing",
+           "gisy", "gis_y", "geo_y", "geoy", "itm_y", "y_itm",
+           "coord_y", "coordy", "y_coord", "ycoord")
 
 # A text column becomes a number only if it is entirely one. '[0-9]' rather than
 # '\d' because these expressions get copied into TypeScript template literals on
