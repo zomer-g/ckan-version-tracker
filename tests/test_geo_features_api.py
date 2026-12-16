@@ -280,3 +280,59 @@ def test_an_injected_schema_name_is_refused(monkeypatch):
     with pytest.raises(ValueError):
         asyncio.run(append_store.geo_features(
             LAYER, schema="public; DROP TABLE x", columns=[]))
+
+
+# -- current rows ------------------------------------------------------------
+
+_HIST = {"table": "append_air_x", "schema": "public",
+         "current_table": "current.append_air_x",
+         "columns": [{"name": "id"}, {"name": "value"}, {"name": "geometry_wkt"},
+                     {"name": "first_seen"}, {"name": "last_seen"}, {"name": "row_hash"},
+                     {"name": "geom"}]}
+
+
+def _seen_call(monkeypatch, **kw):
+    seen = {}
+
+    async def fake(table, **k):
+        seen.update(k, table=table)
+        return {"features": [], "number_returned": 0, "exceeded_transfer_limit": False}
+
+    monkeypatch.setattr(api.append_store, "geo_features", fake)
+    out = _call("append_air_x", monkeypatch, catalog=(_HIST,), **kw)
+    return seen, out
+
+
+def test_a_table_with_history_is_read_from_its_current_view(monkeypatch):
+    """A snapshot read every hour keeps every reading in place; a map asking
+    for features wants the source as it is now, as the tiles draw it."""
+    seen, out = _seen_call(monkeypatch)
+    assert seen["schema"] == "current" and seen["table"] == "append_air_x"
+    # the view has neither the validity stamp nor the hash
+    assert seen["columns"] == ["id", "value", "first_seen"]
+    assert out["current"] is True and out["schema"] == "public"
+
+
+def test_history_reads_the_whole_table(monkeypatch):
+    seen, out = _seen_call(monkeypatch, history=True)
+    assert seen["schema"] == "public"
+    assert seen["columns"] == ["id", "value", "first_seen", "last_seen", "row_hash"]
+    assert out["current"] is False
+
+
+def test_a_column_the_view_lacks_is_rejected_on_current_rows(monkeypatch):
+    with pytest.raises(HTTPException) as e:
+        _seen_call(monkeypatch, columns="id,last_seen")
+    assert e.value.status_code == 400
+
+
+def test_a_table_without_a_view_keeps_its_own_schema(monkeypatch):
+    seen = {}
+
+    async def fake(table, **k):
+        seen.update(k)
+        return {"features": [], "number_returned": 0, "exceeded_transfer_limit": False}
+
+    monkeypatch.setattr(api.append_store, "geo_features", fake)
+    out = _call(LAYER, monkeypatch)
+    assert seen["schema"] == "idx" and out["current"] is False
