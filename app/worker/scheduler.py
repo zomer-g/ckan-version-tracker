@@ -746,7 +746,7 @@ async def init_scheduler() -> None:
             return
         from app.services import append_geometry
         try:
-            s = await append_geometry.backfill(limit=10, exclude=_append_geom_seen)
+            s = await append_geometry.backfill(limit=50, exclude=_append_geom_seen)
             if s.get("built") or s.get("failed"):
                 logger.info("append geometry backfill tick: built=%s failed=%s "
                             "remaining=%s", s.get("built"), s.get("failed"),
