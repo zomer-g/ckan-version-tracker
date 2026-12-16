@@ -183,3 +183,20 @@ def test_a_wkt_table_is_handed_to_the_tested_idx_path(monkeypatch):
     out = asyncio.run(ag.fill(None, "append_x", ["id", "geometry_wkt"]))
     assert out == {"rows": 7}
     assert seen == {"table": "append_x", "schema": "public"}
+
+
+def test_candidates_skip_tables_already_seen_failing():
+    """A table that matched on names but cannot convert stays a candidate
+    forever; candidates come in name order, so the scheduled run passes the
+    ones it already saw fail and they must be left out."""
+    seen = {}
+
+    class _Conn:
+        async def fetch(self, sql, *args):
+            seen["sql"], seen["args"] = sql, args
+            return [{"table_name": "append_b"}]
+
+    out = asyncio.run(ag.candidates(_Conn(), 5, ["append_a"]))
+    assert out == ["append_b"]
+    assert "ANY($4::text[])" in seen["sql"]
+    assert seen["args"][-1] == ["append_a"]

@@ -123,7 +123,8 @@ def point_expr(col_a: str, col_b: str, *, ext: str | None = None,
     )
 
 
-async def candidates(conn, limit: int = 25) -> list[str]:
+async def candidates(conn, limit: int = 25,
+                     exclude: list[str] | None = None) -> list[str]:
     """`public.append_*` tables that hold geometry but have no `geom` yet.
 
     Chosen by the ABSENCE of the column, so a re-run continues where the last
@@ -137,17 +138,19 @@ async def candidates(conn, limit: int = 25) -> list[str]:
         GROUP BY c.table_name
         HAVING bool_or(lower(c.column_name) = ANY($2::text[]))
            AND NOT bool_or(c.column_name = 'geom')
+           AND NOT (c.table_name = ANY($4::text[]))
         ORDER BY c.table_name
         LIMIT $3
         """,
         SCHEMA,
         [_idx.WKT_COLUMN, *_FIRST, *_SECOND],
         limit,
+        list(exclude or ()),
     )
     return [r["table_name"] for r in rows]
 
 
-async def backfill(limit: int = 25) -> dict:
+async def backfill(limit: int = 25, exclude: set[str] | None = None) -> dict:
     """Build `geom` on tables that already hold their rows.
 
     Needed because the fill runs off a LOAD, and a rescued dataset only loads
@@ -161,6 +164,12 @@ async def backfill(limit: int = 25) -> dict:
     does, and for the same reason: the content is already correct and only a
     derived column is missing. Idempotent and chunked; a failure on one table is
     recorded, never raised, so one bad table cannot stall the rest.
+
+    ``exclude`` is for the scheduled run: a table that matched on names but
+    could not be converted (one half of a pair only, or an ALTER that fails)
+    stays a candidate forever, and since candidates come in name order a
+    handful of those would otherwise occupy every tick. The caller passes back
+    the tables it already saw fail or skip, and they are added to it here.
     """
     if not settings.append_postgis_enabled:
         return {"skipped": "append postgis disabled"}
@@ -176,7 +185,7 @@ async def backfill(limit: int = 25) -> dict:
         # try_geom lives in `idx` and the WKT path goes through it; this can run
         # before any idx sync has created it. Idempotent.
         await _idx.ensure_schema(conn)
-        for table in await candidates(conn, limit):
+        for table in await candidates(conn, limit, sorted(exclude or ())):
             cols = [r["column_name"] for r in await conn.fetch(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_schema = $1 AND table_name = $2", SCHEMA, table)]
@@ -186,9 +195,13 @@ async def backfill(limit: int = 25) -> dict:
                              "note": res.get("skipped")})
             elif res.get("error"):
                 failed.append({"table": table, "error": res["error"]})
+                if exclude is not None:
+                    exclude.add(table)
             else:
                 skipped.append({"table": table, "reason": res.get("skipped")})
-        remaining = len(await candidates(conn, 10_000))
+                if exclude is not None:
+                    exclude.add(table)
+        remaining = len(await candidates(conn, 10_000, sorted(exclude or ())))
 
     logger.info("append geometry backfill: built=%d failed=%d skipped=%d "
                 "remaining=%d", len(done), len(failed), len(skipped), remaining)

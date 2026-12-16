@@ -731,6 +731,38 @@ async def init_scheduler() -> None:
             misfire_grace_time=300,
         )
 
+    # Append geometry: give `public.append_*` tables that carry a coordinate
+    # pair (lat/lon, X/Y, GisX/GisY, ITM_X/ITM_Y ...) their PostGIS `geom`, so
+    # they become map layers without an admin calling the backfill endpoint.
+    # The load-time fill covers new loads; this covers tables that loaded before
+    # their column names were recognised and will not load again soon.
+    # Self-terminating: candidates are tables MISSING `geom`. Tables that
+    # cannot be converted are remembered for the life of the process so they
+    # do not take every tick's slots.
+    _append_geom_seen: set[str] = set()
+
+    async def append_geom_backfill_job() -> None:
+        if not (_settings.append_database_url and _settings.append_postgis_enabled):
+            return
+        from app.services import append_geometry
+        try:
+            s = await append_geometry.backfill(limit=10, exclude=_append_geom_seen)
+            if s.get("built") or s.get("failed"):
+                logger.info("append geometry backfill tick: built=%s failed=%s "
+                            "remaining=%s", s.get("built"), s.get("failed"),
+                            s.get("remaining"))
+        except Exception:  # noqa: BLE001 — never let it kill the scheduler
+            logger.exception("append geometry backfill tick failed")
+
+    scheduler.add_job(
+        append_geom_backfill_job,
+        trigger=IntervalTrigger(minutes=15),
+        id="append_geom_backfill",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=300,
+    )
+
     # The site's own index (public.over_datasets / over_dataset_files): what each
     # dataset holds, how big, in which formats, and whether it is queryable here.
     # Wholly derived — every refresh replaces it — so the cadence is a freshness
