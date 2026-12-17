@@ -127,10 +127,25 @@ _DDL = [
 ]
 
 
+def _geom_ddl() -> list[str]:
+    """Built per call, not at import: PostGIS's schema is asked per statement."""
+    return [
+        # The feature's own outline (WGS84), for the bbox read (features_in_bbox).
+        # Added after the fact: a generation built before it has NULLs here and
+        # ``with_geom`` false in the state, which makes refresh_stale rebuild it.
+        f"""ALTER TABLE public.{_qi(FEATURES_TABLE)}
+            ADD COLUMN IF NOT EXISTS geom {_X()}.geometry""",
+        f"""CREATE INDEX IF NOT EXISTS {_qi(FEATURES_TABLE + '_geom_gist')}
+            ON public.{_qi(FEATURES_TABLE)} USING gist (geom)""",
+        f"""ALTER TABLE public.{_qi(STATE_TABLE)}
+            ADD COLUMN IF NOT EXISTS with_geom boolean""",
+    ]
+
+
 async def ensure_tables() -> None:
     pool = await append_store.get_pool()
     async with pool.acquire() as conn:
-        for stmt in _DDL:
+        for stmt in _DDL + _geom_ddl():
             await conn.execute(stmt)
     from app.services.index_mirror import _readonly_role
     role = _readonly_role()
@@ -495,7 +510,8 @@ async def _build(dataset_id: str, *, radius_m: float, force: bool) -> dict:
         return {"dataset_id": dataset_id, "status": "no_index_csv"}
     vnum, mappings = latest
     [state] = await get_state(dataset_id) or [{}]
-    if not force and state.get("version_number") == vnum and state.get("generation"):
+    if (not force and state.get("version_number") == vnum and state.get("generation")
+            and state.get("with_geom")):
         return {"dataset_id": dataset_id, "status": "current", "version_number": vnum}
 
     gen = int(state.get("generation") or 0) + 1
@@ -578,10 +594,10 @@ async def _build(dataset_id: str, *, radius_m: float, force: bool) -> dict:
                           GROUP BY feature_key
                         ), ins AS (
                           INSERT INTO public.{_qi(FEATURES_TABLE)}
-                              (dataset_id, generation, feature_key, attrs, parcels, distances)
+                              (dataset_id, generation, feature_key, attrs, parcels, distances, geom)
                           SELECT DISTINCT ON (b.feature_key) $1, $2, b.feature_key,
                                  b.attrs::jsonb, h.parcels,
-                                 CASE WHEN $3 THEN h.distances END
+                                 CASE WHEN $3 THEN h.distances END, b.g
                           FROM _layer_batch b JOIN h USING (feature_key)
                           ON CONFLICT DO NOTHING
                           RETURNING cardinality(parcels) AS n
@@ -607,6 +623,7 @@ async def _build(dataset_id: str, *, radius_m: float, force: bool) -> dict:
             f"""UPDATE public.{_qi(STATE_TABLE)}
                 SET generation = $2, version_number = $3, building = NULL,
                     status = 'ok', labels = $4::jsonb, finished_at = now(),
+                    with_geom = true,
                     duration_ms = $5
                 WHERE dataset_id = $1""",
             dataset_id, gen, vnum, json.dumps(labels, ensure_ascii=False),
@@ -638,7 +655,9 @@ async def refresh_stale() -> list[dict]:
         if not st.get("generation"):
             continue
         latest = await latest_version(st["dataset_id"])
-        if latest and latest[0] != st.get("version_number"):
+        # A generation built before outlines were stored is rebuilt once too,
+        # so the bbox read (features_in_bbox) has geometry to answer with.
+        if latest and (latest[0] != st.get("version_number") or not st.get("with_geom")):
             out.append(await build(st["dataset_id"],
                                    radius_m=nadlan_layers.radius_for_dataset(st["dataset_id"])))
     return out
@@ -696,3 +715,42 @@ async def current_generations() -> dict[str, dict]:
     gens = {s["dataset_id"]: s for s in await get_state() if s.get("generation")}
     _gen_cache = (time.monotonic(), gens)
     return gens
+
+
+#: Most features one bbox call returns; ``offset`` pages past it.
+MAX_BBOX_FEATURES = 2_000
+
+
+async def features_in_bbox(dataset_id: str, box: tuple[float, float, float, float],
+                           *, limit: int = 500, offset: int = 0) -> dict | None:
+    """The layer's features whose outline meets ``box`` (WGS84 min_lon, min_lat,
+    max_lon, max_lat), as GeoJSON features with their attributes.
+
+    Only features that touch at least one parcel are stored (see the module
+    docstring), so this is the layer as the property index sees it, not the
+    whole national layer. None when the layer has no completed generation;
+    ``with_geom`` false when it was built before outlines were kept."""
+    st = (await current_generations()).get(dataset_id)
+    if not st:
+        return None
+    if not st.get("with_geom"):
+        return {"features": [], "with_geom": False, "state": st}
+    limit = max(1, min(int(limit), MAX_BBOX_FEATURES))
+    offset = max(0, int(offset))
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"""SELECT feature_key, attrs::text AS attrs,
+                       {_X()}.ST_AsGeoJSON(geom, 7) AS g
+                FROM public.{_qi(FEATURES_TABLE)}
+                WHERE dataset_id = $1 AND generation = $2
+                  AND geom OPERATOR({_X()}.&&) {_X()}.ST_MakeEnvelope($3, $4, $5, $6, {GEOM_SRID})
+                  AND {_X()}.ST_Intersects(geom, {_X()}.ST_MakeEnvelope($3, $4, $5, $6, {GEOM_SRID}))
+                ORDER BY feature_key
+                LIMIT $7 OFFSET $8""",
+            dataset_id, int(st["generation"]), *box, limit + 1, offset, timeout=20)
+    more = len(rows) > limit
+    feats = [{"type": "Feature", "id": r["feature_key"],
+              "geometry": json.loads(r["g"]) if r["g"] else None,
+              "properties": json.loads(r["attrs"])} for r in rows[:limit]]
+    return {"features": feats, "with_geom": True, "more": more, "state": st}

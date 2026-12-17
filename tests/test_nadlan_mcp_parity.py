@@ -34,6 +34,8 @@ PARITY = {
     "/api/nadlan/resolve": "lookup_property",
     "/api/nadlan/search": "search",
     "/api/nadlan/lookup": "lookup_property",
+    "/api/nadlan/layer/{cube_id}/features": "features_in_bbox",
+    "/api/nadlan/ownership/features": "features_in_bbox",
 }
 
 _PARCEL = {"parcel_key": "6319-0-225", "gush": 6319, "gush_suffix": 0, "parcel": 225,

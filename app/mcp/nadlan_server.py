@@ -278,6 +278,25 @@ TOOLS += [
                         "required": ["gush", "helka", "cube_id"]},
     },
     {
+        "name": "features_in_bbox",
+        "description": (
+            "שליפה לפי אזור (bbox) כ-GeoJSON. layer='ownership': חלקה אחת לכל "
+            "גוש+חלקה עם הפוליגון שלה וסוג הבעלות (אחד, או 'מעורב' כשתתי-החלקות "
+            "שונות). layer='taba_bounds' / 'taba_plots' (או cube_id אחר של שכבת "
+            "קישורים): הפוליגונים של רצף גבולות / מגרשי תב\"ע של רמ\"י עם "
+            "המאפיינים. more=true אומר שיש עמוד נוסף (offset)."
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {
+                            "layer": {"type": "string",
+                                      "description": "ownership או cube_id (taba_bounds, taba_plots)"},
+                            "bbox": {"type": "string",
+                                     "description": "min_lon,min_lat,max_lon,max_lat (WGS84)"},
+                            "limit": {"type": "integer", "description": "עד 2000, ברירת מחדל 500"},
+                            "offset": {"type": "integer"}},
+                        "required": ["layer", "bbox"]},
+    },
+    {
         "name": "parcel_source",
         "description": (
             "השורות המקוריות של מקור אחד עבור חלקה, כפי שפורסמו ועם כותרות "
@@ -554,7 +573,36 @@ async def _tool_search(request, db, user, a) -> tuple[dict, int]:
     return {**SOURCE_NOTE, **res, "caveats": _caveats()}, n
 
 
+async def _tool_features_in_bbox(request, db, user, a) -> tuple[dict, int]:
+    from app.api.tables import _parse_bbox
+    from app.services import nadlan_layer_links, parcel_ownership
+    layer = str(a.get("layer") or "").strip()
+    box = _parse_bbox(str(a.get("bbox") or ""))
+    if box is None:
+        raise ValueError("נדרש bbox")
+    limit = _clamp(a.get("limit"), 1, 2000, 500)
+    offset = _clamp(a.get("offset"), 0, 1_000_000, 0)
+    if layer == "ownership":
+        res = await parcel_ownership.features_in_bbox(box, limit=limit, offset=offset)
+        if res is None:
+            raise ValueError("טבלת הבעלויות עוד נבנית")
+    else:
+        c = nadlan_layers.cube(layer)
+        gens = await nadlan_layer_links.current_generations()
+        ds = next((d for d in (c or {}).get("datasets") or [] if d in gens), None)
+        if ds is None:
+            raise ValueError(f"לשכבה {layer!r} אין טבלת קישורים")
+        res = await nadlan_layer_links.features_in_bbox(ds, box, limit=limit, offset=offset)
+        if not res or not res["with_geom"]:
+            raise ValueError("הגאומטריה של השכבה עוד נבנית")
+        res = {"features": res["features"], "more": res["more"],
+               "labels": res["state"].get("labels") or {}}
+    return {**SOURCE_NOTE, "type": "FeatureCollection", "layer": layer, **res}, \
+        len(res["features"])
+
+
 _IMPL = {
+    "features_in_bbox": _tool_features_in_bbox,
     "layer_catalog": _tool_layer_catalog,
     "parcel_layers": _tool_parcel_layers,
     "parcel_registers": _tool_parcel_registers,
