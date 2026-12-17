@@ -663,6 +663,11 @@ app.add_middleware(
     allow_credentials=bool(cors_origins),
     allow_methods=["*"],
     allow_headers=["*"],
+    # A browser app can read only the response headers listed here; a 429's
+    # Retry-After tells a map when to try again (app/rate_limit.py,
+    # app/api_request_budget.py). CORS wraps every rate-limit middleware, so
+    # their 429s carry these headers too.
+    expose_headers=["Retry-After", "X-Min-Zoom"],
 )
 
 # MCP needs permissive cross-origin access (claude.ai etc.). Added AFTER the

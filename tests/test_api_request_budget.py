@@ -30,6 +30,14 @@ def _app() -> TestClient:
     async def w(i: int):
         return {"i": i}
 
+    @app.get("/api/tables/{t}/tiles/{z}/{x}/{y}.mvt")
+    async def tile(t: str, z: int, x: int, y: str):
+        return {}
+
+    @app.get("/api/tables/{t}/features")
+    async def feats(t: str):
+        return {}
+
     @app.get("/page")
     async def page():
         return {}
@@ -100,3 +108,57 @@ def test_it_runs_inside_the_api_key_middleware():
     order = [m.cls for m in app.user_middleware]
     # user_middleware is outermost-first: the budget must come AFTER the key one.
     assert order.index(b.ApiRequestBudgetMiddleware) > order.index(ApiKeyMiddleware)
+
+
+def test_map_routes_have_their_own_larger_budget(monkeypatch):
+    # 2026-12-17: a browser on omap.org.il hit the general hourly ceiling and
+    # every map layer stopped loading.
+    monkeypatch.setattr(b, "ANON_PER_MINUTE", 1000)
+    monkeypatch.setattr(b, "ANON_PER_HOUR", 3)
+    monkeypatch.setattr(b, "MAP_PER_HOUR", 10)
+    c = _app()
+    tiles = [c.get(f"/api/tables/t/tiles/10/{i}/1.mvt").status_code for i in range(11)]
+    assert tiles == [200] * 10 + [429], tiles
+    # ...and the map did not use up the general budget: the bulk routes keep theirs.
+    codes = [c.get(f"/api/tables/t/features?i={i}").status_code for i in range(4)]
+    assert codes == [200] * 3 + [429], codes
+
+
+def test_which_routes_count_as_map_routes():
+    for p in ("/api/tables/t1/tiles/12/2440/1660.mvt", "/api/tables/t1/geo-info",
+              "/api/tables/geo/layers", "/api/tables/geo/licences"):
+        assert b.is_map_route(p), p
+    for p in ("/api/tables/t1/features", "/api/tables/sql", "/api/tables/geo/search",
+              "/api/tables/export.csv", "/api/nadlan/point", "/api/tables/t1/tiles/x"):
+        assert not b.is_map_route(p), p
+    assert b.limits_for("1.2.3.4", map_route=True) == (b.MAP_PER_MINUTE, b.MAP_PER_HOUR, b.MAP_PER_DAY)
+    assert b.limits_for("k:standard:1", map_route=True) is None
+
+
+def test_a_429_is_readable_by_a_browser_on_another_origin(monkeypatch):
+    from app.main import app as main_app
+    from starlette.middleware.cors import CORSMiddleware
+    cors = next(m for m in main_app.user_middleware if m.cls is CORSMiddleware)
+    assert "Retry-After" in cors.kwargs["expose_headers"]
+    # The CORS layer wraps the ceiling, so its 429 carries the CORS headers.
+    order = [m.cls for m in main_app.user_middleware]
+    assert order.index(CORSMiddleware) < order.index(b.ApiRequestBudgetMiddleware)
+
+    monkeypatch.setattr(b, "ANON_PER_MINUTE", 1)
+    app = FastAPI()
+
+    @app.get("/api/a/{i}")
+    async def a(i: int):
+        return {"i": i}
+
+    app.add_middleware(b.ApiRequestBudgetMiddleware)
+    app.add_middleware(CORSMiddleware, **cors.kwargs)
+    b.reset()
+    c = TestClient(app)
+    origin = (cors.kwargs["allow_origins"] or ["*"])[0]
+    origin = "https://omap.org.il" if origin == "*" else origin
+    c.get("/api/a/1", headers={"Origin": origin})
+    r = c.get("/api/a/2", headers={"Origin": origin})
+    assert r.status_code == 429
+    assert r.headers.get("access-control-allow-origin") in (origin, "*")
+    assert "retry-after" in r.headers.get("access-control-expose-headers", "").lower()
