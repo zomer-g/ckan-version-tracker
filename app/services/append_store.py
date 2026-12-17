@@ -3163,9 +3163,16 @@ async def datastore_search(
             conds.append(f"{_qi(col)}::text = ${p}")
             p += 1
     where = " WHERE " + " AND ".join(conds) if conds else ""
-    order = _parse_sort(sort, colset) or (
-        ' ORDER BY "first_seen" DESC' if "first_seen" in colset else ""
-    )
+    if distinct:
+        # Postgres refuses SELECT DISTINCT ordered by a column outside the
+        # select list (the default first_seen order made every distinct=true
+        # with ``fields`` a 500), so a distinct query sorts only by its own
+        # columns, falling back to the first one for stable paging.
+        order = _parse_sort(sort, set(sel)) or " ORDER BY 1"
+    else:
+        order = _parse_sort(sort, colset) or (
+            ' ORDER BY "first_seen" DESC' if "first_seen" in colset else ""
+        )
     select = (("SELECT DISTINCT " if distinct else "SELECT ")
               + _select_list(sel, geo))
     source = latest_source(table, all_cols, key_col=latest_key, order_col=latest_order,
@@ -3174,7 +3181,9 @@ async def datastore_search(
     async with public_read() as conn:
         total = None
         if include_total:
-            total = int(await conn.fetchval(f"SELECT count(*) FROM {source}{where}", *params))
+            count_sql = (f"SELECT count(*) FROM ({select} FROM {source}{where}) d"
+                         if distinct else f"SELECT count(*) FROM {source}{where}")
+            total = int(await conn.fetchval(count_sql, *params))
         recs = await conn.fetch(
             f"{select} FROM {source}{where}{order} "
             f"LIMIT ${len(params)+1} OFFSET ${len(params)+2}",
