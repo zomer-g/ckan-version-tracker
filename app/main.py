@@ -647,11 +647,13 @@ app.openapi = _public_openapi
 from app.api_request_budget import ApiRequestBudgetMiddleware
 app.add_middleware(ApiRequestBudgetMiddleware)
 
-from app.api_key_middleware import ApiKeyMiddleware
-app.add_middleware(ApiKeyMiddleware)
-
+# The data budget runs INSIDE ApiKeyMiddleware too, so a keyed request is
+# metered in the key's own bucket (app/api_budget_middleware._budget_bucket).
 from app.api_budget_middleware import ApiBudgetMiddleware
 app.add_middleware(ApiBudgetMiddleware)
+
+from app.api_key_middleware import ApiKeyMiddleware
+app.add_middleware(ApiKeyMiddleware)
 
 # CORS — restrict to configured origins, fall back to permissive only in dev
 cors_origins = settings.get_cors_origins()
@@ -661,6 +663,11 @@ app.add_middleware(
     allow_credentials=bool(cors_origins),
     allow_methods=["*"],
     allow_headers=["*"],
+    # A browser app can read only the response headers listed here; a 429's
+    # Retry-After tells a map when to try again (app/rate_limit.py,
+    # app/api_request_budget.py). CORS wraps every rate-limit middleware, so
+    # their 429s carry these headers too.
+    expose_headers=["Retry-After", "X-Min-Zoom"],
 )
 
 # MCP needs permissive cross-origin access (claude.ai etc.). Added AFTER the

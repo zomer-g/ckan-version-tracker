@@ -58,8 +58,10 @@ class TieredLimiter(Limiter):
     *callable* limit, so the string is wrapped in one; the declared string is
     kept in ``declared`` for introspection (tests, docs).
 
-    A limit given its own ``key_func`` (SQL's per-user key, the worker progress
-    key) is left exactly as declared.
+    A limit given its own ``key_func`` (SQL's per-client key, the worker
+    progress key) keeps its declared amount for every key that key function
+    makes — except a personal API key's (``k:…``, which sql_client_key returns
+    for a keyed request), which is scaled by the key's tier like anywhere else.
     """
 
     def __init__(self, *args, **kwargs):
@@ -67,12 +69,12 @@ class TieredLimiter(Limiter):
         self.declared: dict[str, list[str]] = {}         # route's own limits
         self.declared_shared: dict[str, list[str]] = {}  # family-wide (shared_limit)
 
-    def _tiered(self, limit_value):
+    def _tiered(self, limit_value, users: bool = True):
         def provider(key: str) -> str:
             if key.startswith(API_KEY_PREFIX):
                 from app.services.api_keys import tier_multiplier
                 return scale_limit(limit_value, tier_multiplier(key.split(":", 2)[1]))
-            if key.startswith(USER_KEY_PREFIX):
+            if users and key.startswith(USER_KEY_PREFIX):
                 return scale_limit(limit_value, int(settings.signed_in_rate_multiplier or 1))
             return limit_value
         return provider
@@ -86,13 +88,13 @@ class TieredLimiter(Limiter):
         return wrap
 
     def limit(self, limit_value, key_func=None, *args, **kwargs):
-        value = self._tiered(limit_value) if isinstance(limit_value, str) and key_func is None \
-            else limit_value
+        value = self._tiered(limit_value, users=key_func is None) \
+            if isinstance(limit_value, str) else limit_value
         return self._record(self.declared, limit_value, super().limit(value, key_func, *args, **kwargs))
 
     def shared_limit(self, limit_value, scope, key_func=None, *args, **kwargs):
-        value = self._tiered(limit_value) if isinstance(limit_value, str) and key_func is None \
-            else limit_value
+        value = self._tiered(limit_value, users=key_func is None) \
+            if isinstance(limit_value, str) else limit_value
         return self._record(self.declared_shared, limit_value, super().shared_limit(value, scope, key_func, *args, **kwargs))
 
     def declared_amounts(self, name: str) -> list[int]:

@@ -18,6 +18,17 @@ So every caller without a personal API key also has one budget for the whole
 In the hour measured, 759 of 796 addresses made 20 calls or fewer, and every
 address that crossed 600 was a script that loaded no page at all.
 
+Map rendering routes — vector tiles, a layer's geo-info, the layer list and
+licences — are counted in a SEPARATE, larger budget per caller
+(``MAP_PER_MINUTE`` / ``MAP_PER_HOUR`` / ``MAP_PER_DAY``). A map in a visitor's
+browser (omap.org.il and others) cannot carry a secret key, and one pan or zoom
+fetches dozens of tiles: on 2026-12-17 one address with a browser on omap hit
+the general hourly ceiling and every layer stopped loading. These routes are
+cheap and cached (Cache-Control: public, hours), each still has its own
+per-minute limit, and a map on them no longer eats the budget of the bulk
+routes (SQL, export, features, item-by-item reads), which keep the general
+ceiling. Decided by the route, not by Origin/Referer, which anyone can forge.
+
 Not counted: the worker's own endpoints (token-authenticated, and the scrape
 pipeline depends on them), sign-in, health checks, and the Looker connector
 (its own keyed bucket).
@@ -25,6 +36,7 @@ pipeline depends on them), sign-in, health checks, and the Looker connector
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -39,6 +51,15 @@ ANON_PER_MINUTE = 120
 ANON_PER_HOUR = 600
 ANON_PER_DAY = 3000
 
+MAP_PER_MINUTE = 600
+MAP_PER_HOUR = 10_000
+MAP_PER_DAY = 50_000
+
+# /api/tables/{t}/tiles/{z}/{x}/{y}.mvt, /api/tables/{t}/geo-info,
+# /api/tables/geo/layers, /api/tables/geo/licences
+_MAP_ROUTE = re.compile(
+    r"^/api/tables/(?:[^/]+/tiles/\d+/\d+/\d+\.mvt|[^/]+/geo-info|geo/layers|geo/licences)$")
+
 _EXEMPT_PREFIXES = ("/api/worker/", "/api/auth/", "/api/health",
                     # Looker Studio: its own shared, keyed bucket (api_budget_middleware).
                     "/api/connector")
@@ -49,11 +70,16 @@ _MAX_KEYS = 100_000
 _counts: dict[str, list[list[float]]] = {}
 
 
-def limits_for(key: str) -> tuple[int, int, int] | None:
+def is_map_route(path: str) -> bool:
+    return bool(_MAP_ROUTE.match(path))
+
+
+def limits_for(key: str, map_route: bool = False) -> tuple[int, int, int] | None:
     from app.rate_limit import API_KEY_PREFIX, USER_KEY_PREFIX
     if key.startswith(API_KEY_PREFIX):
         return None
-    base = (ANON_PER_MINUTE, ANON_PER_HOUR, ANON_PER_DAY)
+    base = ((MAP_PER_MINUTE, MAP_PER_HOUR, MAP_PER_DAY) if map_route
+            else (ANON_PER_MINUTE, ANON_PER_HOUR, ANON_PER_DAY))
     if key.startswith(USER_KEY_PREFIX):
         m = max(1, int(settings.signed_in_rate_multiplier or 1))
         return tuple(x * m for x in base)
@@ -119,9 +145,10 @@ class ApiRequestBudgetMiddleware(BaseHTTPMiddleware):
         if not limiter.enabled:  # one switch for every rate limit
             return await call_next(request)
         key = rate_limit_key(request)
-        limits = limits_for(key)
+        map_route = is_map_route(request.url.path)
+        limits = limits_for(key, map_route)
         if limits is not None:
-            hit = take(key, limits)
+            hit = take(f"map|{key}" if map_route else key, limits)
             if hit is not None:
                 name, retry_after = hit
                 logger.info("site-wide ceiling per %s hit by %s on %s",
