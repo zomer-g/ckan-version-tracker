@@ -533,6 +533,28 @@ async def init_scheduler() -> None:
         except Exception:  # noqa: BLE001
             logger.exception("layer links job failed")
 
+    # Ownership per parcel (נדל"ן לעם /ownership/features): the land registry's
+    # per-sub-parcel register folded to one row per גוש+חלקה. Daily; the
+    # register itself changes monthly at most.
+    async def parcel_ownership_job() -> None:
+        if not settings.append_database_url:
+            return
+        from app.services import parcel_ownership
+        try:
+            logger.info("parcel ownership: %s", await parcel_ownership.build())
+        except Exception:  # noqa: BLE001
+            logger.exception("parcel ownership build failed")
+
+    scheduler.add_job(
+        parcel_ownership_job,
+        trigger=IntervalTrigger(
+            hours=24,
+            start_date=datetime.now(timezone.utc) + timedelta(minutes=15),
+        ),
+        id="parcel_ownership", replace_existing=True, max_instances=1,
+        misfire_grace_time=3600,
+    )
+
     scheduler.add_job(
         layer_links_job,
         trigger=IntervalTrigger(

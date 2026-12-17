@@ -288,6 +288,77 @@ async def nadlan_parcel_layer(
     return {**body, "processed": True}
 
 
+@router.get("/ownership/features")
+@limiter.limit("30/minute")
+@limiter.shared_limit(NADLAN_PER_CALLER, scope="nadlan")
+async def nadlan_ownership_features(
+    request: Request,
+    bbox: str = Query(..., description="min_lon,min_lat,max_lon,max_lat (WGS84)"),
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0, le=1_000_000),
+):
+    """Parcels inside a bounding box, one row per גוש+חלקה with its polygon
+    (חלקות shape) and its ownership from the land registry: the type when every
+    sub-parcel shares it, "מעורב" when they differ, null when the register has
+    no row for the parcel. ``types`` lists the distinct types. Rebuilt daily."""
+    from app.api.tables import _parse_bbox
+    from app.services import parcel_ownership
+    try:
+        box = _parse_bbox(bbox)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    res = await parcel_ownership.features_in_bbox(box, limit=limit, offset=offset)
+    if res is None:
+        raise HTTPException(status_code=503, headers={"Retry-After": "3600"},
+                            detail="טבלת הבעלויות עוד נבנית; נסו שוב בעוד שעה")
+    return {"type": "FeatureCollection", "features": res["features"],
+            "bbox": list(box), "limit": limit, "offset": offset, "more": res["more"],
+            "processed": True}
+
+
+@router.get("/layer/{cube_id}/features")
+@limiter.limit("30/minute")
+@limiter.shared_limit(NADLAN_PER_CALLER, scope="nadlan")
+async def nadlan_layer_features(
+    request: Request,
+    cube_id: str = Path(..., max_length=40, pattern=r"^[a-z0-9_]+$"),
+    bbox: str = Query(..., description="min_lon,min_lat,max_lon,max_lat (WGS84)"),
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0, le=1_000_000),
+):
+    """A crosswalk layer's features inside a bounding box, as a GeoJSON
+    FeatureCollection — the bbox read of /api/tables/{t}/features for the
+    national layers that are too large to mirror (רצף גבולות / מגרשי תב"ע of
+    רמ"י), whose outlines live only in the crosswalk.
+
+    Only features that touch a registered parcel are kept, so this is the layer
+    as the property index sees it. ``more: true`` says another page exists."""
+    from app.api.tables import _parse_bbox
+    from app.services import nadlan_layer_links
+    await _require_ready()
+    try:
+        box = _parse_bbox(bbox)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    c = nadlan_layers.cube(cube_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="קובייה לא מוכרת")
+    gens = await nadlan_layer_links.current_generations()
+    ds = next((d for d in c.get("datasets") or [] if d in gens), None)
+    if ds is None:
+        raise HTTPException(status_code=404,
+                            detail="לשכבה הזו אין טבלת קישורים, נסו /api/tables/{table}/features")
+    res = await nadlan_layer_links.features_in_bbox(ds, box, limit=limit, offset=offset)
+    if res is None or not res["with_geom"]:
+        raise HTTPException(status_code=503, headers={"Retry-After": "3600"},
+                            detail="הגאומטריה של השכבה עוד נבנית; נסו שוב בעוד שעה")
+    st = res["state"]
+    return {"type": "FeatureCollection", "features": res["features"],
+            "cube": cube_id, "dataset_id": ds, "version_number": st.get("version_number"),
+            "bbox": list(box), "limit": limit, "offset": offset, "more": res["more"],
+            "labels": st.get("labels") or {}, "processed": True}
+
+
 @router.get("/point")
 @limiter.limit("60/minute")
 @limiter.shared_limit(NADLAN_PER_CALLER, scope="nadlan")
