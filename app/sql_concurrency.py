@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
 
@@ -37,8 +37,13 @@ RETRY_AFTER_SECONDS = 5
 
 @dataclass
 class _Slot:
-    sem: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(MAX_RUNNING_PER_IP))
+    running: int = MAX_RUNNING_PER_IP
+    sem: asyncio.Semaphore = None  # type: ignore[assignment]
     users: int = 0  # running + waiting; the entry is dropped when it reaches 0
+
+    def __post_init__(self):
+        if self.sem is None:
+            self.sem = asyncio.Semaphore(self.running)
 
 
 _slots: dict[str, _Slot] = {}
@@ -49,7 +54,15 @@ _CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 def sql_client_key(request: Request) -> str:
     """Who a free-SQL request counts against: its IP, or — for a request
     carrying SQL_PROXY_TOKEN — the visitor id the proxy forwards. A proxy
-    request without a valid id counts against one shared proxy bucket."""
+    request without a valid id counts against one shared proxy bucket.
+
+    A request with a personal API key (verified by app/api_key_middleware.py)
+    counts against the KEY (``k:<tier>:<id>``): the per-minute limit is then
+    scaled by the key's tier (app/rate_limit.TieredLimiter) and the key has
+    its own running-query slots (``_running_for``)."""
+    principal = getattr(request.state, "api_key", None)
+    if principal is not None:
+        return principal.rate_key
     auth = request.headers.get("authorization") or ""
     token = auth[7:] if auth[:7].lower() == "bearer " else None
     if token and proxy_token_matches(token):
@@ -63,22 +76,32 @@ def _busy(detail: str) -> HTTPException:
                          headers={"Retry-After": str(RETRY_AFTER_SECONDS)})
 
 
+def _running_for(client_key: str) -> int:
+    """Running-query slots for a client key: an API key's tier decides
+    (``k:<tier>:<id>``); everyone else gets MAX_RUNNING_PER_IP."""
+    if client_key.startswith("k:"):
+        from app.services.api_keys import sql_running
+        return sql_running(client_key.split(":", 2)[1], MAX_RUNNING_PER_IP)
+    return MAX_RUNNING_PER_IP
+
+
 async def sql_slot(request: Request):
     """FastAPI dependency: hold one of the client's running-query slots for
     the duration of the endpoint."""
     ip = sql_client_key(request)
     slot = _slots.get(ip)
     if slot is None:
-        slot = _slots[ip] = _Slot()
-    if slot.users >= MAX_RUNNING_PER_IP + MAX_WAITING_PER_IP:
-        raise _busy(f"יותר מדי שאילתות SQL ממתינות מכתובת ה-IP שלכם (עד {MAX_RUNNING_PER_IP} "
+        slot = _slots[ip] = _Slot(running=_running_for(ip))
+    who = "ממפתח ה-API שלכם" if ip.startswith("k:") else "מכתובת ה-IP שלכם"
+    if slot.users >= slot.running + MAX_WAITING_PER_IP:
+        raise _busy(f"יותר מדי שאילתות SQL ממתינות {who} (עד {slot.running} "
                     f"רצות במקביל). המתינו שהקודמות יסתיימו ונסו שוב.")
     slot.users += 1
     try:
         try:
             await asyncio.wait_for(slot.sem.acquire(), WAIT_SECONDS)
         except TimeoutError:
-            raise _busy(f"כבר רצות {MAX_RUNNING_PER_IP} שאילתות SQL מכתובת ה-IP שלכם, "
+            raise _busy(f"כבר רצות {slot.running} שאילתות SQL {who}, "
                         f"ולא התפנה מקום תוך {int(WAIT_SECONDS)} שניות. נסו שוב בעוד כמה שניות.") from None
         try:
             yield

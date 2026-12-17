@@ -46,6 +46,14 @@ def _budget_bucket(request: Request, path: str) -> tuple[str, int | None]:
     starve legitimate dashboards and let the connector eat bystanders' quota.
     Anything else (including a wrong/absent key, which the router 401s) stays
     on the spoof-resistant per-IP bucket."""
+    principal = getattr(getattr(request, "state", None), "api_key", None)
+    if principal is not None:
+        # A personal API key (verified by app/api_key_middleware.py, which runs
+        # outside this middleware): a bucket of its own, apart from the
+        # address, at its tier's multiple of the per-address budget.
+        from app.services.api_keys import byte_multiplier
+        base = int(getattr(settings, "api_daily_byte_budget", 0) or 0)
+        return f"key:{principal.id}", base * byte_multiplier(principal.tier)
     if path.startswith("/api/connector"):
         key = (getattr(settings, "connector_api_key", "") or "").strip()
         supplied = request.headers.get("x-connector-key", "").strip()

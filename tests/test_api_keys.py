@@ -153,11 +153,29 @@ def test_scopes_and_tiers_are_validated():
 def test_no_scope_opens_the_sql_console_or_the_admin_api():
     for s in K.SCOPES.values():
         assert "data" not in s.mcp_servers and "over" not in s.mcp_servers
-        assert not any(p.startswith(("/api/admin", "/api/v1", "/api/tables"))
+        assert not any(p.startswith(("/api/admin", "/api/worker", "/api/auth",
+                                     "/api/connector", "/api/nl"))
                        for p in s.rest_prefixes)
+    for p in ("/api/admin/api-keys", "/api/admin", "/api/worker/tasks",
+              "/api/auth/login", "/api/connector/sql", "/api/nl/ask"):
+        assert K.scope_of_path(p) is None, p
     assert K.scope_of_path("/api/nadlan/parcel/1/2") == "nadlan"
     assert K.scope_of_path("/api/nadlanx") is None
     assert K.scope_of_mcp_server("data") is None
+
+
+def test_the_site_scope_covers_the_general_api_the_map_reads():
+    for p in ("/api/tables/geo/layers", "/api/tables/some_table/features",
+              "/api/tables/sql", "/api/tables/export.csv", "/api/v1/datasets",
+              "/api/append/abc/download.csv", "/api/datasets", "/api/versions/1",
+              "/api/knesset-db/sql", "/api/govmap/layers"):
+        assert K.scope_of_path(p) == "site", p
+    # The other families keep their own scopes.
+    assert K.scope_of_path("/api/deals/govmap/x") == "deals"
+    assert K.scope_of_path("/api/tablesx") is None
+    assert K.clean_scopes(["site", "nadlan"]) == ["nadlan", "site"]
+    for t in K.TIERS:
+        assert t in K.BYTE_TIERS and t in K.SQL_RUNNING
 
 
 # ── REST ─────────────────────────────────────────────────────────────────────
@@ -517,3 +535,102 @@ def test_the_seeded_key_principal_satisfies_the_api_users_tier_check():
             allowed = {v.strip(" '") for v in found[0].split(",")}
     assert allowed and m.SEED_TIER in allowed, (m.SEED_TIER, allowed)
     assert m.API_KEY_USER_ID == str(API_KEY_USER_ID)
+
+
+# ── the general site API: limits, data budget and SQL per key ────────────────
+
+tables = APIRouter(prefix="/api/tables")
+_SQL_RATE = "3/minute"
+
+
+@tables.get("/geo/layers")
+@limiter.limit("3/minute")
+async def _layers(request: Request):
+    return {"layers": []}
+
+
+def _sql_key(request: Request):
+    from app.sql_concurrency import sql_client_key
+    return sql_client_key(request)
+
+
+@tables.post("/sql")
+@limiter.limit(_SQL_RATE, key_func=_sql_key)
+async def _sql(request: Request):
+    return {"rows": []}
+
+
+def _site_client() -> TestClient:
+    app = FastAPI()
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+    app.add_middleware(ApiKeyMiddleware)
+    app.include_router(tables)
+    app.include_router(nadlan)
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_a_site_key_raises_the_map_layer_limit_per_key(store):
+    c = _site_client()
+    for _ in range(3):
+        assert c.get("/api/tables/geo/layers").status_code == 200
+    assert c.get("/api/tables/geo/layers").status_code == 429
+    key, _ = store.add(scopes=("site",), tier="basic")
+    h = {"X-API-Key": key}
+    codes = [c.get("/api/tables/geo/layers", headers=h).status_code for _ in range(31)]
+    assert codes == [200] * 30 + [429], codes
+    # A site key does not open another family.
+    assert c.get("/api/nadlan/t/1", headers=h).status_code == 403
+
+
+def test_a_site_key_scales_the_sql_limit_but_an_address_does_not(store):
+    c = _site_client()
+    codes = [c.post("/api/tables/sql").status_code for _ in range(4)]
+    assert codes == [200] * 3 + [429], codes
+    key, _ = store.add(scopes=("site",), tier="basic")
+    h = {"X-API-Key": key}
+    codes = [c.post("/api/tables/sql", headers=h).status_code for _ in range(31)]
+    assert codes == [200] * 30 + [429], codes
+
+
+def test_a_key_has_its_own_sql_slots_sized_by_tier(store):
+    from app import sql_concurrency as Q
+    p = K.ApiKeyPrincipal(id=uuid.uuid4(), label="m", prefix="over_x", scopes=frozenset({"site"}),
+                          tier="high", expires_at=None, revoked=False)
+    req = type("R", (), {"state": type("S", (), {"api_key": p})(), "headers": {}})()
+    assert Q.sql_client_key(req) == p.rate_key
+    assert Q._running_for(p.rate_key) == K.SQL_RUNNING["high"]
+    assert Q._running_for("1.2.3.4") == Q.MAX_RUNNING_PER_IP
+
+
+def test_a_key_has_its_own_data_budget_at_its_tier(monkeypatch):
+    from app.api_budget_middleware import _budget_bucket
+    from app.config import settings
+    monkeypatch.setattr(settings, "api_daily_byte_budget", 1000)
+    p = K.ApiKeyPrincipal(id=uuid.uuid4(), label="m", prefix="over_x", scopes=frozenset({"site"}),
+                          tier="standard", expires_at=None, revoked=False)
+    req = type("R", (), {"state": type("S", (), {"api_key": p})(), "headers": {},
+                         "client": type("C", (), {"host": "9.9.9.9"})()})()
+    assert _budget_bucket(req, "/api/tables/x/features") == (
+        f"key:{p.id}", 1000 * K.BYTE_TIERS["standard"])
+
+
+def test_main_runs_the_data_budget_inside_the_key_middleware():
+    # Starlette's user_middleware lists the outermost first; the key middleware
+    # must wrap the budget so the budget sees request.state.api_key.
+    from app.main import app
+    names = [m.cls.__name__ for m in app.user_middleware]
+    assert names.index("ApiKeyMiddleware") < names.index("ApiBudgetMiddleware")
+    assert names.index("ApiKeyMiddleware") < names.index("ApiRequestBudgetMiddleware")
+
+
+def test_cors_preflight_allows_the_key_header():
+    from starlette.middleware.cors import CORSMiddleware
+    app = FastAPI()
+    app.add_middleware(CORSMiddleware, allow_origins=["https://map.example"],
+                       allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+    r = TestClient(app).options("/api/tables/geo/layers", headers={
+        "Origin": "https://map.example", "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "x-api-key"})
+    assert r.status_code == 200
+    assert "x-api-key" in r.headers["access-control-allow-headers"].lower()

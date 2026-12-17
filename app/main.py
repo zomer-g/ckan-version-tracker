@@ -647,11 +647,13 @@ app.openapi = _public_openapi
 from app.api_request_budget import ApiRequestBudgetMiddleware
 app.add_middleware(ApiRequestBudgetMiddleware)
 
-from app.api_key_middleware import ApiKeyMiddleware
-app.add_middleware(ApiKeyMiddleware)
-
+# The data budget runs INSIDE ApiKeyMiddleware too, so a keyed request is
+# metered in the key's own bucket (app/api_budget_middleware._budget_bucket).
 from app.api_budget_middleware import ApiBudgetMiddleware
 app.add_middleware(ApiBudgetMiddleware)
+
+from app.api_key_middleware import ApiKeyMiddleware
+app.add_middleware(ApiKeyMiddleware)
 
 # CORS — restrict to configured origins, fall back to permissive only in dev
 cors_origins = settings.get_cors_origins()

@@ -60,7 +60,31 @@ SCOPES: dict[str, Scope] = {
     "deals": Scope('עסקאות נדל"ן ומכרזי רמ"י', ("/api/deals", "/api/michrazim"), ("deals",)),
     "prices": Scope("מחירים לעם", ("/api/prices",), ("prices",)),
     "questions": Scope("שאלות לעם", ("/api/deep-search", "/api/engagements"), ("questions",)),
+    # The site's general public data API: dataset tables and their map layers
+    # (/api/tables/geo/layers, /api/tables/{t}/features), the read-only SQL on
+    # them, exports and downloads, versions, catalogue listings and the public
+    # registers. A key here only raises the limits on routes that are already
+    # open to everyone: it is checked before the route, and every admin or
+    # write route still demands a site login of its own.
+    #
+    # Left out on purpose: /api/admin, /api/worker and /api/auth (never in any
+    # scope); /api/connector (Looker, its own key); the gov.il/CKAN proxies;
+    # Google Drive export; and the language-model routes (/api/nl,
+    # /api/decision-analysis, /api/cbs), whose cost a higher tier would multiply.
+    "site": Scope("ה-API הכללי של האתר (טבלאות, שכבות מפה, SQL, הורדות)", (
+        "/api/tables", "/api/v1", "/api/append", "/api/datasets", "/api/versions",
+        "/api/diff", "/api/sources", "/api/organizations", "/api/tags",
+        "/api/registries", "/api/stats", "/api/home", "/api/resolve",
+        "/api/settlements", "/api/govmap", "/api/govmap-abroad", "/api/buildings",
+        "/api/knesset", "/api/knesset-db", "/api/knesset-protocols",
+        "/api/avodata", "/api/eden", "/api/emun", "/api/hatzav", "/api/idf",
+        "/api/jda", "/api/mankal", "/api/mevaker", "/api/munidata", "/api/ocal",
+        "/api/ocoi", "/api/servicescompass",
+    ), ()),
 }
+
+# Paths no scope may ever open, whatever is added to SCOPES (pinned in tests).
+NEVER_IN_SCOPE = ("/api/admin", "/api/worker", "/api/auth", "/api/connector")
 
 
 def _under(path: str, prefix: str) -> bool:
@@ -69,6 +93,8 @@ def _under(path: str, prefix: str) -> bool:
 
 def scope_of_path(path: str) -> str | None:
     """The scope whose REST family ``path`` belongs to, or None."""
+    if any(_under(path, p) for p in NEVER_IN_SCOPE):
+        return None
     for name, s in SCOPES.items():
         if any(_under(path, p) for p in s.rest_prefixes):
             return name
@@ -104,6 +130,26 @@ DEFAULT_TIER = "standard"
 # MCP tool calls through a key: this many per minute, times the tier multiple
 # (standard: 1,200/minute). A JSON-RPC batch counts once per message in it.
 MCP_PER_MINUTE_BASE = 60
+
+
+# The daily DATA budget (bytes streamed from the metered bulk routes,
+# app/api_budget_middleware.py) of a key, as a multiple of one address's
+# settings.api_daily_byte_budget (2 GB). Smaller multiples than the request
+# tiers: bandwidth is what costs money.
+BYTE_TIERS: dict[str, int] = {"basic": 2, "standard": 5, "high": 10}
+
+# How many free-SQL statements a key may have RUNNING at once
+# (app/sql_concurrency.py; an address gets 4). The database is shared, so the
+# step up is small: the key's own bucket, apart from the address, is the gain.
+SQL_RUNNING: dict[str, int] = {"basic": 4, "standard": 6, "high": 8}
+
+
+def byte_multiplier(tier: str | None) -> int:
+    return BYTE_TIERS.get(tier or "", 1)
+
+
+def sql_running(tier: str | None, default: int) -> int:
+    return SQL_RUNNING.get(tier or "", default)
 
 
 def tier_multiplier(tier: str | None) -> int:

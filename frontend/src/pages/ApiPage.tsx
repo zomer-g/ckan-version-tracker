@@ -1025,6 +1025,19 @@ function ApiKeysCard() {
   const pre = { background: "var(--surface)", padding: "0.6rem 0.8rem", borderRadius: "6px", overflowX: "auto" as const, fontSize: "0.8rem", margin: "0.4rem 0 0" };
   const curl = `curl -H "X-API-Key: $OVER_API_KEY" \\
   "${base}/api/nadlan/lookup?gush=6319&helka=225&fields=identity,zip,stat_area,deals"`;
+  const mapCall = `const KEY = "over_…";
+const map = new maplibregl.Map({
+  container: "map", style: "…",
+  transformRequest: (url) =>
+    url.startsWith("${base}/api/")
+      ? { url, headers: { "X-API-Key": KEY } } : { url },
+});
+map.addSource("layer", { type: "geojson",
+  data: "${base}/api/tables/<table>/features?bbox=34.7,31.9,34.9,32.2" });
+
+// or with fetch:
+const layers = await fetch("${base}/api/tables/geo/layers",
+  { headers: { "X-API-Key": KEY } }).then((r) => r.json());`;
   const mcpCall = `curl -X POST "${base}/nadlan/mcp" \\
   -H "Authorization: Bearer $OVER_API_KEY" \\
   -H "Content-Type: application/json" -H "Accept: application/json" \\
@@ -1073,16 +1086,23 @@ function ApiKeysCard() {
           </li>
         </ul>
         <p style={{ margin: "0.6rem 0 0" }}>
-          המפתח נפתח רק למשפחות ה-API שהוגדרו לו (נדל״ן לעם, עסקאות נדל״ן ומכרזי
-          רמ״י, מחירים, שאלות לעם) ולשרתי ה-MCP שלהן — לעולם לא ל-SQL החופשי ולא
-          לממשק הניהול.
+          המפתח נפתח רק למשפחות ה-API שהוגדרו לו: נדל״ן לעם, עסקאות נדל״ן ומכרזי
+          רמ״י, מחירים, שאלות לעם (ושרתי ה-MCP שלהן), ו<strong>ה-API הכללי של
+          האתר</strong> — טבלאות ושכבות המפה (<code dir="ltr">/api/tables</code>,
+          כולל <code dir="ltr">geo/layers</code> ו-<code dir="ltr">{"{table}"}/features</code>),
+          ה-SQL על הטבלאות, הורדות וייצוא (<code dir="ltr">/api/v1</code>,{" "}
+          <code dir="ltr">/api/append</code>), גרסאות, הקטלוג והמאגרים הציבוריים.
+          מפתח רק מעלה את המגבלות על מה שכבר פתוח לכולם — הוא לא פותח את ממשק
+          הניהול, לא מאפשר כתיבה ולא את שרת ה-MCP של ה-SQL החופשי.
         </p>
       </div>
 
       <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
         <h3 className="api-mcp-subtitle">איך מקבלים מפתח (רק למקרה האחרון)</h3>
         <p style={{ margin: 0 }}>
-          אם השירות שלכם עונה על המקרה האחרון ברשימה, פנו אלינו (פרטי הקשר בעמוד{" "}
+          מנהלי האתר מנפיקים מפתחות בעמוד הניהול, בלשונית מפתחות ה-API: שם, הרשאות
+          (למשל ״ה-API הכללי של האתר״) ורמה. אם השירות שלכם עונה על המקרה האחרון
+          ברשימה, פנו אלינו (פרטי הקשר בעמוד{" "}
           <Link to="/about">אודות</Link>) וספרו מה השירות, אילו משפחות API הוא צריך
           ובערך כמה קריאות לדקה. המפתח מוצג פעם אחת בלבד ונשמר אצלנו רק כגיבוב
           (hash) — אם אבד, מנפיקים חדש ומבטלים את הישן. למפתח יכול להיות תאריך
@@ -1099,6 +1119,31 @@ function ApiKeysCard() {
           על נתיב מחוץ להרשאותיו מקבל 403.
         </p>
         <pre dir="ltr" style={pre}><code>{curl}</code></pre>
+      </div>
+
+      <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
+        <h3 className="api-mcp-subtitle">מה מפתח מעלה</h3>
+        <ul style={{ margin: 0, paddingInlineStart: "1.2rem" }}>
+          <li>מגבלת הקצב של כל נקודת קצה (לדקה ולשעה): פי {KEY_TIERS.map((t) => t.mult).join(" / ")} לפי
+            הרמה ({KEY_TIERS.map((t) => t.id).join(" / ")}), נספרת למפתח ולא לכתובת ה-IP.</li>
+          <li>התקרה הכללית של האתר (120 לדקה, 600 לשעה, 3,000 ליום לכתובת) לא חלה על מפתח.</li>
+          <li>מכסת הנתונים היומית (2GB לכתובת): למפתח מכסה משלו, פי 2 / 5 / 10 לפי הרמה.</li>
+          <li>SQL: מגבלת הבקשות לדקה עולה לפי הרמה, ולמפתח 4 / 6 / 8 שאילתות שרצות במקביל
+            (לכתובת: 4).</li>
+        </ul>
+      </div>
+
+      <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
+        <h3 className="api-mcp-subtitle">שימוש — אפליקציית מפה</h3>
+        <p style={{ margin: 0 }}>
+          ב-MapLibre מוסיפים את הכותרת לכל בקשה לשרת שלנו עם{" "}
+          <code dir="ltr">transformRequest</code>; ב-<code dir="ltr">fetch</code> — בכותרות
+          הבקשה. מפתח שנשלח מדפדפן גלוי לכל מי שפותח את האפליקציה: עדיף להעביר את
+          הבקשות דרך שרת משלכם, ואם לא — זה מפתח שרק מעלה מגבלות, ואפשר לבטל ולהחליף
+          אותו בכל רגע. אפליקציה בדפדפן בדומיין אחר צריכה גם שהדומיין שלה יופיע
+          ברשימת ה-CORS של האתר.
+        </p>
+        <pre dir="ltr" style={pre}><code>{mapCall}</code></pre>
       </div>
 
       <div className="api-mcp-subcard" style={{ marginTop: "1rem" }}>
