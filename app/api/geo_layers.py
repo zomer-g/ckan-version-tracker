@@ -67,7 +67,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_admin_user
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
-from app.services import append_store, data_catalog, layer_licences, layer_styles, postgis_schema
+from app.services import (analysis_engine, append_store, data_catalog, layer_licences,
+                          layer_styles, postgis_schema)
 
 logger = logging.getLogger(__name__)
 
@@ -425,6 +426,12 @@ async def _compute_info(rec: dict, compact: dict) -> dict:
                     f"WHERE geom IS NOT NULL LIMIT 1")
             except Exception:  # noqa: BLE001
                 logger.warning("geo-info: geometry type of %s failed", table)
+        kinds = None
+        if gt is not None:
+            try:
+                kinds = await _kinds(conn, rec, compact.get("n"))
+            except Exception:  # noqa: BLE001: a nicety; geo-info works without it
+                logger.warning("geo-info: column kinds of %s failed", table)
     if rec["schema"] in ("idx", "public"):
         try:
             async with pool.acquire() as conn:
@@ -435,11 +442,39 @@ async def _compute_info(rec: dict, compact: dict) -> dict:
         except Exception:  # noqa: BLE001: no statistics yet
             bbox = None
     info = {"gt": gt, "bbox": bbox}
+    if kinds:
+        info["kinds"] = kinds
     if gt is not None:
         # No geometry type means no row has geom yet (a load still filling
         # it) or the query failed: ask again next time rather than for 6 h.
         _info_cache[table] = (time.monotonic(), _signature(rec, compact), info)
     return info
+
+
+KIND_SAMPLE = 1000   # rows read to tell a number or date column stored as text
+
+
+async def _kinds(conn, rec: dict, n: int | None) -> dict:
+    """{column: {k, nd[, year]}} for the columns a tile carries: the real kind
+    of each (number, date, category, text, empty; analysis_engine.classify)
+    from the first KIND_SAMPLE rows, and its distinct count from the planner's
+    statistics (pg_stats, no scan) or, without them, from the sample. Runs in
+    geo-info's read-only transaction, under its statement timeout."""
+    cols = _columns(rec)
+    if not cols:
+        return {}
+    sel = ", ".join(f"t.{append_store._qi(c)}::text AS c{i}" for i, c in enumerate(cols))
+    rows = await conn.fetch(f"SELECT {sel} FROM {_source(rec)} t LIMIT {KIND_SAMPLE}")
+    stats = {r["attname"]: r["n_distinct"] for r in await conn.fetch(
+        "SELECT attname, n_distinct FROM pg_stats WHERE schemaname = $1 AND tablename = $2",
+        rec["schema"], rec["table"])}
+    types = {c.get("name"): c.get("type") for c in (rec.get("columns") or [])}
+    out = {}
+    for i, c in enumerate(cols):
+        nd = analysis_engine.distinct_estimate(stats.get(c), n)
+        out[c] = analysis_engine.classify([r[f"c{i}"] for r in rows], distinct=nd,
+                                          catalog_type=types.get(c))
+    return out
 
 
 # ── warming ─────────────────────────────────────────────────────────────────
@@ -497,7 +532,9 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
     """What a map needs before asking for tiles: ``gt`` (geometry type of a
     sample row), ``bbox`` (estimated extent, WGS84, may be null), ``mz``, ``n``,
     the property names a tile carries (``props``) with their captions
-    (``labels``), the tile URL template and, for a layer whose scrape shipped
+    (``labels``) and their real kinds (``kinds``: {column: {k, nd, year?}},
+    k = number | date | category | text | empty, nd = distinct values; see
+    analysis_engine.classify), the tile URL template and, for a layer whose scrape shipped
     its style, ``renderer``, ``domains`` and ``legend`` (see layer_styles),
     and the licence fields the catalogue row carries (``lic``, ``lic_url``,
     ``credit``, ``owner``, ``open_twin``; see layer_licences)."""

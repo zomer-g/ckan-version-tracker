@@ -1,0 +1,635 @@
+"""Declarative analysis recipes compiled to one SQL statement over OVER's PostGIS.
+
+The recipe format is omap.org.il's (topo-il server/analysis.py): ``{"steps": [...]}``
+with a fixed set of steps. omap runs it in Python over at most 30,000 rows it
+downloaded; here the same recipe runs inside the database, so a layer of any
+size can be analysed and two layers can be joined in space (``join_within``).
+The route is app/api/analysis.py; the contract is docs/analysis-api.md.
+
+**Nothing a caller sends becomes SQL text.** The statement is assembled from
+fixed templates only:
+
+* a table is named by its id in the map-layer catalogue
+  (/api/tables/geo/layers); the caller resolves it to a ``Table`` whose
+  ``relation`` came from the catalogue, never from the request;
+* a field is named by its real column name, looked up in that table's column
+  list; only a name found there is written into SQL, and always quoted
+  (``_qi``). Every later step refers to the internal aliases c1, c2, ... the
+  compiler hands out, not to the caller's names;
+* every value (filter values, bbox, polygon, ``per``, sort order lists) is a
+  bound parameter ($n), never text in the statement.
+
+Each step becomes one CTE reading the previous one. A CTE referenced once is
+inlined by Postgres 12+, so a ``within`` right after ``source`` reaches the
+table's GiST index, and so does the lateral probe of ``join_within``.
+
+Text columns: most OVER columns are text. Numeric work (sum, avg, >, ratio,
+numeric sort) reads a value as a number only when the whole value is one
+(``_num``: commas dropped, plain decimal or exponent); anything else is NULL,
+never an error.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+
+MAX_STEPS = 20
+MAX_OUT = 2000            # rows an answer carries
+MAX_TABLES = 3            # distinct tables in one recipe
+MAX_FIELDS = 200          # columns a source brings
+MAX_JOIN_FIELDS = 30
+MAX_BY = 5
+MAX_AGGS = 12
+MAX_CONDS = 20
+MAX_LIST = 500            # values in an in / not_in / order list
+MAX_VALUE_CHARS = 500
+MAX_RING = 2000           # points in a within polygon
+LABEL_CHARS = 80
+
+N, T, D, B = "number", "text", "date", "bool"
+OPS = {"=", "!=", "in", "not_in", ">", ">=", "<", "<=", "contains", "empty", "not_empty"}
+AGGS = {"count", "sum", "avg", "median", "min", "max", "distinct"}
+STEP_OPS = ("source", "filter", "within", "group", "join", "join_within", "ratio",
+            "sort", "limit", "select")
+NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")     # names a recipe gives (as, prefix)
+TABLE_ID = re.compile(r"^[A-Za-z0-9_]{1,120}$")
+DATE_VALUE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$")
+
+AGG_LABEL = {"count": "מספר", "sum": "סכום", "avg": "ממוצע", "median": "חציון",
+             "min": "מינימום", "max": "מקסימום", "distinct": "ערכים שונים"}
+
+
+class RecipeError(ValueError):
+    """A recipe that cannot run, with a Hebrew message for the person."""
+
+
+def kind_of(catalog_type: str | None) -> str:
+    """The catalogue's column type (append_store._ckan_type) as a field type."""
+    t = (catalog_type or "").lower()
+    if t in ("int", "numeric"):
+        return N
+    if t == "timestamp":
+        return D
+    if t == "bool":
+        return B
+    return T
+
+
+@dataclass
+class Table:
+    """A catalogue table, resolved by the caller (never from the request)."""
+    id: str
+    relation: str                       # SQL relation, already quoted
+    columns: dict[str, tuple[str, str]]  # column name -> (field type, label)
+    credit: str = ""
+    version: str = ""                   # what the cache key changes with
+
+
+@dataclass
+class Field:
+    id: str
+    col: str     # internal alias in the current CTE
+    type: str
+    label: str
+
+
+@dataclass
+class Plan:
+    sql: str
+    params: list
+    fields: list[Field]
+    geo: str | None
+    credits: list[str]
+
+
+def _qi(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def table_ids(recipe) -> list[str]:
+    """The catalogue ids a recipe reads, in order, deduplicated. Checks the
+    recipe's shape first, so a malformed one fails before any lookup."""
+    steps = _steps(recipe)
+    out: list[str] = []
+    for i, st in enumerate(steps, 1):
+        if st.get("op") in ("source", "join", "join_within"):
+            tid = clean_table_id(st.get("from"), i)
+            if tid not in out:
+                out.append(tid)
+    if len(out) > MAX_TABLES:
+        raise RecipeError(f"עד {MAX_TABLES} שכבות בניתוח אחד")
+    return out
+
+
+def clean_table_id(x, i: int) -> str:
+    if isinstance(x, str) and x.startswith("over:"):
+        x = x[5:]                       # omap's own spelling of an OVER layer
+    if not isinstance(x, str) or not TABLE_ID.match(x):
+        raise RecipeError(f"שלב {i}: from הוא מזהה שכבה מהקטלוג /api/tables/geo/layers")
+    return x
+
+
+def _steps(recipe) -> list[dict]:
+    if not isinstance(recipe, dict) or not isinstance(recipe.get("steps"), list):
+        raise RecipeError('מתכון הוא {"steps": [...]}')
+    steps = recipe["steps"]
+    if not steps or len(steps) > MAX_STEPS:
+        raise RecipeError(f"בין 1 ל-{MAX_STEPS} שלבים")
+    for i, st in enumerate(steps, 1):
+        if not isinstance(st, dict) or st.get("op") not in STEP_OPS:
+            raise RecipeError(f"שלב {i}: סוג לא מוכר. יש: {', '.join(STEP_OPS)}")
+    if steps[0]["op"] != "source":
+        raise RecipeError("השלב הראשון הוא source")
+    if any(st["op"] == "source" for st in steps[1:]):
+        raise RecipeError("מקור נוסף מצרפים ב-join או ב-join_within")
+    return steps
+
+
+def cache_key(recipe, tables: dict[str, Table]) -> str:
+    """Hash of the recipe and of the versions of the tables it reads."""
+    blob = json.dumps({"r": recipe, "v": {t: tables[t].version for t in sorted(tables)}},
+                      sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+# ── SQL fragments ────────────────────────────────────────────────────────────
+
+_NUM_RE = r"^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]{1,3})?$"
+
+
+def _num(expr: str, typ: str) -> str:
+    """``expr`` as numeric, or NULL when it does not read as a number."""
+    if typ == N:
+        return f"({expr})::numeric"
+    s = f"btrim(replace(({expr})::text, ',', ''))"
+    return f"(CASE WHEN {s} ~ '{_NUM_RE}' THEN {s}::numeric END)"
+
+
+def _txt(expr: str) -> str:
+    return f"btrim(({expr})::text)"
+
+
+class _Compiler:
+    def __init__(self, tables: dict[str, Table], ext: str):
+        self.tables = tables
+        self.ext = ext                  # quoted PostGIS schema
+        self.params: list = []
+        self.ctes: list[tuple[str, str]] = []
+        self.n = 0
+        self.fields: dict[str, Field] = {}
+        self.geo: str | None = None     # "geom" (column g) | "point" (lng, lat) | None
+        self.order: list[str] = []
+        self.credits: list[str] = []
+
+    # helpers
+    def p(self, v) -> str:
+        self.params.append(v)
+        return f"${len(self.params)}"
+
+    def alias(self) -> str:
+        self.n += 1
+        return f"c{self.n}"
+
+    def fn(self, name: str) -> str:
+        return f"{self.ext}.{name}"
+
+    @property
+    def cur(self) -> str:
+        return self.ctes[-1][0]
+
+    def add(self, body: str) -> None:
+        self.ctes.append((f"s{len(self.ctes) + 1}", body))
+
+    def need(self, f, i: int, what: str = "") -> Field:
+        if not isinstance(f, str) or f not in self.fields:
+            have = ", ".join(list(self.fields)[:40])
+            raise RecipeError(f"שלב {i}{what}: אין שדה {str(f)[:60]!r}. יש: {have}")
+        return self.fields[f]
+
+    def geo_cols(self, prefix: str = "") -> list[str]:
+        if self.geo == "geom":
+            return [f"{prefix}g"]
+        if self.geo == "point":
+            return [f"{prefix}lng", f"{prefix}lat"]
+        return []
+
+    def point(self, prefix: str = "") -> str:
+        """The row's point (a geometry), for geom rows."""
+        return f"{self.fn('ST_Centroid')}({prefix}g)"
+
+    def table(self, tid) -> Table:
+        return self.tables[clean_table_id(tid, 0)]
+
+    def credit(self, t: Table) -> None:
+        if t.credit and t.credit not in self.credits:
+            self.credits.append(t.credit)
+
+    # steps
+    def source(self, st: dict, i: int) -> None:
+        t = self.table(st.get("from"))
+        cols = list(t.columns.items())[:MAX_FIELDS]
+        sel = []
+        for name, (typ, label) in cols:
+            a = self.alias()
+            self.fields[name] = Field(name, a, typ, label or name)
+            sel.append(f"t.{_qi(name)} AS {a}")
+        sel.append("t.geom AS g")
+        self.geo = "geom"
+        self.add(f"SELECT {', '.join(sel)} FROM {t.relation} t")
+        self.credit(t)
+
+    def cond(self, c, i: int) -> str:
+        if not (isinstance(c, list) and 2 <= len(c) <= 3) or c[1] not in OPS:
+            raise RecipeError(f"שלב {i}: תנאי הוא [שדה, פעולה, ערך]. פעולות: {', '.join(sorted(OPS))}")
+        f = self.need(c[0], i)
+        op, v = c[1], (c[2] if len(c) > 2 else None)
+        e = f.col
+        if op == "empty":
+            return f"({e} IS NULL OR {_txt(e)} = '')"
+        if op == "not_empty":
+            return f"({e} IS NOT NULL AND {_txt(e)} <> '')"
+        if op in ("in", "not_in"):
+            vals = v if isinstance(v, list) else [v]
+            if not 1 <= len(vals) <= MAX_LIST:
+                raise RecipeError(f"שלב {i}: בין 1 ל-{MAX_LIST} ערכים ב-{op}")
+            arr = self.p([_scalar_text(x, i) for x in vals])
+            hit = f"{_txt(e)} = ANY({arr}::text[])"
+            return hit if op == "in" else f"({e} IS NULL OR NOT ({hit}))"
+        if op == "contains":
+            return f"strpos(lower(({e})::text), lower({self.p(_scalar_text(v, i))}::text)) > 0"
+        if op in ("=", "!="):
+            if _is_number(v):
+                eq = f"{_num(e, f.type)} = {self.p(_decimal(v))}::numeric"
+            else:
+                eq = f"{_txt(e)} = {self.p(_scalar_text(v, i))}::text"
+            return eq if op == "=" else f"({e} IS NULL OR NOT ({eq}))"
+        # > >= < <=
+        if f.type == D:
+            if not (isinstance(v, str) and DATE_VALUE.match(v)):
+                raise RecipeError(f"שלב {i}: השוואת תאריך צריכה ערך כמו 2024-01-31")
+            return f"{e} {op} {self.p(v)}::text::timestamp"
+        if not (_is_number(v) or (isinstance(v, str) and re.match(_NUM_RE, v.strip()))):
+            raise RecipeError(f"שלב {i}: {op} צריך ערך מספרי")
+        return f"{_num(e, f.type)} {op} {self.p(_decimal(v))}::numeric"
+
+    def filter(self, st: dict, i: int) -> None:
+        conds = st.get("where")
+        if not isinstance(conds, list) or not 1 <= len(conds) <= MAX_CONDS:
+            raise RecipeError(f"שלב {i}: where הוא [[שדה, פעולה, ערך], ...]")
+        where = " AND ".join(self.cond(c, i) for c in conds)
+        self.add(f"SELECT * FROM {self.cur} WHERE {where}")
+
+    def within(self, st: dict, i: int) -> None:
+        if self.geo is None:
+            raise RecipeError(f"שלב {i}: לטבלה הזו אין מיקום")
+        if "bbox" in st:
+            b = st["bbox"]
+            if not (isinstance(b, list) and len(b) == 4 and all(_is_number(x) for x in b)):
+                raise RecipeError(f"שלב {i}: bbox הוא [מערב, דרום, מזרח, צפון]")
+            w, s, e, n = (float(x) for x in b)
+            if not (-180 <= w <= e <= 180 and -90 <= s <= n <= 90):
+                raise RecipeError(f"שלב {i}: bbox לא תקין")
+            if self.geo == "point":
+                cond = (f"lng BETWEEN {self.p(w)}::float8 AND {self.p(e)}::float8 "
+                        f"AND lat BETWEEN {self.p(s)}::float8 AND {self.p(n)}::float8")
+            else:
+                env = (f"{self.fn('ST_MakeEnvelope')}({self.p(w)}::float8, {self.p(s)}::float8, "
+                       f"{self.p(e)}::float8, {self.p(n)}::float8, 4326)")
+                cond = f"g OPERATOR({self.ext}.&&) {env} AND {self.fn('ST_Intersects')}(g, {env})"
+        else:
+            ring = st.get("polygon")
+            poly = self.polygon(ring, i)
+            if self.geo == "point":
+                pt = f"{self.fn('ST_SetSRID')}({self.fn('ST_MakePoint')}(lng, lat), 4326)"
+                cond = f"{self.fn('ST_Intersects')}({poly}, {pt})"
+            else:
+                cond = f"g OPERATOR({self.ext}.&&) {poly} AND {self.fn('ST_Intersects')}(g, {poly})"
+        self.add(f"SELECT * FROM {self.cur} WHERE {cond}")
+
+    def polygon(self, ring, i: int) -> str:
+        ok = (isinstance(ring, list) and 3 <= len(ring) <= MAX_RING
+              and all(isinstance(p, list) and len(p) == 2 and all(_is_number(x) for x in p)
+                      for p in ring))
+        if not ok:
+            raise RecipeError(f"שלב {i}: polygon הוא רשימה של 3 עד {MAX_RING:,} נקודות [lng, lat]")
+        pts = [[float(p[0]), float(p[1])] for p in ring]
+        if any(not (-180 <= x <= 180 and -90 <= y <= 90) for x, y in pts):
+            raise RecipeError(f"שלב {i}: נקודה מחוץ לתחום קווי האורך והרוחב")
+        if pts[0] != pts[-1]:
+            pts.append(pts[0])
+        gj = json.dumps({"type": "Polygon", "coordinates": [pts]})
+        return (f"{self.fn('ST_MakeValid')}({self.fn('ST_SetSRID')}("
+                f"{self.fn('ST_GeomFromGeoJSON')}({self.p(gj)}::text), 4326))")
+
+    def group(self, st: dict, i: int) -> None:
+        by = st.get("by") or []
+        by = [by] if isinstance(by, str) else by
+        if not isinstance(by, list) or len(by) > MAX_BY:
+            raise RecipeError(f"שלב {i}: by הוא עד {MAX_BY} שדות")
+        keys = [self.need(f, i, " (by)") for f in by]
+        if len({k.id for k in keys}) != len(keys):
+            raise RecipeError(f"שלב {i}: שדה כפול ב-by")
+        aggs = st.get("agg") or [{"fn": "count", "as": "count"}]
+        if not isinstance(aggs, list) or not 1 <= len(aggs) <= MAX_AGGS:
+            raise RecipeError(f"שלב {i}: agg הוא רשימה של עד {MAX_AGGS} חישובים")
+        sel, out = [], {}
+        for k in keys:
+            a = self.alias()
+            sel.append(f"{k.col} AS {a}")
+            out[k.id] = Field(k.id, a, k.type, k.label)
+        for spec in aggs:
+            fn = spec.get("fn") if isinstance(spec, dict) else None
+            if fn not in AGGS:
+                raise RecipeError(f"שלב {i}: פונקציות: {', '.join(sorted(AGGS))}")
+            src = None if fn == "count" else self.need(spec.get("field"), i)
+            name = spec.get("as") or (fn if src is None else f"{fn}_{src.id}")
+            if spec.get("as") is not None:
+                _name(name, i, "as")
+            if name in out:
+                raise RecipeError(f"שלב {i}: השם {name} כבר בשימוש. תנו as אחר")
+            a = self.alias()
+            typ = N
+            if fn == "count":
+                expr = "count(*)"
+            elif fn == "distinct":
+                expr = f"count(DISTINCT NULLIF({_txt(src.col)}, ''))"
+            elif fn == "median":
+                expr = f"percentile_cont(0.5) WITHIN GROUP (ORDER BY {_num(src.col, src.type)})"
+            elif fn in ("min", "max") and src.type == D:
+                expr, typ = f"{fn}({src.col})", D
+            else:
+                expr = f"{fn}({_num(src.col, src.type)})"
+            sel.append(f"{expr} AS {a}")
+            out[name] = Field(name, a, typ, _label(spec.get("label")) or
+                              AGG_LABEL[fn] + (f" {src.label}" if src else ""))
+        if self.geo == "geom":
+            sel += [f"avg({self.fn('ST_X')}({self.point()})) AS lng",
+                    f"avg({self.fn('ST_Y')}({self.point()})) AS lat"]
+        elif self.geo == "point":
+            sel += ["avg(lng) AS lng", "avg(lat) AS lat"]
+        gb = f" GROUP BY {', '.join(k.col for k in keys)}" if keys else ""
+        self.add(f"SELECT {', '.join(sel)} FROM {self.cur}{gb}")
+        self.fields = out
+        self.geo = "point" if self.geo else None
+        self.order = []
+
+    def _take(self, st: dict, i: int, other: Table, skip: set[str]) -> list[tuple[str, str, Field]]:
+        """[(column of other, new alias, new field)] for a join's fields."""
+        want = st.get("fields")
+        if want is None:
+            want = [c for c in other.columns if c not in skip][:MAX_JOIN_FIELDS]
+        if not isinstance(want, list) or not 1 <= len(want) <= MAX_JOIN_FIELDS:
+            raise RecipeError(f"שלב {i}: fields הוא רשימה של 1 עד {MAX_JOIN_FIELDS} שדות")
+        pre = st.get("prefix") or ""
+        if pre:
+            _name(pre + "x", i, "prefix")
+        elif any(c in self.fields for c in want):
+            pre = "j_"
+        out = []
+        for c in want:
+            if not isinstance(c, str) or c not in other.columns:
+                have = ", ".join(list(other.columns)[:40])
+                raise RecipeError(f"שלב {i}: אין שדה {str(c)[:60]!r} ב-{other.id}. יש: {have}")
+            name = pre + c
+            if name in self.fields or any(name == f.id for _, _, f in out):
+                raise RecipeError(f"שלב {i}: השם {name} כבר בשימוש. תנו prefix")
+            typ, label = other.columns[c]
+            out.append((c, self.alias(), Field(name, "", typ, label or c)))
+        return out
+
+    def join(self, st: dict, i: int) -> None:
+        other = self.table(st.get("from"))
+        on = st.get("on")
+        if not (isinstance(on, list) and len(on) == 2):
+            raise RecipeError(f"שלב {i}: on הוא [שדה כאן, שדה במקור]")
+        left = self.need(on[0], i)
+        right = on[1]
+        if not isinstance(right, str) or right not in other.columns:
+            raise RecipeError(f"שלב {i}: אין שדה {str(right)[:60]!r} ב-{other.id}")
+        take = self._take(st, i, other, {right})
+        rk = _txt(f"o.{_qi(right)}")
+        inner = ", ".join(f"o.{_qi(c)} AS {a}" for c, a, _ in take)
+        self.add(
+            f"SELECT p.*, {', '.join(f'j.{a}' for _, a, _ in take)} FROM {self.cur} p "
+            f"LEFT JOIN (SELECT DISTINCT ON ({rk}) {rk} AS k, {inner} FROM {other.relation} o "
+            f"WHERE o.{_qi(right)} IS NOT NULL ORDER BY {rk}) j ON j.k = {_txt('p.' + left.col)}")
+        for _, a, f in take:
+            f.col = a
+            self.fields[f.id] = f
+        self.credit(other)
+
+    def join_within(self, st: dict, i: int) -> None:
+        if self.geo != "geom":
+            raise RecipeError(f"שלב {i}: join_within צריך שורות עם גאומטריה, לפני group")
+        other = self.table(st.get("from"))
+        take = self._take(st, i, other, set())
+        pt = self.point("p.")
+        inner = ", ".join(f"o.{_qi(c)} AS {a}" for c, a, _ in take)
+        kind = "JOIN" if st.get("inside_only") is True else "LEFT JOIN"
+        self.add(
+            f"SELECT p.*, {', '.join(f'j.{a}' for _, a, _ in take)} FROM {self.cur} p "
+            f"{kind} LATERAL (SELECT {inner} FROM {other.relation} o "
+            f"WHERE o.geom OPERATOR({self.ext}.&&) {pt} "
+            f"AND {self.fn('ST_Intersects')}(o.geom, {pt}) LIMIT 1) j ON true")
+        for _, a, f in take:
+            f.col = a
+            self.fields[f.id] = f
+        self.credit(other)
+
+    def ratio(self, st: dict, i: int) -> None:
+        num, den = self.need(st.get("num"), i), self.need(st.get("den"), i)
+        per = st.get("per", 1)
+        if not _is_number(per) or per == 0:
+            raise RecipeError(f"שלב {i}: per הוא מספר")
+        name = _name(st.get("as") or "ratio", i, "as")
+        if name in self.fields:
+            raise RecipeError(f"שלב {i}: השם {name} כבר בשימוש")
+        a = self.alias()
+        d = _num(den.col, den.type)
+        self.add(f"SELECT *, CASE WHEN {d} <> 0 THEN {_num(num.col, num.type)} * "
+                 f"{self.p(_decimal(per))}::numeric / {d} END AS {a} FROM {self.cur}")
+        label = _label(st.get("label")) or f"{num.label} ל-{_fmt(per)} {den.label}"
+        self.fields[name] = Field(name, a, N, label)
+
+    def sort(self, st: dict, i: int) -> None:
+        f = self.need(st.get("by"), i)
+        d = "ASC" if st.get("dir", "desc") == "asc" else "DESC"
+        order = st.get("order")
+        if order is not None:
+            if not isinstance(order, list) or not 1 <= len(order) <= MAX_LIST:
+                raise RecipeError(f"שלב {i}: order הוא רשימה של עד {MAX_LIST} ערכים")
+            arr = self.p([_scalar_text(x, i) for x in order])
+            expr = f"array_position({arr}::text[], {_txt(f.col)})"
+        elif f.type == N:
+            expr = _num(f.col, f.type)
+        elif f.type == D:
+            expr = f.col
+        else:
+            expr = _txt(f.col)
+        self.order = [f"{expr} {d} NULLS LAST"] + self.order
+
+    def limit(self, st: dict, i: int) -> None:
+        n = st.get("n")
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= MAX_OUT:
+            raise RecipeError(f"שלב {i}: n בין 1 ל-{MAX_OUT}")
+        self.add(f"SELECT * FROM {self.cur}{self.order_by()} LIMIT {int(n)}")
+
+    def select(self, st: dict, i: int) -> None:
+        keep = st.get("fields")
+        if not isinstance(keep, list) or not keep:
+            raise RecipeError(f"שלב {i}: fields ריק")
+        fs = [self.need(f, i) for f in keep]
+        self.fields = {f.id: f for f in fs}
+
+    def order_by(self) -> str:
+        return f" ORDER BY {', '.join(self.order)}" if self.order else ""
+
+    def finish(self) -> str:
+        cols = [f"{f.col}" for f in self.fields.values()]
+        if self.geo == "geom":
+            cols += [f"{self.fn('ST_X')}({self.point()}) AS lng",
+                     f"{self.fn('ST_Y')}({self.point()}) AS lat"]
+        elif self.geo == "point":
+            cols += ["lng", "lat"]
+        cols.append("count(*) OVER () AS _n")
+        withs = ",\n".join(f"{name} AS ({body})" for name, body in self.ctes)
+        return (f"WITH {withs}\nSELECT {', '.join(cols)} FROM {self.cur}"
+                f"{self.order_by()} LIMIT {MAX_OUT}")
+
+
+def compile_recipe(recipe, tables: dict[str, Table], ext: str) -> Plan:
+    """The recipe as one SELECT with bound parameters. ``tables`` holds every
+    id ``table_ids(recipe)`` returned. Raises RecipeError."""
+    steps = _steps(recipe)
+    c = _Compiler(tables, ext)
+    for i, st in enumerate(steps, 1):
+        getattr(c, st["op"])(st, i)
+    if not c.fields:
+        raise RecipeError("לתוצאה אין שדות")
+    return Plan(c.finish(), c.params, list(c.fields.values()), c.geo, c.credits)
+
+
+# ── values ───────────────────────────────────────────────────────────────────
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _decimal(v) -> Decimal:
+    return Decimal(str(v).strip().replace(",", ""))
+
+
+def _scalar_text(v, i: int) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float) and math.isfinite(v):
+        return str(int(v)) if v.is_integer() else repr(v)
+    if isinstance(v, str) and len(v) <= MAX_VALUE_CHARS:
+        return v.strip()
+    raise RecipeError(f"שלב {i}: ערך הוא טקסט (עד {MAX_VALUE_CHARS} תווים) או מספר")
+
+
+def _name(x, i: int, what: str) -> str:
+    if not isinstance(x, str) or not NAME.match(x):
+        raise RecipeError(f"שלב {i} ({what}): שם באותיות לטיניות קטנות, ספרות ו-_ (עד 40)")
+    return x
+
+
+def _label(x) -> str | None:
+    return x.strip()[:LABEL_CHARS] if isinstance(x, str) and x.strip() else None
+
+
+def _fmt(v) -> str:
+    return f"{int(v):,}" if float(v).is_integer() else str(v)
+
+
+def out_value(v):
+    """A database value as JSON: numbers rounded as omap rounds them."""
+    if isinstance(v, Decimal):
+        v = float(v)
+    if isinstance(v, float):
+        if not math.isfinite(v):
+            return None
+        r = round(v, 2) if abs(v) < 1000 else round(v)
+        return int(r) if float(r).is_integer() and abs(r) < 2**53 else r
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if v is None or isinstance(v, (int, str, bool)):
+        return v
+    return str(v)
+
+
+def answer(plan: Plan, records: list) -> dict:
+    """The JSON answer from the rows a plan's statement returned."""
+    cols = [{"id": f.id, "type": f.type, "label": f.label} for f in plan.fields]
+    rows, feats = [], []
+    total = int(records[0]["_n"]) if records else 0
+    for k, r in enumerate(records):
+        row = {f.id: out_value(r[f.col]) for f in plan.fields}
+        rows.append(row)
+        if plan.geo and r["lng"] is not None and r["lat"] is not None:
+            feats.append({"type": "Feature",
+                          "geometry": {"type": "Point",
+                                       "coordinates": [round(float(r["lng"]), 5),
+                                                       round(float(r["lat"]), 5)]},
+                          "properties": {**row, "_i": k}})
+    geo = {"type": "FeatureCollection", "features": feats} if plan.geo else None
+    return {"columns": cols, "rows": rows, "geo": geo, "credits": plan.credits,
+            "n": total, "truncated": total > len(rows)}
+
+
+# ── real column kinds (geo-info) ─────────────────────────────────────────────
+
+_NUM_PY = re.compile(_NUM_RE)
+_DATE_PY = re.compile(r"^(\d{4}-\d{1,2}-\d{1,2}([ T].*)?|\d{1,2}[/.]\d{1,2}[/.]\d{2,4}( .*)?)$")
+CATEGORY_MAX = 100
+
+
+def classify(values: list, *, distinct: int | None, catalog_type: str | None) -> dict:
+    """``{k, nd[, year]}`` for one column from a sample of its values.
+
+    k: number | date | category | text | empty. A text column is a number (or
+    a date) when at least 95% of its non-empty sampled values read as one.
+    ``nd`` is the distinct count (the planner's estimate when there is one,
+    else the sample's). ``year`` marks a number column whose values are all
+    whole years between 1900 and 2100."""
+    vals = [str(v).strip() for v in values if v is not None and str(v).strip() != ""]
+    nd = distinct if distinct is not None else len(set(vals))
+    base = kind_of(catalog_type)
+    if not vals:
+        return {"k": "empty", "nd": 0}
+    if base == D:
+        return {"k": "date", "nd": nd}
+    nums = [v for v in vals if _NUM_PY.match(v.replace(",", ""))]
+    if base == N or len(nums) >= 0.95 * len(vals):
+        out = {"k": "number", "nd": nd}
+        try:
+            xs = [float(v.replace(",", "")) for v in nums]
+            if xs and all(x.is_integer() and 1900 <= x <= 2100 for x in xs):
+                out["year"] = True
+        except ValueError:
+            pass
+        return out
+    if sum(1 for v in vals if _DATE_PY.match(v)) >= 0.95 * len(vals):
+        return {"k": "date", "nd": nd}
+    if base == B or nd <= CATEGORY_MAX:
+        return {"k": "category", "nd": nd}
+    return {"k": "text", "nd": nd}
+
+
+def distinct_estimate(n_distinct: float | None, rows: int | None) -> int | None:
+    """pg_stats.n_distinct as a count: negative means a fraction of the rows."""
+    if n_distinct is None:
+        return None
+    if n_distinct >= 0:
+        return int(n_distinct)
+    if rows is None or rows <= 0:
+        return None
+    return max(1, int(round(-n_distinct * rows)))

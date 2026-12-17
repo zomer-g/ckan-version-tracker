@@ -81,6 +81,10 @@ SCOPES: dict[str, Scope] = {
         "/api/jda", "/api/mankal", "/api/mevaker", "/api/munidata", "/api/ocal",
         "/api/ocoi", "/api/servicescompass",
     ), ()),
+    # Declarative analysis recipes run on the site's PostGIS (app/api/analysis.py,
+    # docs/analysis-api.md). Given to omap.org.il's server key; the route itself
+    # also refuses anonymous callers, so this scope is the only way in.
+    "analysis": Scope("ניתוח מתכונים על PostGIS (מפה לעם)", ("/api/analysis",), ()),
 }
 
 # Paths no scope may ever open, whatever is added to SCOPES (pinned in tests).
