@@ -16,8 +16,6 @@ and finished answers cached in process (CACHE_TTL, CACHE_BYTES) under a hash
 of the recipe and the versions of the tables it reads, so the same question
 asked again, by anyone, costs nothing until a table changes.
 """
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
