@@ -596,6 +596,26 @@ key has `full_month=YYYY-MM` (the month of the move) instead of
 
 ---
 
+## Layer features: `/api/tables/{table}/features`
+
+One mapped table's rows as a GeoJSON FeatureCollection (WGS84), optionally
+clipped with `bbox=min_lon,min_lat,max_lon,max_lat`. Paged with `limit` (up to
+the server cap) and `offset`.
+
+- **`columns` omitted:** every column of the table comes back in `properties`,
+  except `geom` (it is the feature's geometry), `geometry_wkt` (the same shape
+  as text) and `_row_hash` (bookkeeping). A table with history is read from its
+  current view, so `last_seen` and `row_hash` are not there either;
+  `history=1` reads the whole table.
+- **`columns=a,b`:** only those, each checked against the table's column
+  list (400 on an unknown name).
+- **Errors:** 404 for an unknown table or one without `geom`; 400 for a bad
+  `bbox`, an unknown column or a query error; **503 with `Retry-After`** when
+  the server has no database connection to spare (retry after that many
+  seconds). Never a 500 for a busy pool: until 2026-12-18 the optional
+  `import_warning` lookup could wait on a full pool and answer 500, whatever
+  `columns` was.
+
 ## Building floors tiles: `/api/buildings/floors/{z}/{x}/{y}.geojson`
 
 One map tile of cadastre parcels (Survey of Israel) whose assets in the assets
