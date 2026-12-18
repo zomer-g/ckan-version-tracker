@@ -46,8 +46,8 @@ jobs:
           OVER_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/osm
         run: python -m pytest -q --noconftest -p no:cacheprovider tests/test_analysis_near.py
       # One download a day at most: Geofabrik throttles runners that fetch the
-      # extract again and again. OSM_CHECK_PBF_URL (a repository variable)
-      # names another mirror when it does.
+      # extract again and again; then openstreetmap.fr's copy of the same area.
+      # OSM_CHECK_PBF_URL (a repository variable) names another source.
       - name: Date
         id: date
         run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
@@ -62,8 +62,11 @@ jobs:
           URL: ${{ vars.OSM_CHECK_PBF_URL || 'https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf' }}
         run: |
           mkdir -p "$RUNNER_TEMP/pbf"
-          curl -fL --retry 4 --retry-delay 30 -A "over.org.il OSM check (CI)" \
-            -o "$RUNNER_TEMP/pbf/source.osm.pbf" "$URL"
+          curl -fL --retry 2 --retry-delay 20 -A "over.org.il OSM check (CI)" \
+            -o "$RUNNER_TEMP/pbf/source.osm.pbf" "$URL" \
+          || curl -fL --retry 2 --retry-delay 20 -A "over.org.il OSM check (CI)" \
+            -o "$RUNNER_TEMP/pbf/source.osm.pbf" \
+            https://download.openstreetmap.fr/extracts/asia/israel_and_palestine.osm.pbf
       - name: Extract, load and time recipes
         run: |
           /usr/bin/time -v python scripts/osm_check.py \
