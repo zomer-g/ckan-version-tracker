@@ -1,0 +1,83 @@
+# End-to-end check of the OpenStreetMap layers (app/services/osm_layers.py):
+# extract Geofabrik's Israel file with pyosmium, load it into a scratch PostGIS
+# with the production loader, copy two OVER layers from the public API, and
+# time analysis recipes under the API's 12 s limit. Reads over.org.il's public
+# API only; writes nothing anywhere but this runner. Report: the job summary and
+# the osm-check-report artifact.
+name: OSM layers check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "app/services/osm_layers.py"
+      - "scripts/osm_extract.py"
+      - "scripts/osm_check.py"
+      - "app/services/analysis_engine.py"
+      - "tests/test_analysis_near.py"
+      - ".github/workflows/osm-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: osm
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install osmium==4.4.0 asyncpg==0.30.0 pytest
+      - name: near step against a brute-force reference (PostGIS)
+        env:
+          OVER_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/osm
+        run: python -m pytest -q --noconftest -p no:cacheprovider tests/test_analysis_near.py
+      # One download a day at most: Geofabrik throttles runners that fetch the
+      # extract again and again; then openstreetmap.fr's copy of the same area.
+      # OSM_CHECK_PBF_URL (a repository variable) names another source.
+      - name: Date
+        id: date
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: pbf
+        with:
+          path: ${{ runner.temp }}/pbf
+          key: osm-pbf-${{ steps.date.outputs.day }}
+      - name: Download the extract
+        if: steps.pbf.outputs.cache-hit != 'true'
+        env:
+          URL: ${{ vars.OSM_CHECK_PBF_URL || 'https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pbf"
+          curl -fL --retry 2 --retry-delay 20 -A "over.org.il OSM check (CI)" \
+            -o "$RUNNER_TEMP/pbf/source.osm.pbf" "$URL" \
+          || curl -fL --retry 2 --retry-delay 20 -A "over.org.il OSM check (CI)" \
+            -o "$RUNNER_TEMP/pbf/source.osm.pbf" \
+            https://download.openstreetmap.fr/extracts/asia/israel_and_palestine.osm.pbf
+      - name: Extract, load and time recipes
+        run: |
+          /usr/bin/time -v python scripts/osm_check.py \
+            --dsn postgresql://postgres:postgres@localhost:5432/osm \
+            --pbf "$RUNNER_TEMP/pbf/source.osm.pbf" \
+            --out "$RUNNER_TEMP/osm" 2> "$RUNNER_TEMP/time.txt"
+          grep -E "Maximum resident|Elapsed" "$RUNNER_TEMP/time.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: osm-check-report
+          path: |
+            ${{ runner.temp }}/osm/report.json
+            ${{ runner.temp }}/time.txt

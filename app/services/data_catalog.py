@@ -264,8 +264,28 @@ async def _build_catalog_uncached(db: AsyncSession) -> list[dict]:
     out.extend(await _odata_records())
     out.extend(await _ocal_records())
     out.extend(await _over_index_records())
+    out.extend(await _osm_records())
     out.extend(await _knesset_records())
     return out
+
+
+async def _osm_records() -> list[dict]:
+    """Catalog rows for the OpenStreetMap theme tables (public.osm_*, kind
+    'osm'), loaded weekly by app/services/osm_layers.py. Empty until the first
+    load has run."""
+    from app.services import osm_layers
+    try:
+        cols_by_table = await append_store.schema_table_columns("public")
+        if not any(t in cols_by_table for t in osm_layers.TABLES):
+            return []
+        est = {t: n for (s, t), n in
+               (await append_store.schema_row_estimates(["public"])).items()
+               if t in osm_layers.TABLES}
+        load = await osm_layers.latest_load()
+    except Exception:  # noqa: BLE001 — never break the whole catalog
+        logger.debug("data_catalog: osm records failed", exc_info=True)
+        return []
+    return osm_layers.catalog_records(cols_by_table, est, load)
 
 
 # Human titles for OVER's own processed index tables (public.over_*). Any over_
@@ -301,6 +321,8 @@ _OVER_TITLES = {
     # דוחות התקשרויות (app/services/engagements.py).
     "over_engagements": "דוחות התקשרויות — כל שורות הדוחות הרבעוניים של משרדי הממשלה, בפורמט אחיד",
     "over_engagement_files": "דוחות התקשרויות — קבצי המקור ומיפוי הכותרות של כל קובץ",
+    # OpenStreetMap layers (app/services/osm_layers.py).
+    "over_osm_loads": "OpenStreetMap: יומן הטעינות השבועיות (תאריך הקובץ ומספר השורות בכל טבלה)",
 }
 
 #: `over_*` tables kept OUT of the public /data catalog.

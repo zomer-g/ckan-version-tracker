@@ -64,3 +64,10 @@ duckdb==1.5.1
 # Reads the filters of a console query on the unified price views
 # (app/services/prices_history.py), so only the matching R2 states are fetched.
 sqlglot==26.6.0
+
+# OpenStreetMap layers (app/services/osm_layers.py, scripts/osm_extract.py):
+# pyosmium streams Geofabrik's Israel extract once a week in a child process.
+# Linux wheels need no system packages. Imported only inside the extractor, so
+# a machine that cannot load it (the Windows workers block its DLLs) still runs
+# everything else.
+osmium==4.4.0
