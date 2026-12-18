@@ -27,6 +27,45 @@ logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler()
 
 
+async def reset_stalled_tasks(db, now: datetime) -> int:
+    """Fail running tasks that heartbeat but have not progressed for
+    ``settings.scrape_stall_hours`` (see PHASE_STALLED). Does not commit.
+
+    A task with no ``progress_changed_at`` (running when migration 083 landed,
+    and not reported on since) is left alone: its clock starts at its next
+    report or claim, never at a guess."""
+    from app.config import settings as _s
+    from app.models.scrape_task import PHASE_STALLED, STALLED_MESSAGE
+
+    hours = float(_s.scrape_stall_hours or 0)
+    if hours <= 0:
+        return 0
+    cutoff = now - timedelta(hours=hours)
+    rows = (await db.execute(
+        select(ScrapeTask).where(
+            ScrapeTask.status == "running",
+            ScrapeTask.progress_changed_at.is_not(None),
+            ScrapeTask.progress_changed_at < cutoff,
+        )
+    )).scalars().all()
+    for task in rows:
+        moved_at = task.progress_changed_at
+        if moved_at.tzinfo is None:  # SQLite hands timestamps back naive
+            moved_at = moved_at.replace(tzinfo=timezone.utc)
+        stall_h = round((now - moved_at).total_seconds() / 3600, 1)
+        last_phase = (task.phase or "?")[:40]
+        task.error = STALLED_MESSAGE.format(
+            stall_h=stall_h, phase=last_phase, pct=task.progress or 0)
+        task.status = "failed"
+        task.phase = PHASE_STALLED
+        task.completed_at = now
+        logger.warning(
+            "Scheduler reset stalled task %s (worker %s): no progress for %.1fh at %r",
+            task.id, task.worker_id or task.worker_ip, stall_h, last_phase,
+        )
+    return len(rows)
+
+
 async def cleanup_stuck_scrape_tasks() -> None:
     """Periodically mark 'running' scrape tasks as failed when the worker
     has stopped sending progress updates. Runs independently of worker polls,
@@ -46,7 +85,10 @@ async def cleanup_stuck_scrape_tasks() -> None:
             )
         )
         stuck = result.scalars().all()
+        stalled = await reset_stalled_tasks(db, now)
         if not stuck:
+            if stalled:
+                await db.commit()
             return
         for task in stuck:
             age_min = int((now - task.created_at).total_seconds() / 60) if task.created_at else 0

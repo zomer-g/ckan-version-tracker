@@ -619,6 +619,12 @@ class Settings(BaseSettings):
     worker_version_fail_closed: bool = True
     worker_repo: str = "zomer-g/govil-scraper"
     worker_branch: str = "master"
+    # A running task whose phase / percentage / message has not changed for this
+    # many hours is reset as STALLED, even though its worker still heartbeats
+    # (app/models/scrape_task.PHASE_STALLED). 0 disables. The longest healthy
+    # step seen without any progress change is minutes, so hours leave a wide
+    # margin; the case it exists for sat 8 days at one step.
+    scrape_stall_hours: float = 6.0
     # EMPTY BY DEFAULT — and that is the point.
     #
     # This used to hold the worker's full git SHA, hardcoded here, and

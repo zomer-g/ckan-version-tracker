@@ -62,6 +62,26 @@ INTERRUPTED_MESSAGE = (
 )
 
 
+# ── stalled runs ────────────────────────────────────────────────────────
+# The opposite case to an interrupted run: the worker is alive and keeps
+# heartbeating, but the scrape itself has stopped moving. The worker's
+# heartbeat thread posts an identical payload every ~30 s whatever the main
+# thread is doing, so a run hung inside one step looks alive forever and the
+# silence sweeper never touches it. On 2026-12-09 a GovMap layer that takes
+# 11-28 minutes hung at "כתיבת פלט 100%" for 8 days, holding GovMap's worker
+# slot, so no other GovMap layer was dispatched in that time.
+#
+# A stalled task is a real failure (not "interrupted"): it is never reclaimed
+# by its worker, whose next report is answered "stop".
+PHASE_STALLED = "stalled"
+
+STALLED_MESSAGE = (
+    "הריצה נתקעה: הוורקר המשיך לשלוח דופק, אבל השלב וההתקדמות לא השתנו "
+    "במשך {stall_h} שעות (שלב אחרון: \"{phase}\", {pct}%). המשימה אופסה כדי "
+    "לשחרר את התור; המאגר ייסרק שוב בתזמון הרגיל."
+)
+
+
 def is_interrupted(phase: str | None, error: str | None) -> bool:
     """Was this task cut off, rather than failed?
 
@@ -123,6 +143,12 @@ class ScrapeTask(Base):
         nullable=True,
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the reported phase / percentage / message last CHANGED (migration
+    # 083). updated_at moves on every heartbeat; this moves only on real
+    # progress, so the two together tell "alive" from "alive and moving".
+    # See PHASE_STALLED.
+    progress_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
     # Per-RUN overrides, merged OVER the dataset's scraper_config in the /poll
     # response (migration 047). This is what makes one dataset samplable several
     # ways — "only what's new", "only the files at status X", "just this one" —

@@ -741,6 +741,7 @@ async def poll_for_task(
     task, ds = row
     task.status = "running"
     task.phase = "assigned"
+    task.progress_changed_at = datetime.now(timezone.utc)
     # Attribute the assignment to a specific worker machine (real client IP,
     # derived through the Cloudflare/Render proxy chain — see app/client_ip.py).
     # With several workers on several machines this is what lets the admin queue
@@ -1693,6 +1694,7 @@ async def _push_task_outcome(db: AsyncSession, ds, task_id: str, request: Reques
         task.error = None
         task.completed_at = None
         task.updated_at = datetime.now(timezone.utc)
+        task.progress_changed_at = task.updated_at
         await db.commit()
         logger.info("push-version: worker %s reclaimed interrupted task %s", worker_id, task.id)
         return None
@@ -3930,6 +3932,19 @@ def _progress_limit_key(request: Request) -> str:
     return f"{get_client_ip(request)}|{request.path_params.get('task_id', '')}"
 
 
+def progress_moved(task, phase: str, percentage: int, message: str) -> bool:
+    """Does this report say something the last one did not?
+
+    The worker's heartbeat thread re-posts the last payload unchanged every
+    ~30 s, so an unchanged report is a heartbeat, not progress. A task with no
+    stamp yet counts as moved, so its clock starts at its first report.
+    """
+    if getattr(task, "progress_changed_at", None) is None:
+        return True
+    return (task.phase != phase or task.progress != percentage
+            or task.message != message)
+
+
 def progress_verdict(task, worker_id: str, *, superseded: bool) -> str:
     """What a progress report on ``task`` should do: "ok", "reclaim" or "stop".
 
@@ -3998,12 +4013,12 @@ async def update_progress(
         task.error = None
         task.completed_at = None
         logger.info("progress: worker %s reclaimed interrupted task %s", worker_id, task.id)
+        task.progress_changed_at = datetime.now(timezone.utc)
 
     # Cap to the column widths (phase String(50), message String(500)) so an
     # over-length progress report can't fail the commit (StringDataRightTruncation)
     # and strand the task mid-run.
-    task.phase = (body.phase or "")[:50]
-    task.progress = body.percentage
+    new_phase = (body.phase or "")[:50]
     # Re-stamp the worker's commit onto every report. Without this the SHA is
     # visible only until the first progress report overwrites the assignment
     # message, so a running fleet shows it on whichever cards happen not to have
@@ -4012,7 +4027,12 @@ async def update_progress(
     # it rides along on progress reports for free; the upstream verdict does not
     # (it is sent per-poll), hence the SHA alone here.
     stamp = worker_code_stamp(request.headers.get("x-worker-version"))
-    task.message = f"{(body.message or '')[:500 - len(stamp) - 1]} {stamp}".strip()
+    new_message = f"{(body.message or '')[:500 - len(stamp) - 1]} {stamp}".strip()
+    if progress_moved(task, new_phase, body.percentage, new_message):
+        task.progress_changed_at = datetime.now(timezone.utc)
+    task.phase = new_phase
+    task.progress = body.percentage
+    task.message = new_message
     # Keep the running machine's identity current — the worker posting progress
     # IS the machine doing the work, and this backfills tasks assigned before
     # these fields existed.
