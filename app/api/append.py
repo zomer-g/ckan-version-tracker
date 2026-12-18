@@ -668,8 +668,23 @@ async def archive_download(
         tbl, sort=sort, order=order, q=q, filters=filters,
         latest_key=latest_key, latest_order=latest_order,
         **({"as_of": at, "current": cur} if (at is not None or cur) else {}))
+    # Pull the first chunk here: the export takes its slot of the CSV gate and
+    # its connection before the header, so "busy" is a 503 + Retry-After
+    # (PublicReadBusy, app.main) rather than a download that breaks mid-way.
+    first = await anext(stream)
+
+    async def _chain():
+        # Close the export when the client goes away, so its slot of the CSV
+        # gate and its connection come back now, not at garbage collection.
+        try:
+            yield first
+            async for chunk in stream:
+                yield chunk
+        finally:
+            await stream.aclose()
+
     return StreamingResponse(
-        stream,
+        _chain(),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": _content_disposition(f"{safe}_append.csv")},
     )

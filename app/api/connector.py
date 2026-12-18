@@ -37,7 +37,14 @@ router = APIRouter(prefix="/api/connector", tags=["connector"])
 
 DEFAULT_MAX_ROWS = 10_000
 HARD_MAX_ROWS = 50_000
-TIMEOUT_MS = 30_000
+# All Looker traffic arrives from Google's egress ranges, which _require_key
+# admits as a whole, and it is exempt from the request budget: so its
+# statements are short and at most CONCURRENCY of them run at once, site-wide
+# (a few more wait), whatever the number of dashboards. The rest of the
+# five-connection read-only pool stays for the site's own readers.
+TIMEOUT_MS = 10_000
+CONCURRENCY = 2
+_GATE = append_store.ReadGate("connector", concurrency=CONCURRENCY, queue=4)
 
 
 class ConnectorSqlBody(BaseModel):
@@ -83,12 +90,13 @@ async def run_sql(request: Request, body: ConnectorSqlBody):
     _require_enabled()
     max_rows = min(max(1, body.max_rows or DEFAULT_MAX_ROWS), HARD_MAX_ROWS)
     try:
-        return await append_store.run_readonly_sql(
-            body.sql,
-            search_path=data_catalog.CONSOLE_SEARCH_PATH,
-            max_rows=max_rows,
-            timeout_ms=TIMEOUT_MS,
-        )
+        async with _GATE.admit():
+            return await append_store.run_readonly_sql(
+                body.sql,
+                search_path=data_catalog.CONSOLE_SEARCH_PATH,
+                max_rows=max_rows,
+                timeout_ms=TIMEOUT_MS,
+            )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:  # noqa: BLE001 — SQL/timeout errors go to the user

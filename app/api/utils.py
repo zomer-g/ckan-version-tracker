@@ -78,7 +78,14 @@ def public_error(exc: BaseException, status_code: int = 400, *, where: str = "")
 
     import asyncpg
 
+    from app.services.append_store import PublicReadBusy
+
     log = logging.getLogger("app.api.public_error")
+    if isinstance(exc, PublicReadBusy):
+        # No read-only connection in time, or the export gate is full: busy,
+        # not the caller's fault, and not a 400 (app.main answers the same).
+        return HTTPException(status_code=503, headers={"Retry-After": "30"},
+                             detail="The archive is busy. Try again shortly.")
     if isinstance(exc, (asyncio.TimeoutError, TimeoutError, asyncpg.QueryCanceledError)):
         return HTTPException(status_code=status_code,
                              detail="השאילתה חרגה מזמן הריצה המותר (query timed out)")

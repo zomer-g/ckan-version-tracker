@@ -113,6 +113,7 @@ async def export_csv(
     request: Request,
     sql: str,
     user: User = Depends(require_signed_in_user),
+    _sql_slot: None = Depends(sql_slot),
 ):
     _require_enabled()
     try:
@@ -132,9 +133,14 @@ async def export_csv(
         raise public_error(e, 400) from e
 
     async def _chain():
-        yield first
-        async for chunk in stream:
-            yield chunk
+        # Close the export when the client goes away, so its slot of the CSV
+        # gate and its connection come back now, not at garbage collection.
+        try:
+            yield first
+            async for chunk in stream:
+                yield chunk
+        finally:
+            await stream.aclose()
 
     return StreamingResponse(
         _chain(),
