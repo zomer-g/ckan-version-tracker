@@ -142,3 +142,13 @@ def test_skip_setting():
     assert O.tables_to_load("") == list(O.TABLES)
     left = O.tables_to_load(" osm_buildings , osm_roads")
     assert "osm_buildings" not in left and "osm_roads" not in left and len(left) == len(O.TABLES) - 2
+
+
+def test_staging_table_is_logged_because_xhostd_refuses_unlogged():
+    """The first production load (2026-12-18) failed on CREATE UNLOGGED TABLE:
+    xhostd's Postgres refuses it. The CI's PostGIS does not, so only this
+    guard catches it."""
+    sql = O.stage_ddl("osm_health__stage", ["osm_id", "name"])
+    assert sql == 'CREATE TABLE public."osm_health__stage" ("osm_id" text, "name" text)'
+    src = open(O.__file__, encoding="utf-8").read()
+    assert "CREATE UNLOGGED" not in src and "CREATE TEMP" not in src
