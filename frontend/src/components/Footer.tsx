@@ -11,6 +11,8 @@ const SOURCE_URL = "https://github.com/zomer-g/ckan-version-tracker";
 // shows up more in Top Stories / AI Overviews for them. A plain link, not
 // Google's publisher.js button, so the footer loads no third-party script.
 const PREFERRED_SOURCE_URL = "https://www.google.com/preferences/source?q=over.org.il";
+// The site runs on xhostd; a plain credit link in the bottom bar.
+const HOST_URL = "https://xhostd.com/?utm_source=over&utm_medium=footer";
 
 function trackOutbound(name: string) {
   const gtag = (window as unknown as { gtag?: (...a: unknown[]) => void }).gtag;
@@ -97,6 +99,10 @@ export default function Footer() {
               onClick={() => trackOutbound("preferred_source_click")}
             >
               {he ? "הוספה כמקור מועדף ב-Google" : "Add as a preferred source on Google"}
+              {newWindow}
+            </a>
+            <a href={HOST_URL} target="_blank" rel="noopener" onClick={() => trackOutbound("host_click")}>
+              {he ? "מאוחסן בגאווה ב-xhostd" : "Proudly hosted on xhostd"}
               {newWindow}
             </a>
             {SHOW_SPONSOR_LINK && (he ? (
