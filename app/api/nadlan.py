@@ -38,6 +38,9 @@ The data here is DERIVED — the crosswalk between four sources, not any one of
 them — so every response carries ``processed: true`` and the coverage caveats
 travel with it rather than being left for the UI to remember.
 """
+import asyncio
+
+import asyncpg
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 
 from app.rate_limit import NADLAN_PER_HOUR, limiter
@@ -255,14 +258,28 @@ async def nadlan_parcel_registers(
     ``hits_gush``, ``has_geometry`` and ``built_at``; only registers with a
     hit. ``rows`` adds each one's first rows. A parcel that does not exist
     answers ``data: []``."""
-    await _require_ready()
-    from app.services import nadlan_registers
-    parcel = await nadlan_layers.parcel_row(gush, helka, suffix)
-    if not parcel:
-        return {"parcel_key": None, "data": [], "processed": True}
-    data = await nadlan_registers.parcel_registers(
-        int(parcel["gush"]), int(parcel["parcel"]), rows=rows)
-    return {"parcel_key": parcel["parcel_key"], "data": data, "processed": True}
+    from app.services import nadlan_registers as nr
+    from app.services.append_store import PublicReadBusy
+
+    async def answer():
+        # No readiness probe and no spatial probe: the parcel and its links are
+        # two index reads through the registers' own gate (nadlan_registers).
+        try:
+            parcel = await nr.parcel_row(gush, helka, suffix)
+        except asyncpg.exceptions.UndefinedTableError:
+            await _require_ready()          # not built on this deployment: its 503
+            raise
+        if not parcel:
+            return {"parcel_key": None, "data": [], "processed": True}
+        data = await nr.parcel_registers(int(parcel["gush"]), int(parcel["parcel"]), rows=rows)
+        return {"parcel_key": parcel["parcel_key"], "data": data, "processed": True}
+
+    if rows:
+        return await answer()     # first rows read the source tables: not in the budget
+    try:
+        return await asyncio.wait_for(answer(), nr.BUDGET_S)
+    except TimeoutError as e:
+        raise PublicReadBusy("registers took longer than its budget") from e
 
 
 @router.get("/parcel/{gush}/{helka}/layer/{cube_id}")
