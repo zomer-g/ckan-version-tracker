@@ -39,10 +39,30 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install osmium==4.4.0 asyncpg==0.30.0
+      # One download a day at most: Geofabrik throttles runners that fetch the
+      # extract again and again. OSM_CHECK_PBF_URL (a repository variable)
+      # names another mirror when it does.
+      - name: Date
+        id: date
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: pbf
+        with:
+          path: ${{ runner.temp }}/pbf
+          key: osm-pbf-${{ steps.date.outputs.day }}
+      - name: Download the extract
+        if: steps.pbf.outputs.cache-hit != 'true'
+        env:
+          URL: ${{ vars.OSM_CHECK_PBF_URL || 'https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pbf"
+          curl -fL --retry 4 --retry-delay 30 -A "over.org.il OSM check (CI)" \
+            -o "$RUNNER_TEMP/pbf/source.osm.pbf" "$URL"
       - name: Extract, load and time recipes
         run: |
           /usr/bin/time -v python scripts/osm_check.py \
             --dsn postgresql://postgres:postgres@localhost:5432/osm \
+            --pbf "$RUNNER_TEMP/pbf/source.osm.pbf" \
             --out "$RUNNER_TEMP/osm" 2> "$RUNNER_TEMP/time.txt"
           grep -E "Maximum resident|Elapsed" "$RUNNER_TEMP/time.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

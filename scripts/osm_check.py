@@ -204,8 +204,10 @@ async def main_async(a) -> dict:
     report: dict = {}
     if not a.skip_extract:
         t0 = time.monotonic()
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "osm_extract.py"),
-                            "--out", a.out], capture_output=True, text=True)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "osm_extract.py"), "--out", a.out]
+        if a.pbf:
+            cmd += ["--pbf", a.pbf]
+        p = subprocess.run(cmd, capture_output=True, text=True)
         print(p.stdout[-3000:], p.stderr[-3000:], flush=True)
         if p.returncode != 0:
             raise SystemExit("extract failed")
@@ -288,6 +290,7 @@ def main() -> int:
     ap.add_argument("--dsn", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--skip-extract", action="store_true")
+    ap.add_argument("--pbf", help="an already downloaded extract (the CI cache)")
     a = ap.parse_args()
     r = asyncio.run(main_async(a))
     md = markdown(r)
