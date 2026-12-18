@@ -1934,7 +1934,21 @@ _SQL_DENY = _re.compile(
     r"|pg_cancel_backend|pg_terminate_backend"
     # Every visitor shares one console role, and Postgres shows a role the
     # query text of its own other sessions: other visitors' SQL.
-    r"|pg_stat_activity|pg_stat_get_activity)\b",
+    r"|pg_stat_activity|pg_stat_get_activity|pg_stat_get_backend\w*|pg_stat_statements\w*"
+    # Functions that run SQL handed to them as a string. The guard reads a
+    # skeleton with literals blanked, and a string can be assembled at run time
+    # ('pg_' || 'terminate_backend(…)'), so whatever such a function runs is
+    # never seen here: every name above would be one string away. The *_to_xml
+    # family also serialises whole tables or the whole database in one call.
+    r"|query_to_xml\w*|query_to_xmlschema|cursor_to_xml\w*|table_to_xml\w*"
+    r"|schema_to_xml\w*|database_to_xml\w*|ts_stat"
+    # Server files and large objects: refused by the role's privileges today;
+    # named here so a later grant does not quietly open them.
+    r"|pg_read_file|pg_read_binary_file|pg_ls_\w+|pg_stat_file"
+    r"|lo_import|lo_export|lo_get|lo_put|lo_open|lo_creat|lo_create|lo_from_bytea|lo_unlink|loread|lowrite)\b"
+    # A Unicode-escaped identifier spells any name without its letters
+    # (U&"\0073et_config" is set_config), past every word above.
+    r"""|(?<![\w$])u&\"""",
     _re.IGNORECASE,
 )
 def _strip_sql_comments(s: str, *, blank_literals: bool = False) -> str:
