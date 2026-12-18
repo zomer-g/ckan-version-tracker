@@ -83,21 +83,22 @@ def test_blocked_response_has_contact_message():
 
 
 def test_client_ip_uses_rightmost_public_hop_not_spoofable_left():
-    # The budget helper delegates to the central spoof-resistant derivation
-    # (app/client_ip.py). It takes the RIGHTMOST public hop our infra appended,
-    # skipping Render's private internal IPs — NOT the client-controllable left
-    # entry. Full trust-model coverage lives in tests/test_client_ip.py.
-    from app.api_budget_middleware import _client_ip
+    # The budget middleware uses the central spoof-resistant derivation
+    # (app/client_ip.py): from a trusted (private) peer it takes the RIGHTMOST
+    # untrusted hop — NOT the client-controllable left entry — and from a
+    # public peer it ignores XFF. Full coverage lives in tests/test_client_ip.py.
+    from app.api_budget_middleware import get_client_ip
 
     class _Req:
-        def __init__(self, xff=None, host="9.9.9.9"):
+        def __init__(self, xff=None, host="10.0.0.1"):
             self.headers = {"x-forwarded-for": xff} if xff else {}
             self.client = type("C", (), {"host": host})()
 
     # forged left entry (1.1.1.1) is ignored; the real appended public hop wins.
     # (8.8.8.8 is a global IP; RFC5737 doc ranges read as private, so aren't used.)
-    assert _client_ip(_Req(xff="1.1.1.1, 8.8.8.8, 10.0.0.1")) == "8.8.8.8"
-    assert _client_ip(_Req(xff=None, host="9.9.9.9")) == "9.9.9.9"
+    assert get_client_ip(_Req(xff="1.1.1.1, 8.8.8.8, 10.0.0.1")) == "8.8.8.8"
+    assert get_client_ip(_Req(xff=None, host="9.9.9.9")) == "9.9.9.9"
+    assert get_client_ip(_Req(xff="8.8.8.8", host="9.9.9.9")) == "9.9.9.9"
 
 
 def test_metered_prefixes_only():
@@ -124,7 +125,7 @@ def test_is_over_limit_override_beats_settings():
 
 
 class _Req:
-    """Minimal request stand-in for _budget_bucket / _client_ip."""
+    """Minimal request stand-in for _budget_bucket."""
 
     def __init__(self, headers=None, host="9.9.9.9"):
         self.headers = headers or {}

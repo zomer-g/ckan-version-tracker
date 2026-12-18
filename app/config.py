@@ -786,6 +786,17 @@ class Settings(BaseSettings):
     # customer range (refusals are logged; see app/services/google_ips.py).
     connector_exclude_cloud_ranges: bool = True
 
+    # ── Client-IP derivation (app/client_ip.py) ──
+    # Forwarding headers (X-Forwarded-For) are believed only from a trusted
+    # immediate peer: loopback/private ranges always, plus these CIDRs
+    # (comma-separated) for a proxy with a public address. Keep uvicorn's
+    # --forwarded-allow-ips (launch.sh) no wider than this.
+    trusted_proxy_cidrs: str = ""
+    # Believe Cloudflare's CF-Connecting-IP / CF-IPCountry when the client hop
+    # is a Cloudflare edge. Off: nothing is in front of xhostd but Caddy, so
+    # anyone could send those headers. Turn on only with a CDN back in front.
+    trust_cloudflare: bool = False
+
     # ── Global daily hard cap on paid-LLM calls (anti-abuse) ──
     # The public natural-language endpoints (/api/cbs/ask + /api/cbs/resolve)
     # invoke a paid LLM on EVERY request. The per-IP request limiter throttles a
