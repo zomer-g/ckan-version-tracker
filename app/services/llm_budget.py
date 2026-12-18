@@ -38,8 +38,8 @@ def client_key(request, user=None) -> str:
 
     if user is not None and getattr(user, "id", None):
         return f"u:{user.id}"
-    from app.client_ip import get_client_ip
-    ip = get_client_ip(request)
+    from app.client_ip import client_ip_key
+    ip = client_ip_key(request)  # an IPv6 client counts as its /64
     digest = hmac.new(settings.get_jwt_secret().encode(), ip.encode(), hashlib.sha256)
     return f"ip:{digest.hexdigest()[:40]}"
 

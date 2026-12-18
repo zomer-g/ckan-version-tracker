@@ -15,7 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.client_ip import get_client_ip
+from app.client_ip import client_ip_key, get_client_ip
 from app.config import settings
 from app.services import google_ips
 from app.services.api_budget import budget
@@ -61,7 +61,7 @@ def _budget_bucket(request: Request, path: str) -> tuple[str, int | None]:
             key and google_ips.is_google_ip(_client_ip(request))
         ):
             return "connector", int(getattr(settings, "connector_daily_byte_budget", 0) or 0)
-    return _client_ip(request), None
+    return client_ip_key(request), None
 
 
 def _blocked_response(limit_bytes: int | None = None) -> JSONResponse:
