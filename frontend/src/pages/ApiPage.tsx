@@ -1128,7 +1128,9 @@ const layers = await fetch("${base}/api/tables/geo/layers",
             הרמה ({KEY_TIERS.map((t) => t.id).join(" / ")}), נספרת למפתח ולא לכתובת ה-IP.</li>
           <li>התקרה הכללית של האתר (120 לדקה, 600 לשעה, 3,000 ליום לכתובת) לא חלה על מפתח.
             גם בלי מפתח, אריחי המפה (<code dir="ltr">tiles/…mvt</code>),{" "}
-            <code dir="ltr">geo-info</code> ורשימת השכבות נספרים בתקרה נפרדת וגדולה יותר
+            <code dir="ltr">geo-info</code>, רשימת השכבות, ואריחי ה-GeoJSON של קומות הבניינים
+            (<code dir="ltr">/api/buildings/floors/…</code>) ומפת המחירים
+            (<code dir="ltr">/api/deals/price-map/…</code>) נספרים בתקרה נפרדת וגדולה יותר
             (600 לדקה, 10,000 לשעה, 50,000 ליום לכתובת), כך שמפה בדפדפן לא עוצרת בתקרה
             הכללית. תשובת 429 חושפת לדפדפן את <code dir="ltr">Retry-After</code>.</li>
           <li>מכסת הנתונים היומית (2GB לכתובת): למפתח מכסה משלו, פי 2 / 5 / 10 לפי הרמה.</li>
