@@ -720,7 +720,9 @@ COLLAPSE_DEG = 0.05        # same layer and name within ~5 km: one result
 _TABLE_RE = re.compile(r"[A-Za-z0-9_]{1,63}")
 
 _search_cache: OrderedDict[str, tuple[float, bytes]] = OrderedDict()
-_meta_cache: dict = {"t": 0.0, "by_lid": None, "by_table": None}
+_meta_cache: dict = {"t": 0.0, "by_lid": None, "by_table": None, "grant_t": float("-inf")}
+# the search re-grants the read-only role at most this often (see _search_meta)
+GRANT_RETRY_S = 600.0
 
 
 def parse_bbox(raw: str | None) -> tuple[float, float, float, float] | None:
@@ -832,11 +834,24 @@ async def _search_meta() -> tuple[dict, dict]:
     now = time.monotonic()
     if _meta_cache["by_lid"] is not None and now - _meta_cache["t"] < SEARCH_META_TTL:
         return _meta_cache["by_lid"], _meta_cache["by_table"]
+    sql = (f"SELECT lid, table_id, title, cols, captions FROM public.{gn.LAYERS_TABLE} "
+           f"WHERE entries > 0")
     pool = await append_store.get_readonly_pool()
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            f"SELECT lid, table_id, title, cols, captions FROM public.{gn.LAYERS_TABLE} "
-            f"WHERE entries > 0")
+    try:
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql)
+    except Exception as e:  # noqa: BLE001
+        # The read-only role lost (or never got) its grant on the index: every
+        # search would answer empty. Re-grant on the read/write pool, at most
+        # once per GRANT_RETRY_S, and read again.
+        if "permission denied" not in str(e) or now - _meta_cache["grant_t"] < GRANT_RETRY_S:
+            raise
+        _meta_cache["grant_t"] = now
+        logger.warning("geo search: read-only role refused on the name index; re-granting")
+        if not await gn.grant_readonly():
+            raise
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql)
     by_lid = {r["lid"]: dict(r) for r in rows}
     by_table = {r["table_id"]: r["lid"] for r in rows}
     _meta_cache.update(t=time.monotonic(), by_lid=by_lid, by_table=by_table)

@@ -315,14 +315,35 @@ async def ensure_tables() -> None:
         except Exception as e:  # noqa: BLE001: extension missing or not ours
             _trgm.update(ok=False, schema=None)
             logger.warning("geo_names: no trigram index (%s); substring search is off", e)
-        from app.services.index_mirror import _readonly_role
-        role = _readonly_role()
-        if role:
-            for t in ALL_TABLES:
-                try:
-                    await conn.execute(f"GRANT SELECT ON public.{_qi(t)} TO {_qi(role)}")
-                except Exception:  # noqa: BLE001: a missing role must not fail a build
-                    logger.debug("geo_names: grant on %s failed", t, exc_info=True)
+        await _grant(conn)
+
+
+async def _grant(conn) -> bool:
+    """SELECT on the index for the read-only role. /api/tables/geo/search reads
+    through that role (append_store.get_readonly_pool), so without the grant
+    every search answers empty. On 2026-12-18 production had the index built
+    (1.6 M names) but no grant, and the failure had been logged at debug only.
+    True when every grant went through (or no read-only role is configured)."""
+    from app.services.index_mirror import _readonly_role
+    role = _readonly_role()
+    if not role:
+        return True
+    ok = True
+    for t in ALL_TABLES:
+        try:
+            await conn.execute(f"GRANT SELECT ON public.{_qi(t)} TO {_qi(role)}")
+        except Exception as e:  # noqa: BLE001: a missing role must not fail a build
+            ok = False
+            logger.warning("geo_names: GRANT SELECT on %s to the read-only role failed: %s", t, e)
+    return ok
+
+
+async def grant_readonly() -> bool:
+    """Re-grant SELECT on the index to the read-only role, on the read/write
+    pool. The search route calls it when the read-only role is refused."""
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        return await _grant(conn)
 
 
 # ── building one layer ──────────────────────────────────────────────────────
