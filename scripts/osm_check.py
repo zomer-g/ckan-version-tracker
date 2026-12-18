@@ -101,8 +101,9 @@ RECIPES = {
 
 # Questions the engine has no step for yet (proximity, anti-join), as the SQL a
 # future step would compile to, to see what they cost.
-G = f"{EXT}.geography"
-RAW = {
+def raw_queries(EXT: str) -> dict[str, str]:
+  G = f"{EXT}.geography"
+  return {
     "welfare_frames_with_pharmacy_within_500m": f"""
         SELECT count(*) FILTER (WHERE EXISTS (
                  SELECT 1 FROM public.osm_health p
@@ -122,7 +123,7 @@ RAW = {
                           WHERE s.tag_value = 'bus_stop'
                             AND s.geom OPERATOR({EXT}.&&) a.geom
                             AND {EXT}.ST_Intersects(a.geom, s.geom))""",
-}
+  }
 
 
 def fetch_json(url: str) -> dict:
@@ -214,8 +215,14 @@ async def main_async(a) -> dict:
                         for f in sorted(os.listdir(a.out)) if f.endswith(".csv")}
 
     conn = await asyncpg.connect(a.dsn)
+    global EXT
     await conn.execute("CREATE SCHEMA IF NOT EXISTS extensions")
     await conn.execute("CREATE EXTENSION IF NOT EXISTS postgis SCHEMA extensions")
+    # Where PostGIS really is (the postgis image pre-installs it in public),
+    # read the way app/services/postgis_schema.py does in production.
+    EXT = '"' + await conn.fetchval(
+        "SELECT extnamespace::regnamespace::text FROM pg_extension WHERE extname = 'postgis'") + '"'
+    report["postgis_schema"] = EXT
     loaded = await osm_layers.load_dir(conn, a.out, ext=EXT)
     report["load"] = loaded
     report["table_mb"] = {t: round(await conn.fetchval(
@@ -249,7 +256,7 @@ async def main_async(a) -> dict:
                                    "first": (ans.get("rows") or [])[:5]}
         print(name, ms, err or "", flush=True)
     report["raw_proximity"] = {}
-    for name, sql in RAW.items():
+    for name, sql in raw_queries(EXT).items():
         await timed(conn, sql)
         ms, recs, err = await timed(conn, sql)
         report["raw_proximity"][name] = {"ms": ms, "error": err,
