@@ -758,8 +758,10 @@ def test_append_hashes_in_the_live_order_not_the_csv_order(tmp_path, monkeypatch
     path = _csv(tmp_path, "b,a\n2,1\n")
     asyncio.run(index_mirror._append(conn, path, "t", ["a", "b"], ["b", "a"], [0, 1]))
 
-    insert = [s for s in conn.executed if "INSERT INTO" in s][0]
-    assert index_mirror._hash_expr(["a", "b"], alias="s") in insert
+    # The snapshot's hash is computed once, into the staging table, and the
+    # insert, reopen and close all compare against it.
+    staged = [s for s in conn.executed if "SET _idx_h" in s][0]
+    assert index_mirror._hash_expr(["a", "b"], alias="s") in staged
 
 
 def test_append_skips_the_geometry_pass_when_nothing_was_inserted(tmp_path, monkeypatch):
@@ -771,7 +773,7 @@ def test_append_skips_the_geometry_pass_when_nothing_was_inserted(tmp_path, monk
         conn, path, "t", ["a", "geometry_wkt"], ["a", "geometry_wkt"], [0, 1]))
 
     assert out["new_rows"] == 0
-    assert not any("ANALYZE" in s for s in conn.executed)
+    assert 'ANALYZE "idx"."t"' not in conn.executed      # the staging table's is fine
     assert not any("try_geom" in s for s in conn.executed)
 
 

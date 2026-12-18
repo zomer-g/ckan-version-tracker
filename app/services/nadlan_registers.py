@@ -20,7 +20,9 @@ How a parcel reaches the rows, cheaply:
                              one row per (source row, parcel) it names;
                              btree on (gush, helka)
     over_re_register_tables  one row per source table: which columns were read
-                             as גוש / חלקה, how many rows linked, when
+                             as גוש / חלקה (and as its date), how many rows
+                             linked, when, and a summary (parcels, matched,
+                             unplaced_rows, last_date)
 
 A lookup is one index probe on the links table for all registers at once; the
 source rows themselves are fetched by their row hash only when a cube is
@@ -41,7 +43,14 @@ Reading the numbers, in SQL, from whatever the source wrote:
 * one combined column ("6638/12", "גוש 6638 חלקה 12") — its first number is the
   גוש and the rest are חלקות.
 * a row with a גוש and no חלקה links to the whole block (``helka`` NULL), and is
-  shown as a block-level match.
+  shown as a block-level match. A חלקה written as "0" is no חלקה: the row is a
+  block-level match, never a link to חלקה 0 (in every reading above).
+
+Each link also carries the row's date (``d``), when the table has a date
+column (``detect_date_column``: ``*date*``, ``תאריך*``), parsed at build time
+(``_date_sql``: ISO, DD/MM/YYYY, epoch milliseconds; anything else NULL, never
+an error). It gives every register a ``last_date`` for a parcel, which
+``/registers`` sorts by.
 """
 from __future__ import annotations
 
@@ -69,6 +78,10 @@ MAX_FEATURES = 25
 MAX_RANGE = 200
 #: חלקות read out of one list-valued cell, at most.
 MAX_LIST = 200
+#: Digits read as one number. A גוש is at most 6 today (401058); the סוג
+#: בעלות register also writes 8-digit גושי שומה, which must stay whole so they
+#: match nothing rather than a wrong block. 9 fits an int.
+MAX_DIGITS = 9
 #: A source table larger than this (by the planner's estimate) is not linked.
 #: The largest register today is סוג בעלות בטאבו (~2.9M rows, ~2.9M links); the
 #: cap is a guard against a future table that would swamp the links table.
@@ -197,11 +210,70 @@ def detect_columns(columns: list[str]) -> dict | None:
             "helka_to": helka_to, "combined": None}
 
 
+# ── which column holds the row's date ──
+_DATE = re.compile(r"date|תאריך|taarich|tarich|(^|_)dt$")
+# Not the row's date: bookkeeping stamps of OVER, the end of a validity, a
+# deadline, a birth date.
+_NOT_THE_DATE = re.compile(
+    r"first_seen|last_seen|expir|valid_?(to|until)|סיום תוקף|siyum_tokef|בתוקף עד|"
+    r"tokef_ad|תפוגה|אחרון להגשת|deadline|birth|לידה")
+# What happened to the row, in the publisher's words: preferred.
+_EVENT_DATE = re.compile(
+    r"decision|החלטה|verdict|פסק|psak|judg|publi|פרסום|sign|חתימה|approv|אישור|issue|"
+    r"הוצאה|הנפקה|נתינה|מתן|deal|עסקה|submit|הגשה|open|פתיחה|meeting|ישיבה|דיון|"
+    r"start|begin|תחילת|tchilat")
+# A stamp of the publisher's system, or an end: only when nothing else dates the row.
+_LAST_RESORT_DATE = re.compile(
+    r"update|עדכון|modif|edit|creat|יצירה|insert|enter|load|קליטה|דגימה|sys_|scrap|"
+    r"(^|_)end|enddate|סיום|d_end")
+
+
+def detect_date_column(columns: list[str]) -> str | None:
+    """The column that dates a row, or None. ``*date*`` / ``תאריך*`` names
+    only; an event's date (decision, publication, signature, deal, start...)
+    before a plain one, and a system stamp (update, creation, sampling) or an
+    end date last. A validity's end and a deadline never."""
+    found = []
+    for c in columns:
+        n = _norm(c)
+        if not _DATE.search(n) or _NOT_THE_DATE.search(n):
+            continue
+        tier = 2 if _LAST_RESORT_DATE.search(n) else 0 if _EVENT_DATE.search(n) else 1
+        if n in ("date", "תאריך"):
+            tier = 0
+        found.append((tier, len(n), n, c))
+    return min(found)[3] if found else None
+
+
+def _date_sql(expr: str) -> str:
+    """The value as a date, or NULL. Never raises: the parts are checked by
+    the pattern first, and the day is added to the month's first (31/02 is
+    the 3rd of March, not an error)."""
+    v = f"btrim(({expr})::text)"
+    iso = r"^([12][0-9]{3})-(0?[1-9]|1[0-2])-(0?[1-9]|[12][0-9]|3[01])([^0-9]|$)"
+    dmy = r"^(0?[1-9]|[12][0-9]|3[01])[/.-](0?[1-9]|1[0-2])[/.-]([12][0-9]{3})([^0-9]|$)"
+    ms = r"^[0-9]{11,13}(\.0+)?$"
+    return (f"(CASE WHEN {v} ~ '{iso}' THEN (SELECT make_date(m[1]::int, m[2]::int, 1) "
+            f"+ (m[3]::int - 1) FROM regexp_match({v}, '{iso}') AS m) "
+            f"WHEN {v} ~ '{dmy}' THEN (SELECT make_date(m[3]::int, m[2]::int, 1) "
+            f"+ (m[1]::int - 1) FROM regexp_match({v}, '{dmy}') AS m) "
+            # nested, not AND: only CASE promises the pattern is checked first
+            f"WHEN {v} ~ '{ms}' THEN (CASE WHEN split_part({v}, '.', 1)::bigint "
+            f"BETWEEN 0 AND 4102444800000 "
+            f"THEN (to_timestamp(split_part({v}, '.', 1)::bigint / 1000.0) "
+            f"AT TIME ZONE 'Asia/Jerusalem')::date END) END)")
+
+
 # ── the SQL that reads them ──
 def _int_sql(expr: str) -> str:
     """The first number in a value, as an int; NULL when there is none or it
-    is 0 (the registers write "0" for "no חלקה")."""
-    return f"NULLIF(NULLIF(substring(({expr})::text from '([0-9]{{1,7}})'), '')::int, 0)"
+    is 0 (the registers write "0" for "no חלקה").
+
+    Up to ``MAX_DIGITS`` digits are read whole: an 8-digit גוש שומה
+    (10031015) stays itself and matches no parcel, instead of being cut to a
+    7-digit number that only looks like a גוש."""
+    return (f"NULLIF(NULLIF(substring(({expr})::text from "
+            f"'([0-9]{{1,{MAX_DIGITS}}})'), '')::int, 0)")
 
 
 def _numbers_sql(expr: str, max_digits: int) -> str:
@@ -217,17 +289,19 @@ def row_hash_sql(row_hash: str | None) -> str:
 
 
 def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
-                    current_only: bool) -> str:
-    """``SELECT DISTINCT row_hash, gush, helka`` for one source table."""
+                    current_only: bool, date_col: str | None = None) -> str:
+    """``SELECT DISTINCT row_hash, gush, helka, d`` for one source table
+    (``d``: the row's date from ``date_col``, or NULL)."""
     T = f"{_qi(schema)}.{_qi(table)}"
     rh = row_hash_sql(row_hash)
     cur = " AND l.last_seen IS NULL" if current_only else ""
+    d = _date_sql(f"l.{_qi(date_col)}") if date_col else "NULL::date"
     if cols.get("pairs"):
         parts = [link_select_sql(schema, table, {"gush": g, "helka": h,
                                                  "helka_to": None, "combined": None},
-                                 row_hash, current_only)
+                                 row_hash, current_only, date_col)
                  for g, h in cols["pairs"]]
-        return ("SELECT DISTINCT row_hash, gush, helka FROM ("
+        return ("SELECT DISTINCT row_hash, gush, helka, d FROM ("
                 + "\n UNION ".join(parts) + "\n) u")
     if cols.get("combined"):
         c = f"l.{_qi(cols['combined'])}"
@@ -235,9 +309,9 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
         # "(3634:139,142,148)", "30086/323", "(1:2),(3:4)": each group is a
         # גוש and its חלקות. Anything else ("גוש 6638 חלקה 12"): the first
         # number is the גוש and the rest are חלקות.
-        grp = r"([0-9]{1,7})\s*[:/]\s*([0-9][0-9,\s]*)"
+        grp = rf"([0-9]{{1,{MAX_DIGITS}}})\s*[:/]\s*([0-9][0-9,\s]*)"
         return f"""
-            SELECT DISTINCT {rh} AS row_hash, p.g AS gush, p.h AS helka
+            SELECT DISTINCT {rh} AS row_hash, p.g AS gush, p.h AS helka, {d} AS d
             FROM {T} l
             CROSS JOIN LATERAL (
               SELECT m[1]::int AS g, NULLIF(x::int, 0) AS h
@@ -247,7 +321,7 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
                 WHERE x ~ '^[0-9]{{1,6}}$' LIMIT {MAX_LIST}) xs ON true
               UNION ALL
               SELECT n.a[1], h.h FROM (SELECT ARRAY(
-                  SELECT m[1]::int FROM {_numbers_sql(c, 7)} AS m LIMIT {MAX_LIST})
+                  SELECT m[1]::int FROM {_numbers_sql(c, MAX_DIGITS)} AS m LIMIT {MAX_LIST})
                 AS a) n
               LEFT JOIN LATERAL (SELECT x FROM unnest(n.a[2:{MAX_LIST}]) AS x
                                  WHERE x > 0) AS h(h) ON true
@@ -274,7 +348,7 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
     else:
         helka = " LEFT JOIN LATERAL (SELECT NULL::int AS h) hh ON true"
     return f"""
-        SELECT DISTINCT {rh} AS row_hash, gg.g AS gush, hh.h AS helka
+        SELECT DISTINCT {rh} AS row_hash, gg.g AS gush, hh.h AS helka, {d} AS d
         FROM {T} l
         CROSS JOIN LATERAL (SELECT {g} AS g) gg
         {helka}
@@ -289,9 +363,11 @@ _DDL = [
         tbl         text    NOT NULL,      -- schema.table of the source
         row_hash    text    NOT NULL,
         gush        integer NOT NULL,
-        helka       integer                -- NULL: the row names the block only
+        helka       integer,               -- NULL: the row names the block only
+        d           date                   -- the row's date (date_col), or NULL
     )
     """,
+    f"ALTER TABLE public.{_qi(LINKS_TABLE)} ADD COLUMN IF NOT EXISTS d date",
     f"""CREATE INDEX IF NOT EXISTS {_qi(LINKS_TABLE + '_gh')}
         ON public.{_qi(LINKS_TABLE)} (gush, helka)""",
     f"""CREATE INDEX IF NOT EXISTS {_qi(LINKS_TABLE + '_src')}
@@ -315,6 +391,10 @@ _DDL = [
         PRIMARY KEY (dataset_id, tbl)
     )
     """,
+    # the summary of a table's links (``_summary``), and its date column
+    *[f"ALTER TABLE public.{_qi(TABLES_TABLE)} ADD COLUMN IF NOT EXISTS {c}"
+      for c in ("date_col text", "parcels bigint", "matched bigint",
+                "unplaced_rows bigint", "last_date date")],
 ]
 
 
@@ -393,6 +473,7 @@ def candidates(catalog: list[dict], covered: set[str] | None = None,
         out.append({"dataset_id": ds, "schema": schema, "table": table,
                     "title": rec.get("title") or table, "columns": names,
                     "cols": cols, "row_hash": row_hash,
+                    "date_col": detect_date_column(names),
                     "current_only": "last_seen" in names,
                     "has_geometry": "geom" in names or "geometry_wkt" in names,
                     "est_rows": rec.get("est_rows")})
@@ -412,19 +493,25 @@ async def _set_table(conn, c: dict, **fields) -> None:
     await conn.execute(f"""
         INSERT INTO public.{_qi(TABLES_TABLE)} AS t
           (dataset_id, tbl, title, gush_col, helka_col, helka_to_col, combined_col,
-           row_hash_col, source_rows, links, status, note, built_at, duration_ms)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now(), $13)
+           row_hash_col, source_rows, links, status, note, built_at, duration_ms,
+           date_col, parcels, matched, unplaced_rows, last_date)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now(), $13, $14,$15,$16,$17,$18)
         ON CONFLICT (dataset_id, tbl) DO UPDATE SET
           title = EXCLUDED.title, gush_col = EXCLUDED.gush_col,
           helka_col = EXCLUDED.helka_col, helka_to_col = EXCLUDED.helka_to_col,
           combined_col = EXCLUDED.combined_col, row_hash_col = EXCLUDED.row_hash_col,
           source_rows = EXCLUDED.source_rows, links = EXCLUDED.links,
           status = EXCLUDED.status, note = EXCLUDED.note,
-          built_at = EXCLUDED.built_at, duration_ms = EXCLUDED.duration_ms""",
+          built_at = EXCLUDED.built_at, duration_ms = EXCLUDED.duration_ms,
+          date_col = EXCLUDED.date_col, parcels = EXCLUDED.parcels,
+          matched = EXCLUDED.matched, unplaced_rows = EXCLUDED.unplaced_rows,
+          last_date = EXCLUDED.last_date""",
         c["dataset_id"], f"{c['schema']}.{c['table']}", c["title"][:300],
         cols.get("gush"), cols.get("helka"), cols.get("helka_to"), cols.get("combined"),
         c.get("row_hash"), fields.get("source_rows"), fields.get("links"),
-        fields["status"], fields.get("note"), fields.get("duration_ms"))
+        fields["status"], fields.get("note"), fields.get("duration_ms"),
+        c.get("date_col"), fields.get("parcels"), fields.get("matched"),
+        fields.get("unplaced_rows"), fields.get("last_date"))
 
 
 def planned_status(c: dict) -> str | None:
@@ -441,10 +528,11 @@ def planned_status(c: dict) -> str | None:
     return None
 
 
-def _cols_key(cols: dict | None, row_hash: str | None = None) -> tuple:
+def _cols_key(cols: dict | None, row_hash: str | None = None,
+              date_col: str | None = None) -> tuple:
     cols = cols or {}
     return (cols.get("gush"), cols.get("helka"), cols.get("helka_to"), cols.get("combined"),
-            row_hash)
+            row_hash, date_col)
 
 
 def needs_build(c: dict, known: dict) -> bool:
@@ -457,9 +545,44 @@ def needs_build(c: dict, known: dict) -> bool:
     planned = planned_status(c)
     if planned:
         return k["status"] != planned
-    return k["status"] != "ok" or _cols_key(c["cols"], c.get("row_hash")) != (
+    if k["status"] == "ok" and k.get("parcels") is None:
+        return True               # built before the summary existed
+    return k["status"] != "ok" or _cols_key(c["cols"], c.get("row_hash"),
+                                            c.get("date_col")) != (
         k["gush_col"], k["helka_col"], k["helka_to_col"], k["combined_col"],
-        k.get("row_hash_col"))
+        k.get("row_hash_col"), k.get("date_col"))
+
+
+def summary_sql(c: dict) -> tuple[str, str]:
+    """The two statements behind a table's summary (pure): over its links
+    ($1 dataset, $2 tbl) -- distinct parcels named, how many of them are
+    parcels the cadastre knows (over_re_parcels), rows linked and the last
+    date not in the future; and the source's rows (current ones only on an
+    append table), so ``unplaced_rows`` = rows that name no readable גוש."""
+    from app.services.nadlan_index import PARCELS_TABLE
+    links = f"""
+        SELECT count(*) AS parcels,
+               count(*) FILTER (WHERE EXISTS (
+                   SELECT 1 FROM public.{_qi(PARCELS_TABLE)} p
+                   WHERE p.gush = x.gush AND p.parcel = x.helka)) AS matched,
+               (SELECT count(DISTINCT row_hash) FROM public.{_qi(LINKS_TABLE)}
+                WHERE dataset_id = $1 AND tbl = $2) AS linked_rows,
+               (SELECT max(d) FROM public.{_qi(LINKS_TABLE)}
+                WHERE dataset_id = $1 AND tbl = $2 AND d <= current_date) AS last_date
+        FROM (SELECT DISTINCT gush, helka FROM public.{_qi(LINKS_TABLE)}
+              WHERE dataset_id = $1 AND tbl = $2 AND helka IS NOT NULL) x"""
+    cur = " WHERE l.last_seen IS NULL" if c.get("current_only") else ""
+    rows = f"SELECT count(*) FROM {_qi(c['schema'])}.{_qi(c['table'])} l{cur}"
+    return links, rows
+
+
+async def _summary(conn, c: dict, tbl: str) -> dict:
+    links_sql, rows_sql = summary_sql(c)
+    r = await conn.fetchrow(links_sql, c["dataset_id"], tbl, timeout=BUILD_TIMEOUT_S)
+    total = await conn.fetchval(rows_sql, timeout=BUILD_TIMEOUT_S)
+    return {"parcels": r["parcels"], "matched": r["matched"],
+            "unplaced_rows": max(0, (total or 0) - (r["linked_rows"] or 0)),
+            "last_date": r["last_date"]}
 
 
 async def build_table(c: dict) -> dict:
@@ -488,7 +611,7 @@ async def build_table(c: dict) -> dict:
                                  note=f"more than {MAX_TABLE_ROWS:,} rows")
             return {"tbl": tbl, "status": "too_large", "rows": est}
         sel = link_select_sql(c["schema"], c["table"], c["cols"], c["row_hash"],
-                              c["current_only"])
+                              c["current_only"], c.get("date_col"))
         try:
             async with conn.transaction():
                 await conn.execute(f"SET LOCAL statement_timeout = '{BUILD_TIMEOUT}'")
@@ -497,13 +620,14 @@ async def build_table(c: dict) -> dict:
                     c["dataset_id"], tbl)
                 res = await conn.execute(
                     f"INSERT INTO public.{_qi(LINKS_TABLE)} "
-                    f"(dataset_id, tbl, row_hash, gush, helka) "
-                    f"SELECT $1, $2, s.row_hash::text, s.gush, s.helka FROM ({sel}) s",
+                    f"(dataset_id, tbl, row_hash, gush, helka, d) "
+                    f"SELECT $1, $2, s.row_hash::text, s.gush, s.helka, s.d FROM ({sel}) s",
                     c["dataset_id"], tbl, timeout=BUILD_TIMEOUT_S)
                 links = int(res.rsplit(" ", 1)[-1]) if res else 0
+                summary = await _summary(conn, c, tbl)
                 ms = int((time.monotonic() - t0) * 1000)
                 await _set_table(conn, c, status="ok", source_rows=est, links=links,
-                                 duration_ms=ms)
+                                 duration_ms=ms, **summary)
         except Exception as e:  # noqa: BLE001 — one table must not stop the rest
             err = f"{type(e).__name__}: {e}".rstrip(": ")
             logger.warning("registers: %s failed: %s", tbl, err)
@@ -541,7 +665,8 @@ async def build(*, only_missing: bool = False) -> dict:
         async with pool.acquire() as conn:
             known_rows = {(r["dataset_id"], r["tbl"]): dict(r) for r in await conn.fetch(
                 f"SELECT dataset_id, tbl, status, gush_col, helka_col, helka_to_col, "
-                f"combined_col, row_hash_col FROM public.{_qi(TABLES_TABLE)}")}
+                f"combined_col, row_hash_col, date_col, parcels "
+                f"FROM public.{_qi(TABLES_TABLE)}")}
         known = set(known_rows)
         wanted = {(c["dataset_id"], f"{c['schema']}.{c['table']}") for c in cands}
         todo = [c for c in cands if not only_missing or needs_build(c, known_rows)]
@@ -581,6 +706,22 @@ async def state() -> list[dict]:
 
 
 # ── reading ──
+# /registers reads through a gate of its own, with a short statement timeout:
+# its reads are index lookups (the parcel, the links of one gush), and they
+# used to queue behind /layers' spatial probes in nadlan's shared gate -- so
+# under load /registers waited or answered 503, and omap.org.il fell back to
+# /layers (4-33 s), which lists GovMap's block maps on every parcel.
+_gate = append_store.ReadGate("registers", 4, 16)
+_TIMEOUT_MS = 800
+#: the whole answer, cold caches included; past it the route answers 503
+BUDGET_S = 1.0
+
+
+async def _fetch(sql: str, *args) -> list[dict]:
+    return await append_store.gated_fetch(_gate, sql, args, _TIMEOUT_MS,
+                                          search_path="public")
+
+
 _CACHE_TTL = 600.0
 _cache: tuple[float, list[dict]] | None = None
 _cache_lock = asyncio.Lock()
@@ -603,15 +744,28 @@ async def _linked_tables() -> list[dict]:
     async with _cache_lock:
         if _cache and time.monotonic() - _cache[0] < _CACHE_TTL:
             return _cache[1]
-        from app.services import nadlan_query
         try:
-            rows = await nadlan_query._fetch(
-                f"SELECT dataset_id, tbl, title, row_hash_col, gush_col, helka_col, "
-                f"helka_to_col, combined_col, links, built_at FROM public.{_qi(TABLES_TABLE)} "
+            rows = await _fetch(
+                f"SELECT * FROM public.{_qi(TABLES_TABLE)} "
                 f"WHERE status = 'ok' AND links > 0 ORDER BY title, tbl")
         except Exception as e:  # noqa: BLE001 — not built on this deployment yet
             logger.info("registers: state unavailable: %s", e)
             rows = []
+        if rows:
+            # Which of them carry a geometry: one catalogue read, here, rather
+            # than an information_schema read per schema inside a request.
+            try:
+                geo = {r["tbl"] for r in await _fetch(
+                    "SELECT n.nspname || '.' || c.relname AS tbl FROM pg_catalog.pg_class c "
+                    "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                    "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid "
+                    "WHERE a.attname IN ('geom', 'geometry_wkt') AND NOT a.attisdropped "
+                    "AND n.nspname || '.' || c.relname = ANY($1::text[])",
+                    sorted({r["tbl"] for r in rows}))}
+            except Exception as e:  # noqa: BLE001 — a nicety, never the answer
+                logger.warning("registers: geometry columns unavailable: %s", e)
+                geo = set()
+            rows = [{**r, "has_geometry": r["tbl"] in geo} for r in rows]
         _cache = (time.monotonic(), rows)
         return rows
 
@@ -771,32 +925,79 @@ async def register_cube(c: dict, parcel: dict, limit: int = MAX_FEATURES) -> dic
 
 
 # ── the fast path: registers alone, for a parcel card ──
-async def _has_geometry(tables: list[dict]) -> bool:
+def _has_geometry(tables: list[dict]) -> bool:
     """Whether any of a dataset's linked tables carries a geometry (so the
-    dataset is also a map layer on OVER)."""
-    from app.services import nadlan_layers
-    for t in tables:
-        schema, table = t["tbl"].split(".", 1)
-        names = (await nadlan_layers._schema_cols(schema)).get(table) or []
-        if "geom" in names or "geometry_wkt" in names:
-            return True
-    return False
+    dataset is also a map layer on OVER); read with the tables (_linked_tables)."""
+    return any(t.get("has_geometry") for t in tables)
+
+
+def _block_map(tables: list[dict]) -> bool:
+    """A map of blocks: every table a geometry with a גוש column and no חלקה.
+    planned_status keeps these out of the links (block_layer); this keeps one
+    out of the answer even if its links predate that rule."""
+    return all(t.get("has_geometry") and not t.get("helka_col") and not t.get("combined_col")
+               for t in tables)
+
+
+def _iso(d) -> str | None:
+    return d.isoformat() if d else None
+
+
+def register_summary(tables: list[dict]) -> dict:
+    """A register's summary, from its state rows (one per source table):
+    ``parcels`` (distinct parcels it names), ``matched`` (of them, parcels
+    the cadastre knows), ``unplaced_rows`` (rows that name no readable גוש),
+    ``last_date`` (its latest date, not in the future), ``date_col``."""
+    def total(k):
+        vals = [t.get(k) for t in tables if t.get(k) is not None]
+        return sum(vals) if vals else None
+    dates = [t["last_date"] for t in tables if t.get("last_date")]
+    cols = [t["date_col"] for t in tables if t.get("date_col")]
+    return {"parcels": total("parcels"), "matched": total("matched"),
+            "unplaced_rows": total("unplaced_rows"),
+            "last_date": _iso(max(dates)) if dates else None,
+            "date_col": cols[0] if cols else None}
+
+
+def sort_key(x: dict) -> tuple:
+    """/registers' order: the latest date first (registers without one last),
+    then the parcel's own rows, then the most rows, then the title."""
+    d = x.get("last_date") or ""
+    return (d == "", tuple(-ord(ch) for ch in d), -x["hits_parcel"], -x["hits"], x["title"])
+
+
+async def parcel_row(gush: int, helka: int, suffix: int | None) -> dict | None:
+    """The parcel's key, read through the registers' own gate (one index read)."""
+    from app.services.nadlan_index import PARCELS_TABLE
+    rows = await _fetch(
+        f"SELECT p.gush, p.parcel, p.parcel_key FROM public.{_qi(PARCELS_TABLE)} p "
+        f"WHERE p.gush = $1 AND p.parcel = $2 AND ($3::int IS NULL OR p.gush_suffix = $3) "
+        f"ORDER BY p.gush_suffix LIMIT 1", int(gush), int(helka), suffix)
+    return rows[0] if rows else None
 
 
 async def parcel_registers(gush: int, helka: int, rows: int = 0) -> list[dict]:
     """The registers that name one parcel, with counts — no spatial probe, one
     index read on the links table. ``hits`` = rows naming the parcel or its
     block; ``hits_parcel`` / ``hits_gush`` split it (a row that names only the
-    block counts in ``hits_gush``). Only registers with a hit; the parcel's own
-    rows first. ``rows`` > 0 adds each register's first rows (``features``, as
-    in ``register_cube``)."""
+    block counts in ``hits_gush``). ``last_date``: the latest date among those
+    rows (not in the future; None when the register has no date column).
+    ``summary``: the register as a whole (``register_summary``). Only registers
+    with a hit, sorted by ``sort_key``: the latest ``last_date`` first.
+    ``rows`` > 0 adds each register's first rows (``features``, as in
+    ``register_cube``)."""
     tables = await _linked_tables()
     if not tables:
         return []
-    from app.services import nadlan_query
-    counts = await nadlan_query._fetch(
+    # links.d is added by the build's ensure_tables, together with the state
+    # table's last_date column (_DDL); until a build has run on this
+    # deployment, ask for no date rather than fail.
+    dated = any("last_date" in t for t in tables)
+    last = ("max(d) FILTER (WHERE d <= current_date)" if dated else "NULL::date")
+    counts = await _fetch(
         f"SELECT dataset_id, count(DISTINCT row_hash)::int AS n, "
-        f"count(DISTINCT row_hash) FILTER (WHERE helka IS NOT NULL)::int AS np "
+        f"count(DISTINCT row_hash) FILTER (WHERE helka IS NOT NULL)::int AS np, "
+        f"{last} AS last_date "
         f"FROM public.{_qi(LINKS_TABLE)} WHERE {_MATCH} GROUP BY dataset_id",
         int(gush), int(helka))
     by_ds: dict[str, list[dict]] = {}
@@ -807,13 +1008,17 @@ async def parcel_registers(gush: int, helka: int, rows: int = 0) -> list[dict]:
         ts = by_ds.get(r["dataset_id"])
         if not ts or not r["n"]:
             continue
+        if not r["np"] and _block_map(ts):
+            continue
         built = max((t["built_at"] for t in ts if t.get("built_at")), default=None)
         out.append({"id": cube_id(r["dataset_id"]), "title": ts[0]["title"],
                     "dataset_id": r["dataset_id"], "hits": r["n"],
                     "hits_parcel": r["np"], "hits_gush": r["n"] - r["np"],
-                    "has_geometry": await _has_geometry(ts),
+                    "has_geometry": _has_geometry(ts),
+                    "last_date": _iso(r.get("last_date")),
+                    "summary": register_summary(ts),
                     "built_at": built.isoformat() if built else None})
-    out.sort(key=lambda x: (-x["hits_parcel"], -x["hits"], x["title"]))
+    out.sort(key=sort_key)
     if rows > 0 and out:
         parcel = {"gush": gush, "parcel": helka}
         cubes_by_id = {c["id"]: c for c in await cubes()}

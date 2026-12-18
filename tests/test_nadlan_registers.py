@@ -4,6 +4,8 @@ Column detection is the part that decides whether a register reaches a parcel
 at all, so it is tested on column lists copied from the live catalog."""
 import asyncio
 
+import pytest
+
 from app.services import nadlan_layers
 from app.services import nadlan_registers as nr
 
@@ -151,6 +153,23 @@ def test_zero_is_no_number():
     assert ", 0)" in nr._int_sql("x")
 
 
+def test_an_eight_digit_gush_is_read_whole():
+    # סוג בעלות writes 8-digit גושי שומה (10031015). Cut to 7 digits it became
+    # 1003101; inside "10031015:5" the group pattern skipped a digit and read
+    # גוש 31015, a real-looking block. Checked on Postgres: whole, it is
+    # 10031015 and matches no parcel.
+    assert nr.MAX_DIGITS == 9
+    assert "[0-9]{1,9}" in nr._int_sql("x") and "{1,7}" not in nr._int_sql("x")
+    comb = nr.link_select_sql("public", "append_x", {"gush": None, "helka": None,
+                                                     "helka_to": None, "combined": "gh"},
+                              "row_hash", True)
+    assert "([0-9]{1,9})\\s*[:/]" in comb and "{1,7}" not in comb
+    plain = nr.link_select_sql("public", "append_x", {"gush": "גוש", "helka": "חלקה",
+                                                      "helka_to": None, "combined": None},
+                               "row_hash", True)
+    assert "{1,7}" not in plain
+
+
 def test_numbered_pairs_link_every_parcel_starting_with_the_first():
     # היתרי שריפת גזם: three numbered pairs per row
     cols = ["ישוב", "מס היתר", "גוש ראשון", "חלקה ראשונה", "גוש שני", "חלקה שניה",
@@ -223,9 +242,14 @@ def test_after_boot_rebuilds_new_failed_and_redetected_tables():
     c = _cand(["gush_rishon", "chelka_rishona", "gush_sheni", "chelka_shnia"], False)
     key = ("d", "idx.t")
     row = {"status": "ok", "gush_col": "gush_rishon", "helka_col": "chelka_rishona",
-           "helka_to_col": None, "combined_col": None, "row_hash_col": None}
+           "helka_to_col": None, "combined_col": None, "row_hash_col": None,
+           "date_col": None, "parcels": 12}
     assert nr.needs_build(c, {}) is True                                   # new
     assert nr.needs_build(c, {key: row}) is False                          # unchanged
+    assert nr.needs_build(c, {key: {**row, "parcels": None}}) is True      # no summary yet
+    dated = {**c, "date_col": "Data.Date"}
+    assert nr.needs_build(dated, {key: row}) is True                       # a date column found
+    assert nr.needs_build(dated, {key: {**row, "date_col": "Data.Date"}}) is False
     assert nr.needs_build(c, {key: {**row, "status": "failed"}}) is True   # failed
     assert nr.needs_build(c, {key: {**row, "gush_col": "gush_sheni",
                                     "helka_col": "chelka_shnia"}}) is True  # redetected
@@ -243,27 +267,32 @@ def test_parcel_registers_splits_counts_and_keeps_only_hits(monkeypatch):
          "row_hash_col": "_row_hash", "gush_col": "Data.Block", "helka_col": "Data.Plot",
          "helka_to_col": None, "combined_col": None, "links": 783,
          "built_at": dt.datetime(2026, 12, 13, 2, 53, tzinfo=dt.timezone.utc)}
+    # a block register with a map: rows that name the gush, and a חלקה column
     t2 = {**t, "dataset_id": "aa29e909-0000-0000-0000-000000000000",
-          "tbl": "public.append_subgushallshape_aa29e909", "title": "גושים"}
+          "tbl": "idx.green_buildings_aa29e909", "title": "מבנים ירוקים",
+          "gush_col": "gush", "helka_col": "helka", "has_geometry": True}
+    # a map of blocks (גושים shape): a גוש, a geometry, no חלקה
+    t3 = {**t, "dataset_id": "bb29e909-0000-0000-0000-000000000000",
+          "tbl": "public.append_subgushallshape_bb29e909", "title": "גושים shape",
+          "gush_col": "GUSH_NUM", "helka_col": None, "has_geometry": True}
 
     async def linked():
-        return [t, t2]
+        return [t, t2, t3]
 
     async def fetch(sql, *a):
         assert "FILTER (WHERE helka IS NOT NULL)" in sql
         return [{"dataset_id": t2["dataset_id"], "n": 2, "np": 0},
+                {"dataset_id": t3["dataset_id"], "n": 1, "np": 0},
                 {"dataset_id": t["dataset_id"], "n": 1, "np": 1}]
 
-    async def cols(schema):
-        return {"tabu_search_verdict_2c31ede5_9628311a": ["Data.Block", "_row_hash"],
-                "append_subgushallshape_aa29e909": ["GUSH_NUM", "geom"]}
+    async def no_shared_gate(*a):
+        raise AssertionError("/registers never reads through nadlan's shared gate")
 
-    from app.services import nadlan_layers
     monkeypatch.setattr(nr, "_linked_tables", linked)
-    monkeypatch.setattr(nadlan_query, "_fetch", fetch)
-    monkeypatch.setattr(nadlan_layers, "_schema_cols", cols)
+    monkeypatch.setattr(nr, "_fetch", fetch)
+    monkeypatch.setattr(nadlan_query, "_fetch", no_shared_gate)
     out = asyncio.run(nr.parcel_registers(6638, 372))
-    assert [x["id"] for x in out] == ["reg_9628311a", "reg_aa29e909"]
+    assert [x["id"] for x in out] == ["reg_9628311a", "reg_aa29e909"]   # no block map
     a, b = out
     assert (a["hits"], a["hits_parcel"], a["hits_gush"], a["has_geometry"]) == (1, 1, 0, False)
     assert (b["hits"], b["hits_parcel"], b["hits_gush"], b["has_geometry"]) == (2, 0, 2, True)
@@ -286,3 +315,194 @@ def test_bookkeeping_columns_come_from_the_database_not_the_catalog():
         "status": "ok", "gush_col": "gush", "helka_col": "helka", "helka_to_col": None,
         "combined_col": None, "row_hash_col": None}}
     assert nr.needs_build(c, known) is True
+
+
+def test_registers_read_through_their_own_gate_with_a_short_timeout(monkeypatch):
+    """They used to queue behind /layers' spatial probes in nadlan's gate."""
+    from app.services import append_store, nadlan_query
+    seen = []
+
+    async def gated(gate, sql, args, timeout_ms, search_path=None):
+        seen.append((gate, timeout_ms))
+        if "pg_attribute" in sql:
+            return [{"tbl": "idx.a"}]
+        if "over_re_register_tables" in sql:
+            return [{"dataset_id": "d1", "tbl": "idx.a", "title": "א", "helka_col": "h"},
+                    {"dataset_id": "d2", "tbl": "public.b", "title": "ב", "helka_col": "h"}]
+        return [{"gush": 6106, "parcel": 7, "parcel_key": "6106-0-7"}]
+
+    monkeypatch.setattr(append_store, "gated_fetch", gated)
+    monkeypatch.setattr(nr, "_cache", None)
+    rows = asyncio.run(nr._linked_tables())
+    assert [r["has_geometry"] for r in rows] == [True, False]        # one catalogue read
+    assert asyncio.run(nr.parcel_row(6106, 7, None))["parcel_key"] == "6106-0-7"
+    assert {g for g, _ in seen} == {nr._gate} and nr._gate is not nadlan_query._gate
+    assert all(ms <= 1000 for _, ms in seen)
+
+
+def test_the_route_answers_within_its_budget(monkeypatch):
+    from fastapi import HTTPException  # noqa: F401
+    from app.api import nadlan as api
+    from app.services.append_store import PublicReadBusy
+
+    async def slow(*a, **k):
+        await asyncio.sleep(5)
+
+    async def never_ready():
+        raise AssertionError("no readiness probe on /registers")
+
+    monkeypatch.setattr(nr, "parcel_row", slow)
+    monkeypatch.setattr(nr, "BUDGET_S", 0.05)
+    monkeypatch.setattr(api, "_require_ready", never_ready)
+    monkeypatch.setattr(api.limiter, "enabled", False)
+    import pytest
+    with pytest.raises(PublicReadBusy):
+        asyncio.run(api.nadlan_parcel_registers(None, gush=6106, helka=7, suffix=None, rows=0))
+
+
+def test_the_route_finds_the_parcel_and_its_registers(monkeypatch):
+    from app.api import nadlan as api
+
+    async def parcel(g, h, s):
+        return {"gush": g, "parcel": h, "parcel_key": f"{g}-0-{h}"}
+
+    async def regs(g, h, rows=0):
+        return [{"id": "reg_x", "hits_parcel": 1}]
+
+    monkeypatch.setattr(nr, "parcel_row", parcel)
+    monkeypatch.setattr(nr, "parcel_registers", regs)
+    monkeypatch.setattr(api.limiter, "enabled", False)
+    out = asyncio.run(api.nadlan_parcel_registers(None, gush=6106, helka=7, suffix=None, rows=0))
+    assert out == {"parcel_key": "6106-0-7", "data": [{"id": "reg_x", "hits_parcel": 1}],
+                   "processed": True}
+
+
+# ── helka "0", dates, summaries (omap.org.il's requests of 2026-12-18) ──
+
+def test_helka_zero_is_a_block_match_in_every_reading():
+    """ "0" in a חלקה is no חלקה: the row links to the block (helka NULL)."""
+    plain = nr.link_select_sql("idx", "t", {"gush": "g", "helka": "h", "helka_to": None,
+                                            "combined": None}, "_row_hash", False)
+    assert "WHERE m[1]::int > 0" in plain and "LEFT JOIN LATERAL" in plain
+    rng = nr.link_select_sql("idx", "t", {"gush": "g", "helka": "f", "helka_to": "t",
+                                          "combined": None}, "_row_hash", False)
+    assert "WHERE x.f IS NOT NULL" in rng and rng.count(", 0)") >= 3   # g, f, t all NULLIF 0
+    comb = nr.link_select_sql("idx", "t", {"gush": None, "helka": None, "helka_to": None,
+                                           "combined": "gh"}, "_row_hash", False)
+    assert "NULLIF(x::int, 0) AS h" in comb and "WHERE x > 0" in comb
+
+
+@pytest.mark.parametrize("cols,want", [
+    # the appeals boards date a decision only by its EndDate: a last resort, but taken
+    (["Data.Title", "Data.Gush", "Data.FromHelka", "Data.EndDate", "_first_seen"],
+     "Data.EndDate"),
+    # tree-felling licences: the approval, never the objection deadline or the expiry
+    (["גוש", "חלקה", "תאריך אחרון להגשת השגה", "תאריך אישור", "בתוקף עד"], "תאריך אישור"),
+    # burning permits: the start of the permit, not its end
+    (["גוש ראשון", "תאריך סיום תוקף", "תאריך תחילת תוקף"], "תאריך תחילת תוקף"),
+    (["gush_rishon", "taarich_siyum_tokef", "taarich_tchilat_tokef"], "taarich_tchilat_tokef"),
+    # Jerusalem's licensing files: the status, not the day OVER sampled it
+    (["גוש", "מחלקה", "תאריך דגימה", "תאריך סטטוס"], "תאריך סטטוס"),
+    (["gush", "helka", "date", "d_begin", "d_end"], "date"),
+    (["גוש", "חלקה", "תת חלקה", "סוג בעלות", "first_seen", "row_hash", "last_seen"], None),
+    (["גוש", "חלקה", "תאריך עדכון", "תאריך החלטה"], "תאריך החלטה"),
+    (["block", "plot", "UpdateDate", "Data.PsakDinDate"], "Data.PsakDinDate"),
+    (["gush", "helka", "date", "created_date"], "date"),
+    (["gush", "helka", "תאריך תוקף", "תאריך"], "תאריך"),
+    (["gush", "helka", "last_seen", "first_seen"], None),
+    (["gush", "helka", "update_date"], "update_date"),
+    (["gush", "helka", "deal_dt"], "deal_dt"),
+])
+def test_the_date_column(cols, want):
+    assert nr.detect_date_column(cols) == want
+
+
+def test_links_carry_the_parsed_date():
+    sql = nr.link_select_sql("public", "append_x", {"gush": "גוש", "helka": "חלקה",
+                                                    "helka_to": None, "combined": None},
+                             "row_hash", True, "תאריך החלטה")
+    assert 'l."תאריך החלטה"' in sql and "make_date" in sql and " AS d" in sql
+    none = nr.link_select_sql("public", "append_x", {"gush": "גוש", "helka": "חלקה",
+                                                     "helka_to": None, "combined": None},
+                              "row_hash", True)
+    assert "NULL::date AS d" in none
+    pairs = nr.link_select_sql("public", "append_x", nr.detect_columns(
+        ["גוש ראשון", "חלקה ראשונה", "גוש שני", "חלקה שניה"]), "row_hash", True, "date")
+    assert pairs.startswith("SELECT DISTINCT row_hash, gush, helka, d FROM (")
+    assert pairs.count("make_date(m[1]::int") == 2
+
+
+def test_date_sql_never_casts_unchecked_text():
+    d = nr._date_sql("l.x")
+    # every cast to a number sits behind the pattern that guarantees it
+    assert d.count("::date") == 1                           # only the epoch branch casts
+    assert "THEN (CASE WHEN split_part(" in d                # ...after its pattern matched
+    assert "make_date(m[1]::int, m[2]::int, 1) + (m[3]::int - 1)" in d      # ISO
+    assert "make_date(m[3]::int, m[2]::int, 1) + (m[1]::int - 1)" in d      # DD/MM/YYYY
+    assert "(0?[1-9]|1[0-2])" in d and "4102444800000" in d
+
+
+def test_summary_sql_counts_parcels_matched_and_rows():
+    links, rows = nr.summary_sql({"schema": "public", "table": "append_x",
+                                  "current_only": True})
+    assert "SELECT DISTINCT gush, helka" in links and "helka IS NOT NULL" in links
+    assert '"over_re_parcels" p' in links and "p.parcel = x.helka" in links
+    assert "d <= current_date" in links and "count(DISTINCT row_hash)" in links
+    assert rows == 'SELECT count(*) FROM "public"."append_x" l WHERE l.last_seen IS NULL'
+    _, idx = nr.summary_sql({"schema": "idx", "table": "t", "current_only": False})
+    assert idx == 'SELECT count(*) FROM "idx"."t" l'
+
+
+def test_register_summary_adds_up_its_tables():
+    import datetime as dt
+    s = nr.register_summary([
+        {"parcels": 10, "matched": 8, "unplaced_rows": 3, "last_date": dt.date(2024, 5, 1),
+         "date_col": "date"},
+        {"parcels": 5, "matched": None, "unplaced_rows": 0, "last_date": dt.date(2025, 1, 2),
+         "date_col": None},
+    ])
+    assert s == {"parcels": 15, "matched": 8, "unplaced_rows": 3, "last_date": "2025-01-02",
+                 "date_col": "date"}
+    assert nr.register_summary([{}])["parcels"] is None
+
+
+def test_registers_are_sorted_by_their_last_date(monkeypatch):
+    import datetime as dt
+    base = {"row_hash_col": "_row_hash", "helka_to_col": None, "combined_col": None,
+            "links": 1, "built_at": None}
+    ts = [{**base, "dataset_id": f"{c * 8}-0000-0000-0000-000000000000", "tbl": f"idx.{c}",
+           "title": t, "gush_col": "g", "helka_col": "h", "parcels": 3, "matched": 2,
+           "unplaced_rows": 1, "last_date": None, "date_col": None}
+          for c, t in (("a", "בלי תאריך"), ("b", "ישן"), ("c", "חדש"))]
+
+    async def linked():
+        return ts
+
+    async def fetch(sql, *a):
+        assert "max(d) FILTER (WHERE d <= current_date) AS last_date" in sql
+        return [{"dataset_id": ts[0]["dataset_id"], "n": 9, "np": 9, "last_date": None},
+                {"dataset_id": ts[1]["dataset_id"], "n": 1, "np": 1,
+                 "last_date": dt.date(2019, 3, 4)},
+                {"dataset_id": ts[2]["dataset_id"], "n": 1, "np": 0,
+                 "last_date": dt.date(2026, 11, 30)}]
+    monkeypatch.setattr(nr, "_linked_tables", linked)
+    monkeypatch.setattr(nr, "_fetch", fetch)
+    out = asyncio.run(nr.parcel_registers(6638, 372))
+    assert [x["title"] for x in out] == ["חדש", "ישן", "בלי תאריך"]
+    assert [x["last_date"] for x in out] == ["2026-11-30", "2019-03-04", None]
+    assert out[0]["summary"] == {"parcels": 3, "matched": 2, "unplaced_rows": 1,
+                                 "last_date": None, "date_col": None}
+    # a deployment whose build has not added the date yet: no date asked for
+    for t in ts:
+        t.pop("last_date")
+    asked = []
+
+    async def fetch_old(sql, *a):
+        asked.append(sql)
+        return []
+    monkeypatch.setattr(nr, "_fetch", fetch_old)
+    assert asyncio.run(nr.parcel_registers(6638, 372)) == []
+    assert "max(d)" not in asked[0] and "NULL::date AS last_date" in asked[0]
+    # without dates, the old order: the parcel's own rows, then the most rows
+    assert nr.sort_key({"last_date": None, "hits_parcel": 2, "hits": 2, "title": "x"}) < \
+        nr.sort_key({"last_date": None, "hits_parcel": 1, "hits": 9, "title": "a"})

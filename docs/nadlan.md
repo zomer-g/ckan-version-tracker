@@ -574,6 +574,63 @@ The four dedicated endpoints remain and return exactly the same envelope. The
 field selection also skips the *reads* it did not ask for, so `fields=identity`
 costs neither the statistical-area PIP nor the deals lookup.
 
+### The registers of one parcel (`/api/nadlan/parcel/{g}/{h}/registers`)
+
+The גוש/חלקה registers that name the parcel, by number, never by location:
+`{parcel_key, data: [{id, title, dataset_id, hits, hits_parcel, hits_gush,
+has_geometry, last_date, summary, built_at}], processed}`. `?rows=1..5` adds each
+one's first rows.
+
+- **Order: by `last_date`, the latest first.** `last_date` is the latest date among
+  the register's rows that name this parcel or its block (`YYYY-MM-DD`), never a
+  date in the future. Registers with no date (no date column, or no row with a
+  date) come last. Among equal dates, and among the undated, the order is the old
+  one: the parcel's own rows first (`hits_parcel`), then the most rows, then the
+  title.
+- **The date column** is picked at build time from the column names (`*date*`,
+  `תאריך*`, `taarich*`). An event's date comes first: a decision, publication,
+  approval, signature, deal or start. Next comes any other date. Last comes a
+  system stamp (update, creation, sampling) or an end date. A validity's end or a
+  deadline ("תאריך סיום תוקף", "בתוקף עד", "תאריך אחרון להגשת השגה") is never
+  picked. The value is parsed in SQL into `over_re_register_links.d`. It may be
+  ISO (`2024-01-31`, with or without a time), `DD/MM/YYYY` (`/`, `.` or `-`), or
+  epoch milliseconds (GovMap). Anything else is NULL, never an error. A day past
+  the end of its month rolls over ("31/02/2024" is 2 March), and a month outside
+  1–12 is NULL.
+- **`summary`**, the register as a whole, summed over its source tables:
+  - `parcels`: the distinct parcels (גוש + חלקה) it names.
+  - `matched`: of them, how many exist in `over_re_parcels`.
+  - `unplaced_rows`: the source rows (current rows only, on an append table) that
+    name no readable גוש.
+  - `last_date`: its latest date, not in the future.
+  - `date_col`: the column it was read from.
+
+  These are computed when the links are built and kept in `over_re_register_tables`
+  (`date_col`, `parcels`, `matched`, `unplaced_rows`, `last_date`). They are also
+  in `GET /api/admin/nadlan/registers/state`.
+- **חלקה "0" is no חלקה.** A row whose חלקה is "0" (or a range or list that starts
+  at 0) links to the block (`helka` NULL) and counts in `hits_gush`. It is never
+  linked to a חלקה 0. This holds for a plain חלקה column, a from/to pair, and a
+  combined column ("6638/0", "(6638:0)").
+
+- **Budget: one second.** Two index reads: the parcel in `over_re_parcels`, and
+  its gush's rows in `over_re_register_links`. They run through a gate of their own
+  (`registers`, 4 at a time, 16 waiting) with an 800 ms statement timeout, never
+  through nadlan's shared gate, where they used to queue behind `/layers`' spatial
+  probes. There is no readiness probe and no spatial probe. `has_geometry` is read
+  once per catalogue refresh, from `pg_attribute`. Past one second the answer is
+  **503 with `Retry-After`**. Retry it; don't fall back to `/layers`. With
+  `?rows=`, the first rows are read from the source tables, outside the budget.
+- **No maps of blocks.** A table with a גוש and a geometry but no חלקה ("גושים shape",
+  "שכבת גושים", "תת\"ג", "מפתחות גושים") is a map of blocks. Its one row per block
+  would show up on every parcel of the block. The build marks it `block_layer` and
+  links nothing (on 2026-12-18 all 15 such tables had 0 links). The answer also drops
+  a register with `hits_parcel = 0` whose tables are all such maps, in case links
+  predate the rule.
+- The block maps that omap.org.il saw on parcels came from `/layers`, its fallback
+  when `/registers` was slow. `/layers` probes GovMap's layers in space, and a map of
+  blocks intersects every parcel of its block.
+
 ### The parcel card (`/api/nadlan/card`)
 
 `GET /api/nadlan/card?lat=&lon=` (or `?gush=&helka=[&suffix=]`) answers a map
@@ -629,7 +686,7 @@ stage to create the other two.
 
 Added 2026-09-20. A protected resource of its own on the shared authorization
 server, beside `/data/mcp`, `/elections/mcp` and the rest — one login, one
-`api_users` invite, one usage log.
+`api_users` row (created on the first Google sign-in), one usage log.
 
 **Why not a corner of the generic SQL MCP.** Answering "what is at גוש 6319
 חלקה 225" from a SQL console means knowing four things that are not visible in

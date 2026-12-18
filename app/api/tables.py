@@ -19,6 +19,8 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_signed_in_user
@@ -183,11 +185,19 @@ async def table_features(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    catalog = await data_catalog.build_catalog(db)
+    try:
+        catalog = await data_catalog.build_catalog(db)
+    except SATimeoutError as e:
+        # No connection in the app's pool (a burst elsewhere): busy, not
+        # broken -- 503 with Retry-After (app.main), never a 500.
+        raise append_store.PublicReadBusy() from e
     rec = next((r for r in catalog if r["table"] == table), None)
     # The dataset's quality banner travels with its features (a GovMap layer can
     # be partial where many records share one point). Read before the
-    # connection is released.
+    # connection is released. It is a decoration: when the pool has no
+    # connection to spare, the features go out without it. (2026-12-18: this
+    # lookup waited 30 s on a full pool and answered 500, for omap.org.il's
+    # /features calls on the statistical areas and the nadlan layer.)
     warning = None
     if rec is not None and rec.get("dataset_id"):
         from uuid import UUID
@@ -197,16 +207,20 @@ async def table_features(
             warning = ds.import_warning if ds else None
         except ValueError:
             warning = None
+        except (SATimeoutError, DBAPIError) as e:
+            logger.warning("features %s: import_warning skipped (%s)", table, type(e).__name__)
+            warning = None
     # The features query runs on the archive pool; don't hold this one meanwhile.
     await release_connection(db)
     if rec is None:
         raise HTTPException(status_code=404, detail="Unknown table")
-    names = [c["name"] for c in (rec.get("columns") or [])]
+    # Derived columns live in the current view only.
+    names = [c["name"] for c in (rec.get("columns") or []) if not c.get("derived")]
     schema = rec["schema"]
     current = bool(rec.get("current_table")) and not history
     if current:
         # Same table name in the current schema; the view leaves out the
-        # validity stamp and the dedup hash.
+        # validity stamp and the dedup hash, and adds its derived columns.
         schema = current_views.SCHEMA
         names = current_views.view_columns(names)
     if "geom" not in names:
@@ -221,7 +235,7 @@ async def table_features(
     # payload nobody wants twice in the same response) and the mirror's
     # bookkeeping. ?columns= narrows further, and is validated against the live
     # column list rather than trusted.
-    default = [c for c in names if c not in ("geom", "geometry_wkt", "_row_hash")]
+    default = [c for c in names if c not in ("geom", "geometry_wkt", "_row_hash", "_last_seen")]
     if columns:
         wanted = [c.strip() for c in columns.split(",") if c.strip()]
         unknown = [c for c in wanted if c not in names]

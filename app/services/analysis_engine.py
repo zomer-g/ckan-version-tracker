@@ -50,6 +50,12 @@ MAX_LIST = 500            # values in an in / not_in / order list
 MAX_VALUE_CHARS = 500
 MAX_RING = 2000           # points in a within polygon
 LABEL_CHARS = 80
+# "geometry": "shape" -- outlines instead of points (polygon rows, no group before)
+SHAPE_TOLERANCE = 0.0002  # degrees, ~20 m: omap's own Douglas-Peucker tolerance
+SHAPE_DIGITS = 5          # decimals per coordinate (~1 m)
+SHAPE_RING_POINTS = 300   # vertices a ring may keep
+SHAPE_MAX_BYTES = 1_500_000  # all outlines together; above it the answer falls back to points
+GEOMETRY_MODES = ("point", "shape")
 
 N, T, D, B = "number", "text", "date", "bool"
 OPS = {"=", "!=", "in", "not_in", ">", ">=", "<", "<=", "contains", "empty", "not_empty"}
@@ -88,6 +94,9 @@ class Table:
     columns: dict[str, tuple[str, str]]  # column name -> (field type, label)
     credit: str = ""
     version: str = ""                   # what the cache key changes with
+    # join_within reads this instead of ``relation`` when set: the layer's
+    # subdivided, indexed copy at this version (app/services/geo_subdivide.py)
+    subdivided: str | None = None
 
 
 @dataclass
@@ -103,8 +112,11 @@ class Plan:
     sql: str
     params: list
     fields: list[Field]
+    spatial_join: bool = field(default=False, kw_only=True)   # has a join_within step
     geo: str | None
     credits: list[str]
+    shape: bool = False                 # the statement returns an outline column (shape)
+    shape_fallback: str | None = None   # why "shape" was asked but cannot be given
 
 
 def _qi(name: str) -> str:
@@ -185,6 +197,7 @@ class _Compiler:
         self.geo: str | None = None     # "geom" (column g) | "point" (lng, lat) | None
         self.order: list[str] = []
         self.credits: list[str] = []
+        self.spatial_join = False
 
     # helpers
     def p(self, v) -> str:
@@ -428,12 +441,16 @@ class _Compiler:
             raise RecipeError(f"שלב {i}: join_within צריך שורות עם גאומטריה, לפני group")
         other = self.table(st.get("from"))
         take = self._take(st, i, other, set())
+        self.spatial_join = True
         pt = self.point("p.")
         inner = ", ".join(f"o.{_qi(c)} AS {a}" for c, a, _ in take)
         kind = "JOIN" if st.get("inside_only") is True else "LEFT JOIN"
+        # The subdivided copy when there is one: every piece carries its area's
+        # columns, so the first piece the point falls in answers as the area would.
+        rel = other.subdivided or other.relation
         self.add(
             f"SELECT p.*, {', '.join(f'j.{a}' for _, a, _ in take)} FROM {self.cur} p "
-            f"{kind} LATERAL (SELECT {inner} FROM {other.relation} o "
+            f"{kind} LATERAL (SELECT {inner} FROM {rel} o "
             f"WHERE o.geom OPERATOR({self.ext}.&&) {pt} "
             f"AND {self.fn('ST_Intersects')}(o.geom, {pt}) LIMIT 1) j ON true")
         for _, a, f in take:
@@ -489,11 +506,17 @@ class _Compiler:
     def order_by(self) -> str:
         return f" ORDER BY {', '.join(self.order)}" if self.order else ""
 
-    def finish(self) -> str:
+    def finish(self, shape: bool = False) -> str:
         cols = [f"{f.col}" for f in self.fields.values()]
         if self.geo == "geom":
             cols += [f"{self.fn('ST_X')}({self.point()}) AS lng",
                      f"{self.fn('ST_Y')}({self.point()}) AS lat"]
+            if shape:
+                # the row's outline, simplified to ~20 m in the database so a
+                # detailed polygon never crosses the wire whole; only areal rows
+                simple = f"{self.fn('ST_SimplifyPreserveTopology')}(g, {SHAPE_TOLERANCE!r}::float8)"
+                cols.append(f"CASE WHEN {self.fn('ST_Dimension')}(g) = 2 THEN "
+                            f"{self.fn('ST_AsGeoJSON')}({simple}, {SHAPE_DIGITS}) END AS shape")
         elif self.geo == "point":
             cols += ["lng", "lat"]
         cols.append("count(*) OVER () AS _n")
@@ -502,16 +525,34 @@ class _Compiler:
                 f"{self.order_by()} LIMIT {MAX_OUT}")
 
 
-def compile_recipe(recipe, tables: dict[str, Table], ext: str) -> Plan:
+def compile_recipe(recipe, tables: dict[str, Table], ext: str, shape: bool = False) -> Plan:
     """The recipe as one SELECT with bound parameters. ``tables`` holds every
-    id ``table_ids(recipe)`` returned. Raises RecipeError."""
+    id ``table_ids(recipe)`` returned. Raises RecipeError.
+
+    ``shape``: return each row's outline as well as its point, when the rows
+    still carry their own geometry (no ``group`` before). After a group the
+    plan says why not (``shape_fallback``) and points are returned."""
     steps = _steps(recipe)
     c = _Compiler(tables, ext)
     for i, st in enumerate(steps, 1):
         getattr(c, st["op"])(st, i)
     if not c.fields:
         raise RecipeError("לתוצאה אין שדות")
-    return Plan(c.finish(), c.params, list(c.fields.values()), c.geo, c.credits)
+    with_shape = shape and c.geo == "geom"
+    fallback = None
+    if shape and not with_shape:
+        fallback = "grouped" if c.geo == "point" else "no_geometry"
+    return Plan(c.finish(with_shape), c.params, list(c.fields.values()), c.geo, c.credits,
+                shape=with_shape, shape_fallback=fallback, spatial_join=c.spatial_join)
+
+
+def geometry_mode(v) -> bool:
+    """The request's ``geometry`` field: True for "shape"; "point" or absent is False."""
+    if v is None or v == "point":
+        return False
+    if v == "shape":
+        return True
+    raise RecipeError('geometry הוא "point" (ברירת מחדל) או "shape"')
 
 
 # ── values ───────────────────────────────────────────────────────────────────
@@ -571,18 +612,130 @@ def answer(plan: Plan, records: list) -> dict:
     cols = [{"id": f.id, "type": f.type, "label": f.label} for f in plan.fields]
     rows, feats = [], []
     total = int(records[0]["_n"]) if records else 0
+    shapes: dict[int, dict] = {}
     for k, r in enumerate(records):
         row = {f.id: out_value(r[f.col]) for f in plan.fields}
         rows.append(row)
         if plan.geo and r["lng"] is not None and r["lat"] is not None:
+            if plan.shape:
+                o = outline(r["shape"])
+                if o is not None:
+                    shapes[len(feats)] = o
             feats.append({"type": "Feature",
                           "geometry": {"type": "Point",
                                        "coordinates": [round(float(r["lng"]), 5),
                                                        round(float(r["lat"]), 5)]},
                           "properties": {**row, "_i": k}})
-    geo = {"type": "FeatureCollection", "features": feats} if plan.geo else None
-    return {"columns": cols, "rows": rows, "geo": geo, "credits": plan.credits,
-            "n": total, "truncated": total > len(rows)}
+    out = {"columns": cols, "rows": rows,
+           "geo": {"type": "FeatureCollection", "features": feats} if plan.geo else None,
+           "credits": plan.credits, "n": total, "truncated": total > len(rows)}
+    fallback = plan.shape_fallback
+    if plan.shape and records:
+        if not shapes:
+            fallback = "not_polygon"
+        elif sum(len(json.dumps(g, separators=(",", ":"))) for g in shapes.values()) \
+                > SHAPE_MAX_BYTES:
+            fallback = "too_large"
+        else:
+            for j, g in shapes.items():
+                feats[j]["geometry"] = g
+    if fallback:
+        out["geometry_fallback"] = fallback
+    return out
+
+
+# ── outlines ("geometry": "shape") ───────────────────────────────────────────
+
+def _dp(pts: list, tol: float) -> list:
+    """Douglas-Peucker on an open polyline (first and last points kept)."""
+    if len(pts) < 3:
+        return list(pts)
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    t2 = tol * tol
+    while stack:
+        a, b = stack.pop()
+        ax, ay = pts[a]
+        bx, by = pts[b]
+        dx, dy = bx - ax, by - ay
+        L = dx * dx + dy * dy
+        best, at = -1.0, -1
+        for i in range(a + 1, b):
+            px, py = pts[i]
+            if L == 0:
+                d = (px - ax) ** 2 + (py - ay) ** 2
+            else:
+                t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L))
+                d = (px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2
+            if d > best:
+                best, at = d, i
+        if at > 0 and best > t2:
+            keep[at] = True
+            stack += [(a, at), (at, b)]
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def _ring(ring: list) -> list | None:
+    """A closed ring of at most SHAPE_RING_POINTS vertices, coordinates at
+    SHAPE_DIGITS decimals, without repeated points; None when it collapses."""
+    pts = []
+    for p in ring:
+        q = [round(float(p[0]), SHAPE_DIGITS), round(float(p[1]), SHAPE_DIGITS)]
+        if not pts or q != pts[-1]:
+            pts.append(q)
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts.pop()
+    if len(pts) < 3:
+        return None
+    if len(pts) + 1 > SHAPE_RING_POINTS:
+        # split the ring at its farthest point so neither half is degenerate,
+        # then widen the tolerance until it fits
+        far = max(range(len(pts)), key=lambda i: (pts[i][0] - pts[0][0]) ** 2
+                  + (pts[i][1] - pts[0][1]) ** 2)
+        tol = SHAPE_TOLERANCE
+        while True:
+            a = _dp(pts[:far + 1], tol)
+            b = _dp(pts[far:] + [pts[0]], tol)
+            out = a + b[1:-1]
+            if len(out) + 1 <= SHAPE_RING_POINTS:
+                break
+            tol *= 1.5
+        pts = out
+    if len(pts) < 3:
+        return None
+    return pts + [pts[0]]
+
+
+def _polygon(rings: list) -> list | None:
+    if not rings:
+        return None
+    outer = _ring(rings[0])
+    if outer is None:
+        return None
+    return [outer] + [h for h in (_ring(r) for r in rings[1:]) if h is not None]
+
+
+def outline(gj) -> dict | None:
+    """The database's simplified outline (GeoJSON text) as a Polygon or
+    MultiPolygon, holes kept, rings capped; None for anything else."""
+    if not gj:
+        return None
+    try:
+        g = json.loads(gj) if isinstance(gj, str) else gj
+        if g.get("type") == "Polygon":
+            p = _polygon(g.get("coordinates") or [])
+            return {"type": "Polygon", "coordinates": p} if p else None
+        if g.get("type") == "MultiPolygon":
+            ps = [p for p in (_polygon(x) for x in g.get("coordinates") or []) if p]
+            if not ps:
+                return None
+            if len(ps) == 1:
+                return {"type": "Polygon", "coordinates": ps[0]}
+            return {"type": "MultiPolygon", "coordinates": ps}
+    except (ValueError, TypeError, AttributeError, IndexError):
+        return None
+    return None
 
 
 # ── real column kinds (geo-info) ─────────────────────────────────────────────

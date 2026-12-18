@@ -338,8 +338,11 @@ def _row(rec: dict, base: str, *, columns: bool, matched: list[str]) -> dict:
     if matched:
         out["matched_columns"] = matched
     if columns:
-        out["columns"] = [{"name": c["name"], "type": c.get("type"), "alias": c.get("alias")}
+        out["columns"] = [{"name": c["name"], "type": c.get("type"), "alias": c.get("alias"),
+                           **({"derived": True} if c.get("derived") else {})}
                           for c in (rec.get("columns") or [])]
+    if rec.get("current_table"):
+        out["current_table"] = rec["current_table"]
     return out
 
 

@@ -401,3 +401,65 @@ def test_the_nightly_job_runs_with_a_budget():
     from app.worker import scheduler
     src = inspect.getsource(scheduler)
     assert "max_seconds=geo_names.NIGHTLY_BUDGET_S" in src
+
+
+# ── the read-only role refused on the index (production, 2026-12-18) ─────────
+
+class _RefusingConn:
+    """Refuses SELECT until the grant has run, like Postgres without the GRANT."""
+    def __init__(self, state):
+        self.state = state
+
+    async def fetch(self, sql, *a):
+        if not self.state["granted"]:
+            raise Exception("permission denied for table over_geo_name_layers")
+        return [{"lid": 1, "table_id": "t1", "title": "T", "cols": [], "captions": []}]
+
+
+def _meta_setup(monkeypatch, grant_ok=True):
+    import asyncio  # noqa: F401
+    state = {"granted": False, "grants": 0}
+
+    async def pool():
+        return _Pool(_RefusingConn(state))
+
+    async def grant():
+        state["grants"] += 1
+        state["granted"] = grant_ok
+        return grant_ok
+
+    monkeypatch.setattr(g.append_store, "get_readonly_pool", pool)
+    monkeypatch.setattr(gn, "grant_readonly", grant)
+    monkeypatch.setattr(g, "_meta_cache",
+                        {"t": 0.0, "by_lid": None, "by_table": None, "grant_t": float("-inf")})
+    return state
+
+
+def test_search_meta_regrants_when_the_readonly_role_is_refused(monkeypatch):
+    import asyncio
+    state = _meta_setup(monkeypatch)
+    by_lid, by_table = asyncio.run(g._search_meta())
+    assert by_table == {"t1": 1} and state["grants"] == 1
+
+
+def test_search_meta_regrants_at_most_once_per_window(monkeypatch):
+    import asyncio
+    state = _meta_setup(monkeypatch, grant_ok=False)
+    for _ in range(3):
+        with pytest.raises(Exception, match="permission denied"):
+            asyncio.run(g._search_meta())
+    assert state["grants"] == 1
+
+
+def test_grant_failure_is_logged_as_a_warning(monkeypatch, caplog):
+    import asyncio
+    import logging
+
+    class _C:
+        async def execute(self, sql):
+            raise Exception("boom")
+
+    monkeypatch.setattr("app.services.index_mirror._readonly_role", lambda: "ro_role")
+    with caplog.at_level(logging.WARNING, logger="app.services.geo_names"):
+        assert asyncio.run(gn._grant(_C())) is False
+    assert "GRANT SELECT" in caplog.text and "boom" in caplog.text

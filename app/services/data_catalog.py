@@ -151,6 +151,20 @@ def _tables_of(ds: TrackedDataset, mappings: dict) -> list[dict]:
     return append_store.tables_from_mappings(ds, mappings)
 
 
+def _current(tbl: str, columns: list[dict]) -> dict:
+    """``current_table`` and the column list with the view's derived columns
+    (app/services/current_views.py) when the table has a current view, else
+    nothing. Derived columns are flagged ``derived``: they exist in the view
+    only, not in the table that keeps every state."""
+    if tbl not in current_views.known_views():
+        return {}
+    names = [c.get("name") for c in columns]
+    extra = [{"name": name, "type": "text", "alias": caption, "derived": True}
+             for name, _expr, caption in current_views.derived(names)]
+    return {"current_table": current_views.view_ref(tbl),
+            **({"columns": columns + extra} if extra else {})}
+
+
 def _ds_record(ds: TrackedDataset, tbl: str, resource_name: str | None,
                version_id, est_rows: int | None, columns: list[dict]) -> dict:
     """One catalog row for a dataset table (public schema)."""
@@ -176,8 +190,7 @@ def _ds_record(ds: TrackedDataset, tbl: str, resource_name: str | None,
         "est_rows": est_rows,
         # The same rows as they stand now, without superseded states
         # (app/services/current_views.py). Absent when the view isn't built.
-        **({"current_table": current_views.view_ref(tbl)}
-           if tbl in current_views.known_views() else {}),
+        **_current(tbl, columns),
     }
 
 
@@ -498,6 +511,7 @@ async def _odata_records() -> list[dict]:
             "tags": [],
             "columns": columns,
             "est_rows": m.get("rows"),
+            **_current(m["table"], columns),
         })
     return recs
 
@@ -508,7 +522,10 @@ async def _index_records(db: AsyncSession, datasets: list[TrackedDataset]) -> li
 
     These are the tables that let /data search INSIDE a collection: a GovMap
     layer's feature attributes, an FOI dataset's item + file index. One table per
-    dataset, holding its LATEST version only (history stays in R2)."""
+    dataset. A table that is synced by append keeps every state it has seen,
+    with ``_last_seen`` set on rows the latest version no longer has
+    (index_mirror._append); ``current_table`` names the view of the rows in
+    force now, and readers that count should read that."""
     from app.services import index_mirror
     try:
         mirrored = await index_mirror.list_tables()
@@ -550,6 +567,7 @@ async def _index_records(db: AsyncSession, datasets: list[TrackedDataset]) -> li
             "field_flags": ds.field_flags or {},
             "columns": columns,
             "est_rows": m.get("rows"),
+            **_current(m["table"], columns),
         })
     return recs
 
@@ -651,7 +669,8 @@ async def schema_text_all(db: AsyncSession, *, schema: str | None = None) -> str
         lines.append("")
         lines.append(f"-- ═══ {sch} — {label} ({len(recs)} טבלאות) ═══")
         for rec in recs:
-            cols = rec.get("columns") or []
+            # Derived columns exist in current.<table> only, not in the table.
+            cols = [c for c in rec.get("columns") or [] if not c.get("derived")]
             if not cols:
                 continue
             # A GovMap layer's columns are machine names; its Hebrew caption
@@ -667,6 +686,10 @@ async def schema_text_all(db: AsyncSession, *, schema: str | None = None) -> str
             title = (rec.get("title") or "").strip().replace("\n", " ")
             comment = f"  -- {title}" if title else ""
             lines.append(f"CREATE TABLE {ref} ({body});{comment}")
+            if rec.get("current_table"):
+                extra = [c["name"] for c in rec.get("columns") or [] if c.get("derived")]
+                more = f" + {', '.join(extra)}" if extra else ""
+                lines.append(f"--   השורות שבתוקף עכשיו: {rec['current_table']}{more}")
     return "\n".join(lines).rstrip() + "\n"
 
 

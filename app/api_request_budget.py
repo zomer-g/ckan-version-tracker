@@ -19,7 +19,7 @@ In the hour measured, 759 of 796 addresses made 20 calls or fewer, and every
 address that crossed 600 was a script that loaded no page at all.
 
 Map rendering routes — vector tiles, a layer's geo-info, the layer list and
-licences — are counted in a SEPARATE, larger budget per caller
+licences, the building-floors and price-map GeoJSON tiles — are counted in a SEPARATE, larger budget per caller
 (``MAP_PER_MINUTE`` / ``MAP_PER_HOUR`` / ``MAP_PER_DAY``). A map in a visitor's
 browser (omap.org.il and others) cannot carry a secret key, and one pan or zoom
 fetches dozens of tiles: on 2026-12-17 one address with a browser on omap hit
@@ -56,9 +56,15 @@ MAP_PER_HOUR = 10_000
 MAP_PER_DAY = 50_000
 
 # /api/tables/{t}/tiles/{z}/{x}/{y}.mvt, /api/tables/{t}/geo-info,
-# /api/tables/geo/layers, /api/tables/geo/licences
+# /api/tables/geo/layers, /api/tables/geo/licences — and the two GeoJSON tile
+# layers a map loads on every pan: /api/buildings/floors/{z}/{x}/{y}.geojson and
+# /api/deals/price-map/{level}/{z}/{x}/{y}.geojson. Those two were left on the
+# general budget until 2026-12-18; browsing omap at zoom 15 could spend an
+# address's 600/hour on them alone. Each keeps its own per-minute limit.
 _MAP_ROUTE = re.compile(
-    r"^/api/tables/(?:[^/]+/tiles/\d+/\d+/\d+\.mvt|[^/]+/geo-info|geo/layers|geo/licences)$")
+    r"^/api/(?:tables/(?:[^/]+/tiles/\d+/\d+/\d+\.mvt|[^/]+/geo-info|geo/layers|geo/licences)"
+    r"|buildings/floors/\d+/\d+/\d+\.geojson"
+    r"|deals/price-map/[a-z]+/\d+/\d+/\d+\.geojson)$")
 
 _EXEMPT_PREFIXES = ("/api/worker/", "/api/auth/", "/api/health",
                     # Looker Studio: its own shared, keyed bucket (api_budget_middleware).
