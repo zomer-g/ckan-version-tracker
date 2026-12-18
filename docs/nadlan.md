@@ -574,6 +574,30 @@ The four dedicated endpoints remain and return exactly the same envelope. The
 field selection also skips the *reads* it did not ask for, so `fields=identity`
 costs neither the statistical-area PIP nor the deals lookup.
 
+### The registers of one parcel (`/api/nadlan/parcel/{g}/{h}/registers`)
+
+The גוש/חלקה registers that name the parcel, by number, never by location:
+`{parcel_key, data: [{id, title, dataset_id, hits, hits_parcel, hits_gush,
+has_geometry, built_at}], processed}`. `?rows=1..5` adds each one's first rows.
+
+- **Budget: one second.** Two index reads: the parcel in `over_re_parcels`, and
+  its gush's rows in `over_re_register_links`. They run through a gate of their own
+  (`registers`, 4 at a time, 16 waiting) with an 800 ms statement timeout, never
+  through nadlan's shared gate, where they used to queue behind `/layers`' spatial
+  probes. There is no readiness probe and no spatial probe. `has_geometry` is read
+  once per catalogue refresh, from `pg_attribute`. Past one second the answer is
+  **503 with `Retry-After`**. Retry it; don't fall back to `/layers`. With
+  `?rows=`, the first rows are read from the source tables, outside the budget.
+- **No maps of blocks.** A table with a גוש and a geometry but no חלקה ("גושים shape",
+  "שכבת גושים", "תת\"ג", "מפתחות גושים") is a map of blocks. Its one row per block
+  would show up on every parcel of the block. The build marks it `block_layer` and
+  links nothing (on 2026-12-18 all 15 such tables had 0 links). The answer also drops
+  a register with `hits_parcel = 0` whose tables are all such maps, in case links
+  predate the rule.
+- The block maps that omap.org.il saw on parcels came from `/layers`, its fallback
+  when `/registers` was slow. `/layers` probes GovMap's layers in space, and a map of
+  blocks intersects every parcel of its block.
+
 ### The parcel card (`/api/nadlan/card`)
 
 `GET /api/nadlan/card?lat=&lon=` (or `?gush=&helka=[&suffix=]`) answers a map

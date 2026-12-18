@@ -241,6 +241,108 @@ def test_answer_rounds_and_draws_points():
     assert out["columns"][1] == {"id": "count", "type": "number", "label": "מספר"}
 
 
+# ── outlines ("geometry": "shape") ───────────────────────────────────────────
+
+SQUARE = [[35.0, 32.0], [35.01, 32.0], [35.01, 32.01], [35.0, 32.01], [35.0, 32.0]]
+HOLE = [[35.002, 32.002], [35.004, 32.002], [35.004, 32.004], [35.002, 32.002]]
+
+
+def test_shape_is_simplified_in_the_database_only_for_rows_with_their_own_geometry():
+    plain = compile_([SRC])
+    assert not plain.shape and "ST_AsGeoJSON" not in plain.sql and plain.shape_fallback is None
+    plan = E.compile_recipe({"steps": [SRC]}, TABLES, EXT, shape=True)
+    assert plan.shape and plan.shape_fallback is None
+    assert '"postgis".ST_SimplifyPreserveTopology(g, 0.0002::float8)' in plan.sql
+    assert '"postgis".ST_AsGeoJSON(' in plan.sql and ", 5) END AS shape" in plan.sql
+    assert '"postgis".ST_Dimension(g) = 2' in plan.sql          # polygons only
+    # a join keeps the rows' geometry; a group does not
+    joined = E.compile_recipe({"steps": [SRC, {"op": "join_within", "from": "govmap_2_areas",
+                                               "fields": ["name"]}]}, TABLES, EXT, shape=True)
+    assert joined.shape
+    grouped = E.compile_recipe({"steps": [SRC, {"op": "group", "by": ["type"]}]},
+                               TABLES, EXT, shape=True)
+    assert not grouped.shape and grouped.shape_fallback == "grouped"
+    assert "ST_AsGeoJSON" not in grouped.sql
+
+
+@pytest.mark.parametrize("v,ok", [(None, False), ("point", False), ("shape", True)])
+def test_geometry_mode(v, ok):
+    assert E.geometry_mode(v) is ok
+
+
+@pytest.mark.parametrize("v", ["polygon", "SHAPE", 1, True, ["shape"]])
+def test_an_unknown_geometry_mode_is_refused(v):
+    with pytest.raises(E.RecipeError):
+        E.geometry_mode(v)
+
+
+def test_outline_keeps_holes_rounds_to_5_decimals_and_drops_repeats():
+    g = E.outline(json.dumps({"type": "Polygon", "coordinates": [
+        [[35.0000001, 32.0], [35.0000002, 32.0], [35.01, 32.0], [35.01, 32.01],
+         [35.0, 32.01], [35.0, 32.0]], HOLE]}))
+    assert g["type"] == "Polygon" and len(g["coordinates"]) == 2      # the hole stays
+    outer = g["coordinates"][0]
+    assert outer[0] == outer[-1] == [35.0, 32.0] and len(outer) == 5  # repeat dropped
+    assert E.outline('{"type": "Point", "coordinates": [1, 2]}') is None
+    assert E.outline("not json") is None and E.outline(None) is None
+    # a sliver that rounds to nothing is dropped; a one-part multipolygon is a polygon
+    m = E.outline(json.dumps({"type": "MultiPolygon", "coordinates": [
+        [SQUARE], [[[35.1, 32.1], [35.100001, 32.1], [35.1, 32.100001], [35.1, 32.1]]]]}))
+    assert m == {"type": "Polygon", "coordinates": [SQUARE]}
+
+
+def test_outline_caps_every_ring_at_300_vertices():
+    import math as m
+    ring = [[35 + 0.05 * m.cos(2 * m.pi * i / 5000), 32 + 0.05 * m.sin(2 * m.pi * i / 5000)]
+            for i in range(5000)]
+    ring.append(ring[0])
+    hole = [[35 + 0.01 * m.cos(2 * m.pi * i / 2000), 32 + 0.01 * m.sin(2 * m.pi * i / 2000)]
+            for i in range(2000)] + [[35.01, 32.0]]
+    g = E.outline({"type": "Polygon", "coordinates": [ring, hole]})
+    for r in g["coordinates"]:
+        assert 4 <= len(r) <= E.SHAPE_RING_POINTS and r[0] == r[-1]
+        assert all(len(str(c).split(".")[-1]) <= 5 for p in r for c in p)
+    # still the same circle: every kept vertex lies on it
+    for x, y in g["coordinates"][0]:
+        assert abs(m.hypot(x - 35, y - 32) - 0.05) < 1e-4
+
+
+def _shape_records(plan, shapes):
+    ids = [f.col for f in plan.fields]
+    return [{**{c: k for c in ids}, "lng": 35.0, "lat": 32.0, "_n": len(shapes),
+             "shape": None if s is None else json.dumps(s)} for k, s in enumerate(shapes)]
+
+
+def test_answer_draws_outlines_and_falls_back_to_points():
+    plan = E.compile_recipe({"steps": [SRC]}, TABLES, EXT, shape=True)
+    poly = {"type": "Polygon", "coordinates": [SQUARE, HOLE]}
+    out = E.answer(plan, _shape_records(plan, [poly, None]))
+    gs = [f["geometry"] for f in out["geo"]["features"]]
+    assert gs[0] == poly and gs[1]["type"] == "Point"     # a row with no area keeps its point
+    assert "geometry_fallback" not in out
+    # a point layer: points, and the reason
+    out = E.answer(plan, _shape_records(plan, [None, None]))
+    assert out["geometry_fallback"] == "not_polygon"
+    assert {f["geometry"]["type"] for f in out["geo"]["features"]} == {"Point"}
+    # no rows: nothing to say
+    assert "geometry_fallback" not in E.answer(plan, [])
+    # after a group: points, and the reason
+    grouped = E.compile_recipe({"steps": [SRC, {"op": "group", "by": ["type"]}]},
+                               TABLES, EXT, shape=True)
+    assert E.answer(grouped, [])["geometry_fallback"] == "grouped"
+
+
+def test_too_many_outline_bytes_fall_back_to_points(monkeypatch):
+    plan = E.compile_recipe({"steps": [SRC]}, TABLES, EXT, shape=True)
+    poly = {"type": "Polygon", "coordinates": [SQUARE]}
+    monkeypatch.setattr(E, "SHAPE_MAX_BYTES", 150)
+    out = E.answer(plan, _shape_records(plan, [poly, poly]))
+    assert out["geometry_fallback"] == "too_large"
+    assert {f["geometry"]["type"] for f in out["geo"]["features"]} == {"Point"}
+    monkeypatch.setattr(E, "SHAPE_MAX_BYTES", 10_000)
+    assert "geometry_fallback" not in E.answer(plan, _shape_records(plan, [poly, poly]))
+
+
 # ── column kinds (geo-info) ──────────────────────────────────────────────────
 
 def test_column_kinds():
@@ -316,7 +418,10 @@ def route(monkeypatch):
     async def execute(plan):
         calls.append(plan)
         cols = [f.col for f in plan.fields]
-        return [{**{c: 1 for c in cols}, "lng": 35.0, "lat": 32.0, "_n": 1}]
+        rec = {**{c: 1 for c in cols}, "lng": 35.0, "lat": 32.0, "_n": 1}
+        if plan.shape:
+            rec["shape"] = json.dumps({"type": "Polygon", "coordinates": [SQUARE]})
+        return [rec]
 
     async def release(db):
         return None
@@ -385,6 +490,26 @@ def test_the_same_recipe_is_answered_from_the_cache(route):
     b = c.post("/api/analysis/run", json=json.loads(json.dumps(BODY)), headers=h).json()
     assert (a["cache"], b["cache"]) == ("miss", "hit") and len(calls) == 1
     assert a["rows"] == b["rows"]
+
+
+def test_geometry_shape_over_the_route(route):
+    s, c, calls = route
+    h = {"X-API-Key": s.add(("analysis",))}
+    ops = c.get("/api/analysis/ops", headers=h).json()
+    assert "geometry:shape" in ops["options"]
+    assert ops["limits"]["shape_ring_points"] == 300 and ops["limits"]["shape_bytes"] == 1_500_000
+    r = c.post("/api/analysis/run", json={"steps": [SRC], "geometry": "shape"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["geo"]["features"][0]["geometry"] == {"type": "Polygon",
+                                                          "coordinates": [SQUARE]}
+    assert calls[-1].shape
+    # the same steps as points are another answer, not the cached outline
+    r = c.post("/api/analysis/run", json={"steps": [SRC]}, headers=h)
+    assert r.json()["cache"] == "miss" and r.json()["geo"]["features"][0]["geometry"]["type"] == "Point"
+    r = c.post("/api/analysis/run", json={**BODY, "geometry": "shape"}, headers=h)
+    assert r.json()["geometry_fallback"] == "grouped"
+    r = c.post("/api/analysis/run", json={"steps": [SRC], "geometry": "outline"}, headers=h)
+    assert r.status_code == 422 and r.json()["error"] == "bad_recipe"
 
 
 def test_timeout_is_504_and_a_full_queue_503(route, monkeypatch):
@@ -483,3 +608,38 @@ def test_a_small_spatial_join_runs_on_postgis():
         {"name": "צפון", "n": 2, "cap": 50, "pop": 2000, "per_1000": 1},
     ]
     assert out["n"] == 2 and len(out["geo"]["features"]) == 2
+
+
+@pytest.mark.skipif(not DSN, reason="OVER_TEST_PG_DSN not set")
+def test_outlines_run_on_postgis():
+    import asyncpg
+
+    async def go():
+        conn = await asyncpg.connect(DSN)
+        try:
+            ext = await conn.fetchval("SELECT extnamespace::regnamespace::text FROM pg_extension "
+                                      "WHERE extname = 'postgis'")
+            if ext is None:
+                pytest.skip("no PostGIS")
+            q = '"' + ext.strip('"') + '"'
+            await conn.execute(f"""
+                CREATE TEMP TABLE parcels (name text, geom geometry);
+                INSERT INTO parcels VALUES
+                  ('א', {q}.ST_GeomFromText('POLYGON((35 32,35.01 32,35.01 32.01,35.00001 32.005,
+                         35 32.01,35 32),(35.002 32.002,35.004 32.002,35.004 32.004,35.002 32.002))',
+                         4326)),
+                  ('ב', {q}.ST_SetSRID({q}.ST_MakePoint(35.5, 32.5), 4326));
+            """)
+            tables = {"parcels": E.Table("parcels", "parcels", {"name": ("text", "שם")})}
+            plan = E.compile_recipe({"steps": [{"op": "source", "from": "parcels"},
+                                               {"op": "sort", "by": "name", "dir": "asc"}]},
+                                    tables, q, shape=True)
+            return E.answer(plan, await conn.fetch(plan.sql, *plan.params))
+        finally:
+            await conn.close()
+
+    out = asyncio.run(go())
+    a, b = (f["geometry"] for f in out["geo"]["features"])
+    assert a["type"] == "Polygon" and len(a["coordinates"]) == 2      # the hole kept
+    assert [35.00001, 32.005] not in a["coordinates"][0]              # under 20 m: simplified away
+    assert b["type"] == "Point"

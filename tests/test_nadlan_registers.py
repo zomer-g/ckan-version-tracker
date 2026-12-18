@@ -243,27 +243,32 @@ def test_parcel_registers_splits_counts_and_keeps_only_hits(monkeypatch):
          "row_hash_col": "_row_hash", "gush_col": "Data.Block", "helka_col": "Data.Plot",
          "helka_to_col": None, "combined_col": None, "links": 783,
          "built_at": dt.datetime(2026, 12, 13, 2, 53, tzinfo=dt.timezone.utc)}
+    # a block register with a map: rows that name the gush, and a חלקה column
     t2 = {**t, "dataset_id": "aa29e909-0000-0000-0000-000000000000",
-          "tbl": "public.append_subgushallshape_aa29e909", "title": "גושים"}
+          "tbl": "idx.green_buildings_aa29e909", "title": "מבנים ירוקים",
+          "gush_col": "gush", "helka_col": "helka", "has_geometry": True}
+    # a map of blocks (גושים shape): a גוש, a geometry, no חלקה
+    t3 = {**t, "dataset_id": "bb29e909-0000-0000-0000-000000000000",
+          "tbl": "public.append_subgushallshape_bb29e909", "title": "גושים shape",
+          "gush_col": "GUSH_NUM", "helka_col": None, "has_geometry": True}
 
     async def linked():
-        return [t, t2]
+        return [t, t2, t3]
 
     async def fetch(sql, *a):
         assert "FILTER (WHERE helka IS NOT NULL)" in sql
         return [{"dataset_id": t2["dataset_id"], "n": 2, "np": 0},
+                {"dataset_id": t3["dataset_id"], "n": 1, "np": 0},
                 {"dataset_id": t["dataset_id"], "n": 1, "np": 1}]
 
-    async def cols(schema):
-        return {"tabu_search_verdict_2c31ede5_9628311a": ["Data.Block", "_row_hash"],
-                "append_subgushallshape_aa29e909": ["GUSH_NUM", "geom"]}
+    async def no_shared_gate(*a):
+        raise AssertionError("/registers never reads through nadlan's shared gate")
 
-    from app.services import nadlan_layers
     monkeypatch.setattr(nr, "_linked_tables", linked)
-    monkeypatch.setattr(nadlan_query, "_fetch", fetch)
-    monkeypatch.setattr(nadlan_layers, "_schema_cols", cols)
+    monkeypatch.setattr(nr, "_fetch", fetch)
+    monkeypatch.setattr(nadlan_query, "_fetch", no_shared_gate)
     out = asyncio.run(nr.parcel_registers(6638, 372))
-    assert [x["id"] for x in out] == ["reg_9628311a", "reg_aa29e909"]
+    assert [x["id"] for x in out] == ["reg_9628311a", "reg_aa29e909"]   # no block map
     a, b = out
     assert (a["hits"], a["hits_parcel"], a["hits_gush"], a["has_geometry"]) == (1, 1, 0, False)
     assert (b["hits"], b["hits_parcel"], b["hits_gush"], b["has_geometry"]) == (2, 0, 2, True)
@@ -286,3 +291,63 @@ def test_bookkeeping_columns_come_from_the_database_not_the_catalog():
         "status": "ok", "gush_col": "gush", "helka_col": "helka", "helka_to_col": None,
         "combined_col": None, "row_hash_col": None}}
     assert nr.needs_build(c, known) is True
+
+
+def test_registers_read_through_their_own_gate_with_a_short_timeout(monkeypatch):
+    """They used to queue behind /layers' spatial probes in nadlan's gate."""
+    from app.services import append_store, nadlan_query
+    seen = []
+
+    async def gated(gate, sql, args, timeout_ms, search_path=None):
+        seen.append((gate, timeout_ms))
+        if "pg_attribute" in sql:
+            return [{"tbl": "idx.a"}]
+        if "over_re_register_tables" in sql:
+            return [{"dataset_id": "d1", "tbl": "idx.a", "title": "א", "helka_col": "h"},
+                    {"dataset_id": "d2", "tbl": "public.b", "title": "ב", "helka_col": "h"}]
+        return [{"gush": 6106, "parcel": 7, "parcel_key": "6106-0-7"}]
+
+    monkeypatch.setattr(append_store, "gated_fetch", gated)
+    monkeypatch.setattr(nr, "_cache", None)
+    rows = asyncio.run(nr._linked_tables())
+    assert [r["has_geometry"] for r in rows] == [True, False]        # one catalogue read
+    assert asyncio.run(nr.parcel_row(6106, 7, None))["parcel_key"] == "6106-0-7"
+    assert {g for g, _ in seen} == {nr._gate} and nr._gate is not nadlan_query._gate
+    assert all(ms <= 1000 for _, ms in seen)
+
+
+def test_the_route_answers_within_its_budget(monkeypatch):
+    from fastapi import HTTPException  # noqa: F401
+    from app.api import nadlan as api
+    from app.services.append_store import PublicReadBusy
+
+    async def slow(*a, **k):
+        await asyncio.sleep(5)
+
+    async def never_ready():
+        raise AssertionError("no readiness probe on /registers")
+
+    monkeypatch.setattr(nr, "parcel_row", slow)
+    monkeypatch.setattr(nr, "BUDGET_S", 0.05)
+    monkeypatch.setattr(api, "_require_ready", never_ready)
+    monkeypatch.setattr(api.limiter, "enabled", False)
+    import pytest
+    with pytest.raises(PublicReadBusy):
+        asyncio.run(api.nadlan_parcel_registers(None, gush=6106, helka=7, suffix=None, rows=0))
+
+
+def test_the_route_finds_the_parcel_and_its_registers(monkeypatch):
+    from app.api import nadlan as api
+
+    async def parcel(g, h, s):
+        return {"gush": g, "parcel": h, "parcel_key": f"{g}-0-{h}"}
+
+    async def regs(g, h, rows=0):
+        return [{"id": "reg_x", "hits_parcel": 1}]
+
+    monkeypatch.setattr(nr, "parcel_row", parcel)
+    monkeypatch.setattr(nr, "parcel_registers", regs)
+    monkeypatch.setattr(api.limiter, "enabled", False)
+    out = asyncio.run(api.nadlan_parcel_registers(None, gush=6106, helka=7, suffix=None, rows=0))
+    assert out == {"parcel_key": "6106-0-7", "data": [{"id": "reg_x", "hits_parcel": 1}],
+                   "processed": True}

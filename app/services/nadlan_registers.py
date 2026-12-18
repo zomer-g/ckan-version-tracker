@@ -581,6 +581,22 @@ async def state() -> list[dict]:
 
 
 # ── reading ──
+# /registers reads through a gate of its own, with a short statement timeout:
+# its reads are index lookups (the parcel, the links of one gush), and they
+# used to queue behind /layers' spatial probes in nadlan's shared gate -- so
+# under load /registers waited or answered 503, and omap.org.il fell back to
+# /layers (4-33 s), which lists GovMap's block maps on every parcel.
+_gate = append_store.ReadGate("registers", 4, 16)
+_TIMEOUT_MS = 800
+#: the whole answer, cold caches included; past it the route answers 503
+BUDGET_S = 1.0
+
+
+async def _fetch(sql: str, *args) -> list[dict]:
+    return await append_store.gated_fetch(_gate, sql, args, _TIMEOUT_MS,
+                                          search_path="public")
+
+
 _CACHE_TTL = 600.0
 _cache: tuple[float, list[dict]] | None = None
 _cache_lock = asyncio.Lock()
@@ -603,15 +619,29 @@ async def _linked_tables() -> list[dict]:
     async with _cache_lock:
         if _cache and time.monotonic() - _cache[0] < _CACHE_TTL:
             return _cache[1]
-        from app.services import nadlan_query
         try:
-            rows = await nadlan_query._fetch(
+            rows = await _fetch(
                 f"SELECT dataset_id, tbl, title, row_hash_col, gush_col, helka_col, "
                 f"helka_to_col, combined_col, links, built_at FROM public.{_qi(TABLES_TABLE)} "
                 f"WHERE status = 'ok' AND links > 0 ORDER BY title, tbl")
         except Exception as e:  # noqa: BLE001 — not built on this deployment yet
             logger.info("registers: state unavailable: %s", e)
             rows = []
+        if rows:
+            # Which of them carry a geometry: one catalogue read, here, rather
+            # than an information_schema read per schema inside a request.
+            try:
+                geo = {r["tbl"] for r in await _fetch(
+                    "SELECT n.nspname || '.' || c.relname AS tbl FROM pg_catalog.pg_class c "
+                    "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                    "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid "
+                    "WHERE a.attname IN ('geom', 'geometry_wkt') AND NOT a.attisdropped "
+                    "AND n.nspname || '.' || c.relname = ANY($1::text[])",
+                    sorted({r["tbl"] for r in rows}))}
+            except Exception as e:  # noqa: BLE001 — a nicety, never the answer
+                logger.warning("registers: geometry columns unavailable: %s", e)
+                geo = set()
+            rows = [{**r, "has_geometry": r["tbl"] in geo} for r in rows]
         _cache = (time.monotonic(), rows)
         return rows
 
@@ -771,16 +801,28 @@ async def register_cube(c: dict, parcel: dict, limit: int = MAX_FEATURES) -> dic
 
 
 # ── the fast path: registers alone, for a parcel card ──
-async def _has_geometry(tables: list[dict]) -> bool:
+def _has_geometry(tables: list[dict]) -> bool:
     """Whether any of a dataset's linked tables carries a geometry (so the
-    dataset is also a map layer on OVER)."""
-    from app.services import nadlan_layers
-    for t in tables:
-        schema, table = t["tbl"].split(".", 1)
-        names = (await nadlan_layers._schema_cols(schema)).get(table) or []
-        if "geom" in names or "geometry_wkt" in names:
-            return True
-    return False
+    dataset is also a map layer on OVER); read with the tables (_linked_tables)."""
+    return any(t.get("has_geometry") for t in tables)
+
+
+def _block_map(tables: list[dict]) -> bool:
+    """A map of blocks: every table a geometry with a גוש column and no חלקה.
+    planned_status keeps these out of the links (block_layer); this keeps one
+    out of the answer even if its links predate that rule."""
+    return all(t.get("has_geometry") and not t.get("helka_col") and not t.get("combined_col")
+               for t in tables)
+
+
+async def parcel_row(gush: int, helka: int, suffix: int | None) -> dict | None:
+    """The parcel's key, read through the registers' own gate (one index read)."""
+    from app.services.nadlan_index import PARCELS_TABLE
+    rows = await _fetch(
+        f"SELECT p.gush, p.parcel, p.parcel_key FROM public.{_qi(PARCELS_TABLE)} p "
+        f"WHERE p.gush = $1 AND p.parcel = $2 AND ($3::int IS NULL OR p.gush_suffix = $3) "
+        f"ORDER BY p.gush_suffix LIMIT 1", int(gush), int(helka), suffix)
+    return rows[0] if rows else None
 
 
 async def parcel_registers(gush: int, helka: int, rows: int = 0) -> list[dict]:
@@ -793,8 +835,7 @@ async def parcel_registers(gush: int, helka: int, rows: int = 0) -> list[dict]:
     tables = await _linked_tables()
     if not tables:
         return []
-    from app.services import nadlan_query
-    counts = await nadlan_query._fetch(
+    counts = await _fetch(
         f"SELECT dataset_id, count(DISTINCT row_hash)::int AS n, "
         f"count(DISTINCT row_hash) FILTER (WHERE helka IS NOT NULL)::int AS np "
         f"FROM public.{_qi(LINKS_TABLE)} WHERE {_MATCH} GROUP BY dataset_id",
@@ -807,11 +848,13 @@ async def parcel_registers(gush: int, helka: int, rows: int = 0) -> list[dict]:
         ts = by_ds.get(r["dataset_id"])
         if not ts or not r["n"]:
             continue
+        if not r["np"] and _block_map(ts):
+            continue
         built = max((t["built_at"] for t in ts if t.get("built_at")), default=None)
         out.append({"id": cube_id(r["dataset_id"]), "title": ts[0]["title"],
                     "dataset_id": r["dataset_id"], "hits": r["n"],
                     "hits_parcel": r["np"], "hits_gush": r["n"] - r["np"],
-                    "has_geometry": await _has_geometry(ts),
+                    "has_geometry": _has_geometry(ts),
                     "built_at": built.isoformat() if built else None})
     out.sort(key=lambda x: (-x["hits_parcel"], -x["hits"], x["title"]))
     if rows > 0 and out:

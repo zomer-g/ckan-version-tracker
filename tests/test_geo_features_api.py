@@ -336,3 +336,56 @@ def test_a_table_without_a_view_keeps_its_own_schema(monkeypatch):
     monkeypatch.setattr(api.append_store, "geo_features", fake)
     out = _call(LAYER, monkeypatch)
     assert seen["schema"] == "idx" and out["current"] is False
+
+
+# -- a busy pool is never a 500 ----------------------------------------------
+
+class _BusyDb:
+    """A session whose pool has no connection left (QueuePool limit reached)."""
+
+    async def get(self, *_a, **_k):
+        from sqlalchemy.exc import TimeoutError as SATimeoutError
+        raise SATimeoutError("QueuePool limit of size 5 overflow 5 reached")
+
+
+def _all_columns_call(monkeypatch, db):
+    seen = {}
+
+    async def fake_catalog(_db):
+        return [{**_REC, "dataset_id": "8b0c6a52-2f4e-4c8f-9a51-6f7c2a7e0f11"}]
+
+    async def no_release(_db):
+        pass
+
+    async def fake(table, **k):
+        seen.update(k)
+        return {"features": [], "number_returned": 0, "exceeded_transfer_limit": False}
+
+    monkeypatch.setattr(api.data_catalog, "build_catalog", fake_catalog)
+    monkeypatch.setattr(api, "release_connection", no_release)
+    monkeypatch.setattr(api.append_store, "is_configured", lambda: True)
+    monkeypatch.setattr(api.limiter, "enabled", False)
+    monkeypatch.setattr(api.append_store, "geo_features", fake)
+    return seen, asyncio.run(api.table_features(LAYER, None, db=db))
+
+
+def test_without_columns_every_column_comes_back_even_when_the_pool_is_full(monkeypatch):
+    """omap.org.il saw 500s on /features without ?columns= (2026-12-18). The
+    cause was not the columns: the optional import_warning lookup waited on a
+    full pool and raised. It is skipped now, and the features still go out."""
+    seen, out = _all_columns_call(monkeypatch, _BusyDb())
+    assert seen["columns"] == ["objectId", "name_name", "_first_seen"]
+    assert out["type"] == "FeatureCollection" and "import_warning" not in out
+
+
+def test_a_catalog_read_on_a_full_pool_is_a_503_not_a_500(monkeypatch):
+    from sqlalchemy.exc import TimeoutError as SATimeoutError
+
+    async def busy_catalog(_db):
+        raise SATimeoutError("QueuePool limit of size 5 overflow 5 reached")
+
+    monkeypatch.setattr(api.data_catalog, "build_catalog", busy_catalog)
+    monkeypatch.setattr(api.append_store, "is_configured", lambda: True)
+    monkeypatch.setattr(api.limiter, "enabled", False)
+    with pytest.raises(append_store.PublicReadBusy):
+        asyncio.run(api.table_features(LAYER, None, db=None))
