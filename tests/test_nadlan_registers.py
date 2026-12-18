@@ -151,6 +151,23 @@ def test_zero_is_no_number():
     assert ", 0)" in nr._int_sql("x")
 
 
+def test_an_eight_digit_gush_is_read_whole():
+    # סוג בעלות writes 8-digit גושי שומה (10031015). Cut to 7 digits it became
+    # 1003101; inside "10031015:5" the group pattern skipped a digit and read
+    # גוש 31015, a real-looking block. Checked on Postgres: whole, it is
+    # 10031015 and matches no parcel.
+    assert nr.MAX_DIGITS == 9
+    assert "[0-9]{1,9}" in nr._int_sql("x") and "{1,7}" not in nr._int_sql("x")
+    comb = nr.link_select_sql("public", "append_x", {"gush": None, "helka": None,
+                                                     "helka_to": None, "combined": "gh"},
+                              "row_hash", True)
+    assert "([0-9]{1,9})\\s*[:/]" in comb and "{1,7}" not in comb
+    plain = nr.link_select_sql("public", "append_x", {"gush": "גוש", "helka": "חלקה",
+                                                      "helka_to": None, "combined": None},
+                               "row_hash", True)
+    assert "{1,7}" not in plain
+
+
 def test_numbered_pairs_link_every_parcel_starting_with_the_first():
     # היתרי שריפת גזם: three numbered pairs per row
     cols = ["ישוב", "מס היתר", "גוש ראשון", "חלקה ראשונה", "גוש שני", "חלקה שניה",

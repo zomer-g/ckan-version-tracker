@@ -69,6 +69,10 @@ MAX_FEATURES = 25
 MAX_RANGE = 200
 #: חלקות read out of one list-valued cell, at most.
 MAX_LIST = 200
+#: Digits read as one number. A גוש is at most 6 today (401058); the סוג
+#: בעלות register also writes 8-digit גושי שומה, which must stay whole so they
+#: match nothing rather than a wrong block. 9 fits an int.
+MAX_DIGITS = 9
 #: A source table larger than this (by the planner's estimate) is not linked.
 #: The largest register today is סוג בעלות בטאבו (~2.9M rows, ~2.9M links); the
 #: cap is a guard against a future table that would swamp the links table.
@@ -200,8 +204,13 @@ def detect_columns(columns: list[str]) -> dict | None:
 # ── the SQL that reads them ──
 def _int_sql(expr: str) -> str:
     """The first number in a value, as an int; NULL when there is none or it
-    is 0 (the registers write "0" for "no חלקה")."""
-    return f"NULLIF(NULLIF(substring(({expr})::text from '([0-9]{{1,7}})'), '')::int, 0)"
+    is 0 (the registers write "0" for "no חלקה").
+
+    Up to ``MAX_DIGITS`` digits are read whole: an 8-digit גוש שומה
+    (10031015) stays itself and matches no parcel, instead of being cut to a
+    7-digit number that only looks like a גוש."""
+    return (f"NULLIF(NULLIF(substring(({expr})::text from "
+            f"'([0-9]{{1,{MAX_DIGITS}}})'), '')::int, 0)")
 
 
 def _numbers_sql(expr: str, max_digits: int) -> str:
@@ -235,7 +244,7 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
         # "(3634:139,142,148)", "30086/323", "(1:2),(3:4)": each group is a
         # גוש and its חלקות. Anything else ("גוש 6638 חלקה 12"): the first
         # number is the גוש and the rest are חלקות.
-        grp = r"([0-9]{1,7})\s*[:/]\s*([0-9][0-9,\s]*)"
+        grp = rf"([0-9]{{1,{MAX_DIGITS}}})\s*[:/]\s*([0-9][0-9,\s]*)"
         return f"""
             SELECT DISTINCT {rh} AS row_hash, p.g AS gush, p.h AS helka
             FROM {T} l
@@ -247,7 +256,7 @@ def link_select_sql(schema: str, table: str, cols: dict, row_hash: str | None,
                 WHERE x ~ '^[0-9]{{1,6}}$' LIMIT {MAX_LIST}) xs ON true
               UNION ALL
               SELECT n.a[1], h.h FROM (SELECT ARRAY(
-                  SELECT m[1]::int FROM {_numbers_sql(c, 7)} AS m LIMIT {MAX_LIST})
+                  SELECT m[1]::int FROM {_numbers_sql(c, MAX_DIGITS)} AS m LIMIT {MAX_LIST})
                 AS a) n
               LEFT JOIN LATERAL (SELECT x FROM unnest(n.a[2:{MAX_LIST}]) AS x
                                  WHERE x > 0) AS h(h) ON true
