@@ -345,6 +345,38 @@ async def geo_cache_clear(_=Depends(get_admin_user)):
     return {"cleared": True}
 
 
+# ── OpenStreetMap layers (app/services/osm_layers.py) ───────────────────────
+
+@router.get("/geo/osm-tags")
+@limiter.limit("30/minute")
+async def geo_osm_tags(request: Request):
+    """The OSM themes (table, Hebrew title, which tags fill it), the Hebrew tag
+    catalogue (``amenity=pharmacy`` → בית מרקחת), the Hebrew column captions and
+    the licence. Static: changes only with a deploy."""
+    from app.services import osm_layers
+    return Response(_dumps(osm_layers.tag_catalogue()), media_type="application/json",
+                    headers=CACHE_HEADERS)
+
+
+@router.get("/geo/osm/status")
+async def geo_osm_status(_=Depends(get_admin_user)):
+    """Admin: the newest OSM load and whether one is running now."""
+    from app.services import osm_layers
+    return {"running": osm_layers._state["running"], "last_run": osm_layers._state["last"],
+            "latest_ok": await osm_layers.latest_load()}
+
+
+@router.post("/geo/osm/refresh")
+async def geo_osm_refresh(_=Depends(get_admin_user)):
+    """Admin: download and load the OSM extract now, in the background, instead
+    of waiting for the weekly job. Poll /geo/osm/status."""
+    from app.services import osm_layers
+    if osm_layers._state["running"]:
+        return {"started": False, "reason": "already_running"}
+    asyncio.get_running_loop().create_task(osm_layers.run_weekly())
+    return {"started": True}
+
+
 # ── one layer ───────────────────────────────────────────────────────────────
 
 # {table: (computed at, signature, {gt, bbox})}

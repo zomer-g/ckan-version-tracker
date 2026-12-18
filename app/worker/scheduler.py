@@ -482,6 +482,27 @@ async def init_scheduler() -> None:
             misfire_grace_time=3600,
         )
 
+    # OpenStreetMap layers: once a week, Geofabrik's Israel extract into
+    # public.osm_* (app/services/osm_layers.py). The heavy part runs in a child
+    # process; the swap per table is one short transaction.
+    if settings.osm_layers_enabled:
+        from app.services import osm_layers
+        scheduler.add_job(
+            osm_layers.run_weekly,
+            trigger=CronTrigger.from_crontab(settings.osm_layers_cron, timezone="UTC"),
+            id="osm_layers_weekly",
+            replace_existing=True,
+            max_instances=1,
+            misfire_grace_time=6 * 3600,
+        )
+        scheduler.add_job(
+            osm_layers.boot_check,
+            trigger="date",
+            run_date=datetime.now(timezone.utc) + timedelta(minutes=15),
+            id="osm_layers_boot_check",
+            replace_existing=True,
+        )
+
     # GovMap's parcel address sweep: fold what arrived into over_re_addresses.
     #
     # The ingest is continuous — the sweep on the worker posts every checkpoint,

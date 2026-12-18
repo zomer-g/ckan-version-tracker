@@ -28,7 +28,7 @@ from app.database import get_db, release_connection
 from app.models.user import User
 from app.rate_limit import MAP_FEATURES_PER_HOUR, limiter
 from app.sql_concurrency import SQL_RATE, sql_client_key, sql_slot
-from app.services import append_store, current_views, data_catalog, sql_shares
+from app.services import append_store, current_views, data_catalog, osm_layers, sql_shares
 from app.api.utils import public_error
 
 logger = logging.getLogger(__name__)
@@ -276,6 +276,11 @@ async def table_features(
         "limit": limit,
         "offset": offset,
         **({"import_warning": warning} if warning else {}),
+        # OpenStreetMap layers: who to credit, and the ODbL share-alike rule
+        # for raw rows mixed with other data.
+        **({"attribution": osm_layers.CREDIT, "licence": osm_layers.LICENCE["lic_url"],
+            "licence_note": osm_layers.EXPORT_NOTE}
+           if osm_layers.is_osm_table(table) else {}),
     }
 
 
@@ -321,6 +326,10 @@ async def run_sql(
             if named:
                 res["history_note"] = history_query.NOTE_COLD_CONSOLE.format(
                     tables=", ".join(named))
+        # OpenStreetMap tables: ODbL credit and share-alike for raw rows.
+        note = osm_layers.export_note_for_sql(sql)
+        if note:
+            res["licence_note"] = note
         return res
     except history_query.EngineBusy as e:
         raise HTTPException(status_code=429, detail=str(e))
@@ -435,8 +444,13 @@ async def export_csv(
         async for chunk in stream:
             yield chunk
 
+    headers = {"Content-Disposition": 'attachment; filename="over_query.csv"'}
+    # OpenStreetMap rows: the licence travels with the file's response (a note
+    # row inside the CSV would break every parser that reads it).
+    if osm_layers.export_note_for_sql(sql):
+        headers.update(osm_layers.export_headers())
     return StreamingResponse(
         _chain(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="over_query.csv"'},
+        headers=headers,
     )

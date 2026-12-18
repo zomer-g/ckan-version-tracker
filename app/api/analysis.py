@@ -32,7 +32,7 @@ from app.api import geo_layers
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
 from app.services import analysis_engine as E
-from app.services import append_store, geo_subdivide, postgis_schema
+from app.services import append_store, geo_subdivide, osm_layers, postgis_schema
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +133,7 @@ async def resolve_tables(ids: list[str], db: AsyncSession) -> dict[str, E.Table]
         version = json.dumps([rec.get("version_id"), list(geo_layers._signature(rec, compact))],
                              default=str)
         out[tid] = E.Table(id=tid, relation=geo_layers._source(rec), columns=cols,
-                           credit=credit, version=version)
+                           credit=credit, version=version, title=title)
     return out
 
 
@@ -268,6 +268,11 @@ async def run_recipe(
         _runs.release()
 
     out = E.answer(plan, records)
+    # OpenStreetMap layers: the result needs the credit; raw rows mixed with
+    # other data are an ODbL derivative database (app/services/osm_layers.py).
+    notes = osm_layers.licence_notes(ids)
+    if notes:
+        out["licence_notes"] = notes
     _cache.put(key, geo_layers._dumps(out))
     out.update(ms=int((time.monotonic() - t0) * 1000), cache="miss")
     return Response(geo_layers._dumps(out), media_type="application/json", headers=NO_STORE)
@@ -287,4 +292,6 @@ async def ops(_key=Depends(require_analysis_key)):
                    "shape_tolerance_deg": E.SHAPE_TOLERANCE, "shape_digits": E.SHAPE_DIGITS,
                    "shape_ring_points": E.SHAPE_RING_POINTS,
                    "shape_bytes": E.SHAPE_MAX_BYTES},
+        # area_edge: a Polygon/MultiPolygon row is measured from its edge
+        "near": {"modes": list(E.NEAR_MODES), "max_within_m": E.NEAR_MAX, "area_edge": True},
     }

@@ -310,6 +310,12 @@ def _auto_licence(rec: dict, *, manifest_licence: dict | None = None,
         return out
 
     table = rec.get("table") or ""
+    if stype == "osm":
+        # OpenStreetMap (app/services/osm_layers.py): ODbL 1.0, credit the
+        # contributors. Raw rows mixed with other data are share-alike.
+        from app.services.osm_layers import LICENCE
+        out.update(LICENCE, basis="osm")
+        return out
     if stype == "over" or table.startswith("over_"):
         if table.startswith(("over_israel_boundary", "over_govmap_abroad")):
             # Built by OVER from GovMap layers (119 districts, Atlas 232711 borders;
