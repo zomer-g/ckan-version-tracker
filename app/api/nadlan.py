@@ -255,9 +255,10 @@ async def nadlan_parcel_registers(
     """The גוש/חלקה registers that name this parcel — the ``reg_…`` cubes of
     /layers alone, without its spatial probes: one index read. Each with
     ``hits`` (rows naming the parcel or its block), ``hits_parcel`` /
-    ``hits_gush``, ``has_geometry`` and ``built_at``; only registers with a
-    hit. ``rows`` adds each one's first rows. A parcel that does not exist
-    answers ``data: []``."""
+    ``hits_gush``, ``has_geometry``, ``last_date`` (the latest date among
+    those rows), ``summary`` (the register as a whole) and ``built_at``; only
+    registers with a hit, the latest ``last_date`` first. ``rows`` adds each
+    one's first rows. A parcel that does not exist answers ``data: []``."""
     from app.services import nadlan_registers as nr
     from app.services.append_store import PublicReadBusy
 
