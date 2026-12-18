@@ -989,10 +989,15 @@ async def parcel_registers(gush: int, helka: int, rows: int = 0) -> list[dict]:
     tables = await _linked_tables()
     if not tables:
         return []
+    # links.d is added by the build's ensure_tables, together with the state
+    # table's last_date column (_DDL); until a build has run on this
+    # deployment, ask for no date rather than fail.
+    dated = any("last_date" in t for t in tables)
+    last = ("max(d) FILTER (WHERE d <= current_date)" if dated else "NULL::date")
     counts = await _fetch(
         f"SELECT dataset_id, count(DISTINCT row_hash)::int AS n, "
         f"count(DISTINCT row_hash) FILTER (WHERE helka IS NOT NULL)::int AS np, "
-        f"max(d) FILTER (WHERE d <= current_date) AS last_date "
+        f"{last} AS last_date "
         f"FROM public.{_qi(LINKS_TABLE)} WHERE {_MATCH} GROUP BY dataset_id",
         int(gush), int(helka))
     by_ds: dict[str, list[dict]] = {}

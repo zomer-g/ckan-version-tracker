@@ -492,6 +492,17 @@ def test_registers_are_sorted_by_their_last_date(monkeypatch):
     assert [x["last_date"] for x in out] == ["2026-11-30", "2019-03-04", None]
     assert out[0]["summary"] == {"parcels": 3, "matched": 2, "unplaced_rows": 1,
                                  "last_date": None, "date_col": None}
+    # a deployment whose build has not added the date yet: no date asked for
+    for t in ts:
+        t.pop("last_date")
+    asked = []
+
+    async def fetch_old(sql, *a):
+        asked.append(sql)
+        return []
+    monkeypatch.setattr(nr, "_fetch", fetch_old)
+    assert asyncio.run(nr.parcel_registers(6638, 372)) == []
+    assert "max(d)" not in asked[0] and "NULL::date AS last_date" in asked[0]
     # without dates, the old order: the parcel's own rows, then the most rows
     assert nr.sort_key({"last_date": None, "hits_parcel": 2, "hits": 2, "title": "x"}) < \
         nr.sort_key({"last_date": None, "hits_parcel": 1, "hits": 9, "title": "a"})
