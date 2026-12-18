@@ -621,6 +621,17 @@ one's first rows.
   once per catalogue refresh, from `pg_attribute`. Past one second the answer is
   **503 with `Retry-After`**. Retry it; don't fall back to `/layers`. With
   `?rows=`, the first rows are read from the source tables, outside the budget.
+- **The list of registers is never read inside the budget.** Which tables have
+  links, and which of them carry a geometry, is a list each server process keeps
+  in memory. It is filled at boot, served as is while it is fresh (10 minutes),
+  and after that served as is while a refresh runs in the background. A failed
+  refresh keeps the last good list. Only the very first request of a process can
+  find no list: it waits for the fill, and if the second runs out the fill still
+  finishes, so the next request has it. Until 2026-12-18 the fill ran inside the
+  request and was cancelled with it, so the list stayed empty and `/registers`
+  answered 503 until one request happened to fit in the second, then 200 for ten
+  minutes, then 503 again. A 503 now means the parcel or link read itself was
+  slow or the database was unreachable, not a cold list.
 - **No maps of blocks.** A table with a גוש and a geometry but no חלקה ("גושים shape",
   "שכבת גושים", "תת\"ג", "מפתחות גושים") is a map of blocks. Its one row per block
   would show up on every parcel of the block. The build marks it `block_layer` and
