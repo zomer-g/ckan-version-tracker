@@ -10,7 +10,7 @@ ocal port).
 Ports OCOI's own 10 tools. Two deliberate departures from the original:
 
 * **No Stripe metering.** OCOI billed per tool call through
-  ``billing_accounts``/``usage_events``; OVER's MCP is free and invite-only, so
+  ``billing_accounts``/``usage_events``; OVER's MCP is free and open after a Google sign-in, so
   calls are logged through OVER's shared ``log_usage`` and nothing is billed.
   The historical billing rows were kept as a frozen archive, not migrated.
 * **``top_connected`` binds its entity_type.** OCOI interpolated it into raw SQL

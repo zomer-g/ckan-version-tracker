@@ -653,7 +653,7 @@ stage to create the other two.
 
 Added 2026-09-20. A protected resource of its own on the shared authorization
 server, beside `/data/mcp`, `/elections/mcp` and the rest — one login, one
-`api_users` invite, one usage log.
+`api_users` row (created on the first Google sign-in), one usage log.
 
 **Why not a corner of the generic SQL MCP.** Answering "what is at גוש 6319
 חלקה 225" from a SQL console means knowing four things that are not visible in
