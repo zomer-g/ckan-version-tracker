@@ -67,6 +67,8 @@ def test_count_labels_fields_and_credit():
     assert f["near_n"].type == f["near_n_sum"].type == E.N
     assert plan.credits == ["מסגרות רווחה", "© OpenStreetMap contributors"]
     assert "pharmacy" not in plan.sql and "pharmacy" in plan.params
+    # the plain comparison is there for the planner's statistics
+    assert 'o."tag_value" = $' in plan.sql
     assert 'OPERATOR("postgis".&&)' in plan.sql and "ST_Expand" in plan.sql
 
 

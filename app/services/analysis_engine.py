@@ -275,8 +275,11 @@ class _Compiler:
             vals = v if isinstance(v, list) else [v]
             if not 1 <= len(vals) <= MAX_LIST:
                 raise RecipeError(f"שלב {i}: בין 1 ל-{MAX_LIST} ערכים ב-{op}")
-            arr = self.p([_scalar_text(x, i) for x in vals])
+            texts = [_scalar_text(x, i) for x in vals]
+            arr = self.p(texts)
             hit = f"{_txt(e)} = ANY({arr}::text[])"
+            if fields is not None and all(t == t.strip() for t in texts):
+                hit = f"({e} = ANY({arr}::text[]) OR {hit})"   # see the note at = below
             return hit if op == "in" else f"({e} IS NULL OR NOT ({hit}))"
         if op == "contains":
             return f"strpos(lower(({e})::text), lower({self.p(_scalar_text(v, i))}::text)) > 0"
@@ -284,7 +287,16 @@ class _Compiler:
             if _is_number(v):
                 eq = f"{_num(e, f.type)} = {self.p(_decimal(v))}::numeric"
             else:
-                eq = f"{_txt(e)} = {self.p(_scalar_text(v, i))}::text"
+                tv = _scalar_text(v, i)
+                ph = self.p(tv)
+                eq = f"{_txt(e)} = {ph}::text"
+                if fields is not None and tv == tv.strip():
+                    # near's where, inside a KNN: the plain comparison next to
+                    # the trimmed one gives the planner the column's real
+                    # statistics (btrim(col) = v alone is guessed at 0.5% of
+                    # the rows, and a seq scan per row follows). Same result:
+                    # col = v implies btrim(col) = v when v has no edge spaces.
+                    eq = f"({e} = {ph}::text OR {eq})"
             return eq if op == "=" else f"({e} IS NULL OR NOT ({eq}))"
         # > >= < <=
         if f.type == D:
