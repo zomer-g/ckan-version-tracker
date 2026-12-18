@@ -30,7 +30,7 @@ from app.api import geo_layers
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
 from app.services import analysis_engine as E
-from app.services import append_store, postgis_schema
+from app.services import append_store, osm_layers, postgis_schema
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +185,11 @@ async def run_recipe(
         _runs.release()
 
     out = E.answer(plan, records)
+    # OpenStreetMap layers: the result needs the credit; raw rows mixed with
+    # other data are an ODbL derivative database (app/services/osm_layers.py).
+    notes = osm_layers.licence_notes(ids)
+    if notes:
+        out["licence_notes"] = notes
     _cache.put(key, geo_layers._dumps(out))
     out.update(ms=int((time.monotonic() - t0) * 1000), cache="miss")
     return Response(geo_layers._dumps(out), media_type="application/json", headers=NO_STORE)

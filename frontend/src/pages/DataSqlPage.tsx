@@ -96,8 +96,15 @@ const OVER_BADGE: Badge = {
   bg: "var(--tint-pink-bg)", fg: "var(--tint-pink-fg)", accent: "var(--tint-pink-bd)",
 };
 
+// OpenStreetMap (kind "osm"): Israel's OSM data by theme, loaded weekly from
+// Geofabrik. Not an official source: © OpenStreetMap contributors, ODbL 1.0.
+const OSM_BADGE: Badge = {
+  id: "osm", label: "OpenStreetMap (ODbL)",
+  bg: "var(--tint-good-bg)", fg: "var(--success)", accent: "var(--tint-good-bd)",
+};
+
 // The processed (non-official-source) badges, rendered below the divider.
-const PROCESSED_BADGE_IDS = new Set(["odata", "ocal", "over"]);
+const PROCESSED_BADGE_IDS = new Set(["odata", "ocal", "over", "osm"]);
 
 // Does this table carry a queryable PostGIS column? Keyed on the column TYPE,
 // not the name: append_store._ckan_type labels geometry distinctly, so this
@@ -239,6 +246,7 @@ function badgeOf(t: CatalogTable): Badge {
   if (t.kind === "odata") return ODATA_BADGE;
   if (t.kind === "ocal") return OCAL_BADGE;
   if (t.kind === "over") return OVER_BADGE;
+  if (t.kind === "osm") return OSM_BADGE;
   const b = sourceBadgeFor(t.source_type, t.organization, t.ckan_id);
   return { id: b.id, label: b.label, bg: b.bg, fg: b.fg, accent: b.accent };
 }
@@ -250,6 +258,7 @@ function groupLink(b: Badge): string {
   if (b.id === "odata") return "/projects/odata";
   if (b.id === "ocal") return "/projects/ocal";
   if (b.id === "over") return "/data";
+  if (b.id === "osm") return "/data";
   return `/sources/${b.id}`;
 }
 

@@ -713,6 +713,11 @@ class Settings(BaseSettings):
     # "populate", and 83 layers — the new national cadastre among them — sat
     # outside the inventory.
     catalog_watch_enabled: bool = True
+    # OpenStreetMap layers (app/services/osm_layers.py): Geofabrik's Israel
+    # extract loaded into public.osm_* once a week (cron below, UTC). The
+    # extract runs in a child process with pyosmium; the load COPYs here.
+    osm_layers_enabled: bool = True
+    osm_layers_cron: str = "30 2 * * sun"
     catalog_watch_interval_hours: float = 24.0
     # A layer GovMap republished since we last scraped it is re-scraped, but
     # no more often than this. The cadastre republishes daily from 2026-09.

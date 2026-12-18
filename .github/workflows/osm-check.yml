@@ -1,0 +1,54 @@
+# End-to-end check of the OpenStreetMap layers (app/services/osm_layers.py):
+# extract Geofabrik's Israel file with pyosmium, load it into a scratch PostGIS
+# with the production loader, copy two OVER layers from the public API, and
+# time analysis recipes under the API's 12 s limit. Reads over.org.il's public
+# API only; writes nothing anywhere but this runner. Report: the job summary and
+# the osm-check-report artifact.
+name: OSM layers check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "app/services/osm_layers.py"
+      - "scripts/osm_extract.py"
+      - "scripts/osm_check.py"
+      - ".github/workflows/osm-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: osm
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install osmium==4.4.0 asyncpg==0.30.0
+      - name: Extract, load and time recipes
+        run: |
+          /usr/bin/time -v python scripts/osm_check.py \
+            --dsn postgresql://postgres:postgres@localhost:5432/osm \
+            --out "$RUNNER_TEMP/osm" 2> "$RUNNER_TEMP/time.txt"
+          grep -E "Maximum resident|Elapsed" "$RUNNER_TEMP/time.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: osm-check-report
+          path: |
+            ${{ runner.temp }}/osm/report.json
+            ${{ runner.temp }}/time.txt
