@@ -60,7 +60,7 @@ def _batch_cost(request: Request) -> int:
 # processed message by message, so a request is one query at a time: capping
 # requests caps the user's queries. The service gateway is exempt.
 MCP_USER_RATE = "120/minute"
-MCP_USER_RUNNING = 2
+MCP_USER_RUNNING = 4
 MCP_BUSY_RETRY_AFTER = 5
 
 _running: dict[str, int] = {}

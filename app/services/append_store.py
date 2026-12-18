@@ -80,6 +80,11 @@ _READONLY_IDLE_TIMEOUT = "30s"
 # every public read (tiles, consoles, MCP, Looker, exports); a plain acquire()
 # waits forever, so a handful of slow queries used to stall the whole site.
 RO_ACQUIRE_S = 5.0
+# Scheduled / maintenance jobs on the same pool (profiler sweep, settlement
+# harvest, crime index build, health checks) are not a visitor waiting on a
+# page: they keep queueing for a connection, long enough to ride out a burst,
+# instead of failing after RO_ACQUIRE_S. Pass it as acquire(timeout=...).
+RO_BACKGROUND_ACQUIRE_S = 120.0
 
 
 def is_configured() -> bool:
@@ -286,7 +291,8 @@ async def get_readonly_pool() -> "BoundedPool":
 
 
 @asynccontextmanager
-async def readonly_txn(timeout: str = _READONLY_STATEMENT_TIMEOUT):
+async def readonly_txn(timeout: str = _READONLY_STATEMENT_TIMEOUT, *,
+                       acquire_timeout: float | None = None):
     """Yield a read-only-pool connection inside a READ ONLY transaction whose
     first statement is ``SET LOCAL statement_timeout = <timeout>``.
 
@@ -295,11 +301,15 @@ async def readonly_txn(timeout: str = _READONLY_STATEMENT_TIMEOUT):
     holds through a transaction-mode pooler and never leaks to the next client
     of the server connection. ``timeout`` is a Postgres duration such as
     "30s" or "500ms"; it is validated because SET takes no bind parameters.
+    ``acquire_timeout`` overrides RO_ACQUIRE_S (background jobs pass
+    RO_BACKGROUND_ACQUIRE_S).
     """
     if not re.fullmatch(r"\d+(?:ms|s|min)?", timeout or ""):
         raise ValueError(f"invalid statement_timeout: {timeout!r}")
     pool = await get_readonly_pool()
-    async with pool.acquire() as conn:
+    acq = (pool.acquire() if acquire_timeout is None
+           else pool.acquire(timeout=acquire_timeout))
+    async with acq as conn:
         async with conn.transaction(readonly=True):
             await conn.execute(f"SET LOCAL statement_timeout = '{timeout}'")
             await ro_txn_limits(conn)

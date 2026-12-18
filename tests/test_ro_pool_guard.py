@@ -85,6 +85,8 @@ def test_jwt_user_over_the_rate_limit_is_a_429_with_retry_after(jwt_user, monkey
 
 
 def test_jwt_user_running_cap_is_a_429_and_frees_on_release(jwt_user):
+    # claude.ai sends parallel tool calls: 4 running is ordinary use.
+    assert mcp_auth.MCP_USER_RUNNING == 4
     held = []
     for _ in range(mcp_auth.MCP_USER_RUNNING):
         req = _request(_msg())
@@ -162,6 +164,82 @@ def test_get_readonly_pool_bounds_acquire(monkeypatch):
         assert 0 < append_store.RO_ACQUIRE_S <= 10
     finally:
         monkeypatch.setattr(append_store, "_ro_pool", None)
+
+
+def _bg_pool(monkeypatch, conn):
+    raw = _RawPool()
+
+    class _P(_RawPool):
+        def acquire(self, timeout=None):
+            raw.timeouts.append(timeout)
+
+            class _C:
+                async def __aenter__(self):
+                    return conn
+
+                async def __aexit__(self, *e):
+                    return False
+            return _C()
+
+    async def ro():
+        return append_store.BoundedPool(_P())
+    monkeypatch.setattr(append_store, "get_readonly_pool", ro)
+    return raw
+
+
+def test_background_callers_wait_long_for_a_connection(monkeypatch):
+    """Scheduled jobs keep waiting (RO_BACKGROUND_ACQUIRE_S) instead of failing
+    after the request-path RO_ACQUIRE_S."""
+    from app.services import crime_index, settlement_harvest
+
+    class _Conn:
+        def transaction(self, readonly=False):
+            class _T:
+                async def __aenter__(self):
+                    return None
+
+                async def __aexit__(self, *e):
+                    return False
+            return _T()
+
+        async def execute(self, sql):
+            return None
+
+        async def fetch(self, sql, *a):
+            return []
+
+        async def fetchrow(self, sql, *a):
+            return None
+
+    raw = _bg_pool(monkeypatch, _Conn())
+    asyncio.run(crime_index._fetch("SELECT 1"))
+    asyncio.run(settlement_harvest._resolve_authority("עיריית חיפה"))
+    assert raw.timeouts == [append_store.RO_BACKGROUND_ACQUIRE_S] * 2
+    assert append_store.RO_BACKGROUND_ACQUIRE_S >= 60 > append_store.RO_ACQUIRE_S
+
+
+def test_request_paths_keep_the_short_acquire(monkeypatch):
+    from app.services import settlement_index
+
+    class _Conn:
+        def transaction(self, readonly=False):
+            class _T:
+                async def __aenter__(self):
+                    return None
+
+                async def __aexit__(self, *e):
+                    return False
+            return _T()
+
+        async def execute(self, sql):
+            return None
+
+        async def fetch(self, sql, *a):
+            return []
+
+    raw = _bg_pool(monkeypatch, _Conn())
+    asyncio.run(settlement_index.search("תל"))
+    assert raw.timeouts and set(raw.timeouts) == {append_store.RO_ACQUIRE_S}
 
 
 def test_acquire_timeout_is_public_read_busy():

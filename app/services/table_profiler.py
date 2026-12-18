@@ -464,7 +464,7 @@ async def _sample_column_values(schema: str, table: str, cols: list[str],
     else:
         src = ref
     out: dict[str, list[str]] = {c: [] for c in cols}
-    async with ro.acquire() as conn:
+    async with ro.acquire(timeout=append_store.RO_BACKGROUND_ACQUIRE_S) as conn:
         async with conn.transaction(readonly=True):
             await conn.execute("SET LOCAL statement_timeout = 20000")
             try:
@@ -583,7 +583,7 @@ async def _aggregate(schema: str, table: str, cols: list[str],
         meta.append((idx, col, kind))
         idx += 1
     sql = f"SELECT {', '.join(parts)} FROM {src}"
-    async with ro.acquire() as conn:
+    async with ro.acquire(timeout=append_store.RO_BACKGROUND_ACQUIRE_S) as conn:
         async with conn.transaction(readonly=True):
             await conn.execute(f"SET LOCAL statement_timeout = {_AGG_TIMEOUT_MS}")
             row = await conn.fetchrow(sql)
@@ -628,7 +628,7 @@ async def _top_values(schema: str, table: str, col: str, est_rows: int | None) -
     sql = (f"SELECT {q}::text AS v, count(*) AS c FROM {src} "
            f"WHERE {q} IS NOT NULL AND {q}::text <> '' GROUP BY 1 ORDER BY c DESC LIMIT {TOP_VALUES}")
     try:
-        async with ro.acquire() as conn:
+        async with ro.acquire(timeout=append_store.RO_BACKGROUND_ACQUIRE_S) as conn:
             async with conn.transaction(readonly=True):
                 await conn.execute("SET LOCAL statement_timeout = 30000")
                 recs = await conn.fetch(sql)

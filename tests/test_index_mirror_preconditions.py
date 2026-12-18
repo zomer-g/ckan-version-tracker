@@ -212,7 +212,7 @@ def _recording_ro_pool(monkeypatch):
             return None
 
     class _Pool:
-        def acquire(self):
+        def acquire(self, timeout=None):
             class _Acq:
                 async def __aenter__(_self):
                     events.append(("acquire",))
