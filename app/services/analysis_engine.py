@@ -545,8 +545,13 @@ class _Compiler:
         if mode == "nearest":
             k = NEAR_K + (1 if same else 0)
             tv = f", {take.col} AS v" if take else ""
-            body = (f"SELECT {d} AS d{tv} FROM {other.relation} o WHERE {' AND '.join(cw)} "
-                    f"ORDER BY o.geom OPERATOR({self.ext}.<->) {ppt} LIMIT {k}")
+            # The KNN picks k candidates by the index alone; the haversine is
+            # computed on those k only, outside it.
+            dk = self._hav(f"p.{ax}", f"p.{ay}", "c0.cx", "c0.cy")
+            body = (f"SELECT {dk} AS d{', c0.v' if take else ''} FROM ("
+                    f"SELECT {self.fn('ST_X')}({oc}) AS cx, {self.fn('ST_Y')}({oc}) AS cy{tv} "
+                    f"FROM {other.relation} o WHERE {' AND '.join(cw)} "
+                    f"ORDER BY o.geom OPERATOR({self.ext}.<->) {ppt} LIMIT {k}) c0")
             cols = [f"round(j.d)::bigint AS {self.alias_for(as_, N, st, other, r, 'nearest')}"]
             if take:
                 cols.append(f"j.v AS {self.alias_for(as_ + '_v', take.type, st, other, r, 'take', take)}")

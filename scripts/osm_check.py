@@ -300,7 +300,11 @@ async def main_async(a) -> dict:
         await timed(conn, plan.sql, plan.params)  # warm the cache, as a second run would be
         ms, recs, err = await timed(conn, plan.sql, plan.params)
         ans = E.answer(plan, recs) if not err else {}
-        report["recipes"][name] = {"ms": ms, "error": err, "rows": len(recs),
+        plan_txt = None
+        if err or name.startswith("near_"):
+            rows = await conn.fetch("EXPLAIN " + plan.sql, *plan.params)
+            plan_txt = "\n".join(r[0] for r in rows)[:6000]
+        report["recipes"][name] = {"ms": ms, "error": err, "rows": len(recs), "plan": plan_txt,
                                    "credits": ans.get("credits"),
                                    "first": (ans.get("rows") or [])[:5]}
         print(name, ms, err or "", flush=True)
