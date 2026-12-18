@@ -346,6 +346,31 @@ async def grant_readonly() -> bool:
         return await _grant(conn)
 
 
+async def grant_readonly_at_boot() -> None:
+    """Re-assert the read-only role's SELECT on the index on every startup.
+
+    On 2026-12-18 a grant given at 10:18 was gone by 19:48, with deploys in
+    between, and nothing in this code revokes it: something outside the app
+    (a re-provisioned role, most likely) takes it away. The nightly build and
+    the search route's own re-grant restore it, but only later; this restores
+    it at boot. Tables not built yet are skipped. Never raises: a missing role
+    or table must not stop the site from starting."""
+    from app.services.index_mirror import _readonly_role
+    if not append_store.is_configured() or not _readonly_role():
+        return
+    try:
+        pool = await append_store.get_pool()
+        async with pool.acquire(timeout=10) as conn:
+            for t in ALL_TABLES:
+                if await conn.fetchval("SELECT to_regclass($1)", f"public.{_qi(t)}") is None:
+                    logger.info("geo_names: boot grant skipped, %s is not built yet", t)
+                    return
+            if await _grant(conn):
+                logger.info("geo_names: read-only role granted SELECT on the name index")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("geo_names: boot grant failed: %s", e)
+
+
 # ── building one layer ──────────────────────────────────────────────────────
 
 def sample_sql(source: str, cols: list[str]) -> str:

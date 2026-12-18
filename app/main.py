@@ -505,6 +505,10 @@ async def lifespan(app: FastAPI):
     # after a deploy does not wait seconds for them (app/api/geo_layers.py).
     from app.api import geo_layers as _geo_layers
     _spawn(_geo_layers.prime())
+    # The read-only role's SELECT on the search name index, which something
+    # outside the app takes away (app/services/geo_names.grant_readonly_at_boot).
+    from app.services import geo_names as _geo_names
+    _spawn(_geo_names.grant_readonly_at_boot())
     # The crime index behind the parcel card's area section: built here, not
     # by the first /api/nadlan/card after a deploy (which waited ~20-40 s).
     from app.services import crime_index as _crime_index

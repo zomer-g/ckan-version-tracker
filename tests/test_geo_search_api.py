@@ -252,7 +252,7 @@ class _Pool:
     def __init__(self, conn):
         self.conn = conn
 
-    def acquire(self):
+    def acquire(self, **kw):
         conn = self.conn
 
         class _A:
@@ -463,3 +463,53 @@ def test_grant_failure_is_logged_as_a_warning(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="app.services.geo_names"):
         assert asyncio.run(gn._grant(_C())) is False
     assert "GRANT SELECT" in caplog.text and "boom" in caplog.text
+
+
+# ── the boot grant (main.py lifespan) ────────────────────────────────────────
+
+class _BootConn:
+    def __init__(self, exists=True, fail=False):
+        self.exists, self.fail, self.sql = exists, fail, []
+
+    async def fetchval(self, sql, *a):
+        return "public.t" if self.exists else None
+
+    async def execute(self, sql):
+        if self.fail:
+            raise Exception("boom")
+        self.sql.append(sql)
+
+
+def _boot(monkeypatch, conn, configured=True, role="ro_role"):
+    async def pool():
+        return _Pool(conn)
+    monkeypatch.setattr(gn.append_store, "is_configured", lambda: configured)
+    monkeypatch.setattr(gn.append_store, "get_pool", pool)
+    monkeypatch.setattr("app.services.index_mirror._readonly_role", lambda: role)
+
+
+def test_boot_grant_grants_both_tables(monkeypatch):
+    import asyncio
+    conn = _BootConn()
+    _boot(monkeypatch, conn)
+    asyncio.run(gn.grant_readonly_at_boot())
+    assert len(conn.sql) == 2 and all("GRANT SELECT" in s and "ro_role" in s for s in conn.sql)
+
+
+def test_boot_grant_skips_an_index_not_built_yet(monkeypatch):
+    import asyncio
+    conn = _BootConn(exists=False)
+    _boot(monkeypatch, conn)
+    asyncio.run(gn.grant_readonly_at_boot())
+    assert conn.sql == []
+
+
+def test_boot_grant_never_raises_and_skips_without_a_role(monkeypatch):
+    import asyncio
+    conn = _BootConn(fail=True)
+    _boot(monkeypatch, conn)
+    asyncio.run(gn.grant_readonly_at_boot())   # logged, not raised
+    conn2 = _BootConn()
+    _boot(monkeypatch, conn2, role=None)
+    asyncio.run(gn.grant_readonly_at_boot())
+    assert conn2.sql == []
