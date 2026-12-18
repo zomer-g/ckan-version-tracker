@@ -90,6 +90,53 @@ RECIPES = {
         {"op": "sort", "by": "buildings"},
         {"op": "limit", "n": 20},
     ],
+    # near (the proximity step): the targets omap asked for.
+    "near_welfare_pharmacies_count_500m": [
+        {"op": "source", "from": WELFARE},
+        {"op": "near", "from": "osm_health", "within": 500, "where": [["tag_value", "=", "pharmacy"]]},
+        {"op": "sort", "by": "near_n"}, {"op": "limit", "n": 20},
+    ],
+    "near_welfare_pharmacy_nearest": [
+        {"op": "source", "from": WELFARE},
+        {"op": "near", "from": "osm_health", "within": 50000, "mode": "nearest", "take": "name",
+         "where": [["tag_value", "=", "pharmacy"]]},
+        {"op": "sort", "by": "near_m"}, {"op": "limit", "n": 20},
+    ],
+    "near_welfare_stops_count_500m": [
+        {"op": "source", "from": WELFARE},
+        {"op": "near", "from": "osm_transport_stops", "within": 500},
+        {"op": "sort", "by": "near_n"}, {"op": "limit", "n": 20},
+    ],
+    "near_welfare_stop_nearest": [
+        {"op": "source", "from": WELFARE},
+        {"op": "near", "from": "osm_transport_stops", "within": 50000, "mode": "nearest", "take": "name"},
+        {"op": "sort", "by": "near_m"}, {"op": "limit", "n": 20},
+    ],
+    "near_welfare_without_pharmacy_1km": [
+        {"op": "source", "from": WELFARE},
+        {"op": "near", "from": "osm_health", "within": 1000, "mode": "none",
+         "where": [["tag_value", "=", "pharmacy"]]},
+        {"op": "group", "by": ["City_Name"], "agg": [{"fn": "count", "as": "frames"}]},
+        {"op": "sort", "by": "frames"}, {"op": "limit", "n": 20},
+    ],
+    "near_stat_areas_no_bus_stop_300m": [
+        {"op": "source", "from": STAT},
+        {"op": "near", "from": "osm_transport_stops", "within": 300, "mode": "none",
+         "where": [["tag_value", "=", "bus_stop"]]},
+        {"op": "group", "by": ["shem_yishuv"], "agg": [{"fn": "count", "as": "areas"}]},
+        {"op": "sort", "by": "areas"}, {"op": "limit", "n": 20},
+    ],
+    "near_stops_with_another_stop_50m_self": [
+        {"op": "source", "from": "osm_transport_stops"},
+        {"op": "near", "from": "osm_transport_stops", "within": 50, "mode": "any"},
+        {"op": "group", "by": ["tag_value"], "agg": [{"fn": "count", "as": "n"}]},
+    ],
+    "near_after_group_settlements_pharmacies_2km": [
+        {"op": "source", "from": WELFARE},
+        {"op": "group", "by": ["City_Name"], "agg": [{"fn": "count", "as": "frames"}]},
+        {"op": "near", "from": "osm_health", "within": 2000, "where": [["tag_value", "=", "pharmacy"]]},
+        {"op": "sort", "by": "frames"}, {"op": "limit", "n": 10},
+    ],
     "buildings_per_stat_area_whole_country": [
         {"op": "source", "from": "osm_buildings"},
         {"op": "join_within", "from": STAT, "fields": ["stat11", "shem_yishuv"], "inside_only": True},
@@ -182,8 +229,10 @@ async def tables_for(conn, ids: list[str]) -> dict[str, E.Table]:
                 "numeric" if dt in ("double precision", "numeric") else "text")
             cols[r["column_name"]] = (E.kind_of(typ), osm_layers.COLUMN_HE.get(r["column_name"],
                                                                               r["column_name"]))
+        theme = osm_layers.TABLES.get(tid)
         out[tid] = E.Table(id=tid, relation=f'public."{tid}"', columns=cols,
-                           credit=osm_layers.CREDIT if osm_layers.is_osm_table(tid) else tid)
+                           credit=osm_layers.CREDIT if theme else tid,
+                           title=f"OpenStreetMap: {theme['title']}" if theme else tid)
     return out
 
 

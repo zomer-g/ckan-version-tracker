@@ -54,8 +54,14 @@ LABEL_CHARS = 80
 N, T, D, B = "number", "text", "date", "bool"
 OPS = {"=", "!=", "in", "not_in", ">", ">=", "<", "<=", "contains", "empty", "not_empty"}
 AGGS = {"count", "sum", "avg", "median", "min", "max", "distinct"}
-STEP_OPS = ("source", "filter", "within", "group", "join", "join_within", "ratio",
+STEP_OPS = ("source", "filter", "within", "group", "join", "join_within", "near", "ratio",
             "sort", "limit", "select")
+# near: the modes and the largest distance (metres) each takes, as in omap's
+# engine (topo-il server/analysis.py).
+NEAR_MODES = ("count", "nearest", "none", "any")
+NEAR_MAX = {"count": 10000, "none": 10000, "any": 10000, "nearest": 50000}
+NEAR_K = 8                 # nearest: KNN candidates per row (one more when it meets itself)
+NEAR_PAD = 1.04            # the degree box around a row is widened this much
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")     # names a recipe gives (as, prefix)
 TABLE_ID = re.compile(r"^[A-Za-z0-9_]{1,120}$")
 DATE_VALUE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$")
@@ -88,6 +94,7 @@ class Table:
     columns: dict[str, tuple[str, str]]  # column name -> (field type, label)
     credit: str = ""
     version: str = ""                   # what the cache key changes with
+    title: str = ""                     # the catalogue title (near's labels)
 
 
 @dataclass
@@ -117,7 +124,7 @@ def table_ids(recipe) -> list[str]:
     steps = _steps(recipe)
     out: list[str] = []
     for i, st in enumerate(steps, 1):
-        if st.get("op") in ("source", "join", "join_within"):
+        if st.get("op") in ("source", "join", "join_within", "near"):
             tid = clean_table_id(st.get("from"), i)
             if tid not in out:
                 out.append(tid)
@@ -185,6 +192,9 @@ class _Compiler:
         self.geo: str | None = None     # "geom" (column g) | "point" (lng, lat) | None
         self.order: list[str] = []
         self.credits: list[str] = []
+        self.src: Table | None = None   # the source table, and its (column, alias)s,
+        self.src_cols: list[tuple[str, str]] = []  # so near can tell a row from itself
+        self.grouped = False
 
     # helpers
     def p(self, v) -> str:
@@ -240,13 +250,21 @@ class _Compiler:
             sel.append(f"t.{_qi(name)} AS {a}")
         sel.append("t.geom AS g")
         self.geo = "geom"
+        self.src = t
+        self.src_cols = [(name, self.fields[name].col) for name, _ in cols]
         self.add(f"SELECT {', '.join(sel)} FROM {t.relation} t")
         self.credit(t)
 
-    def cond(self, c, i: int) -> str:
+    def cond(self, c, i: int, fields: dict[str, Field] | None = None) -> str:
         if not (isinstance(c, list) and 2 <= len(c) <= 3) or c[1] not in OPS:
             raise RecipeError(f"שלב {i}: תנאי הוא [שדה, פעולה, ערך]. פעולות: {', '.join(sorted(OPS))}")
-        f = self.need(c[0], i)
+        if fields is None:
+            f = self.need(c[0], i)
+        elif isinstance(c[0], str) and c[0] in fields:
+            f = fields[c[0]]
+        else:
+            have = ", ".join(list(fields)[:40])
+            raise RecipeError(f"שלב {i} (where): אין שדה {str(c[0])[:60]!r}. יש: {have}")
         op, v = c[1], (c[2] if len(c) > 2 else None)
         e = f.col
         if op == "empty":
@@ -377,6 +395,7 @@ class _Compiler:
         self.fields = out
         self.geo = "point" if self.geo else None
         self.order = []
+        self.grouped = True
 
     def _take(self, st: dict, i: int, other: Table, skip: set[str]) -> list[tuple[str, str, Field]]:
         """[(column of other, new alias, new field)] for a join's fields."""
@@ -441,6 +460,136 @@ class _Compiler:
             self.fields[f.id] = f
         self.credit(other)
 
+    def _hav(self, x1: str, y1: str, x2: str, y2: str) -> str:
+        """Haversine metres on a 6,371 km sphere: omap's own formula, so the two
+        engines round to the same metre."""
+        return (f"(12742000.0 * asin(least(1.0, sqrt(power(sin(radians(({y2}) - ({y1})) / 2), 2) "
+                f"+ cos(radians({y1})) * cos(radians({y2})) "
+                f"* power(sin(radians(({x2}) - ({x1})) / 2), 2)))))")
+
+    def near(self, st: dict, i: int) -> None:
+        """For every row, the features of another layer within ``within`` metres:
+        how many (count, and ``sum`` of a field of theirs), the distance to the
+        nearest (nearest, and ``take`` a field of it), or only the rows with none
+        / some (none / any).
+
+        Distances are haversine metres between points: the row's point (the
+        centroid of its geometry, or a group's mean point) and each feature's
+        centroid (a point layer: the point itself). The GiST index of ``from``
+        finds the candidates: a degree box around the row (``&&``) for count,
+        none and any, KNN (``<->``, NEAR_K candidates) for nearest; the
+        haversine distance then decides. KNN orders by the distance to the
+        geometry, so on a polygon layer a feature whose centroid is nearer but
+        whose outline is farther than the 8 found can be missed.
+
+        A row never counts itself: when ``from`` is the source and no group came
+        before, a feature with the row's geometry and every source column equal
+        to the row's is skipped (omap's rule)."""
+        if self.geo is None:
+            raise RecipeError(f"שלב {i}: לטבלה הזו אין מיקום")
+        mode = st.get("mode", "count")
+        if mode not in NEAR_MODES:
+            raise RecipeError(f"שלב {i}: mode הוא count, nearest, none או any")
+        r = st.get("within")
+        if not _is_number(r) or not 1 <= r <= NEAR_MAX[mode]:
+            raise RecipeError(f"שלב {i}: within הוא מרחק במטרים, 1 עד {NEAR_MAX[mode]:,}")
+        r = float(r)
+        other = self.table(st.get("from"))
+        ofields = {name: Field(name, f"o.{_qi(name)}", typ, label or name)
+                   for name, (typ, label) in other.columns.items()}
+        conds = st.get("where") or []
+        if not isinstance(conds, list) or len(conds) > MAX_CONDS:
+            raise RecipeError(f"שלב {i}: where הוא [[שדה, פעולה, ערך], ...]")
+        where = [self.cond(c, i, ofields) for c in conds]
+
+        def other_field(key: str) -> Field | None:
+            v = st.get(key)
+            if v is None or v == "":
+                return None
+            if not isinstance(v, str) or v not in ofields:
+                have = ", ".join(list(ofields)[:40])
+                raise RecipeError(f"שלב {i} ({key}): אין שדה {str(v)[:60]!r} ב-{other.id}. יש: {have}")
+            return ofields[v]
+        sum_f = other_field("sum") if mode == "count" else None
+        take = other_field("take") if mode == "nearest" else None
+        as_ = _name(st.get("as") or ("near_m" if mode == "nearest" else "near_n"), i, "as")
+        new = [as_] if mode in ("count", "nearest") else []
+        if sum_f:
+            new.append(as_ + "_sum")
+        if take:
+            new.append(as_ + "_v")
+        for name in new:
+            if name in self.fields:
+                raise RecipeError(f"שלב {i}: השם {name} כבר בשימוש. תנו as אחר")
+
+        # The row's point, once, as two columns the candidates read.
+        ax, ay = self.alias(), self.alias()
+        if self.geo == "geom":
+            pt = self.point("p.")
+            self.add(f"SELECT p.*, {self.fn('ST_X')}({pt}) AS {ax}, {self.fn('ST_Y')}({pt}) AS {ay} "
+                     f"FROM {self.cur} p")
+        else:
+            self.add(f"SELECT p.*, p.lng AS {ax}, p.lat AS {ay} FROM {self.cur} p")
+        ppt = f"{self.fn('ST_SetSRID')}({self.fn('ST_MakePoint')}(p.{ax}, p.{ay}), 4326)"
+        oc = f"{self.fn('ST_Centroid')}(o.geom)"
+        d = self._hav(f"p.{ax}", f"p.{ay}", f"{self.fn('ST_X')}({oc})", f"{self.fn('ST_Y')}({oc})")
+        rp = self.p(r)
+        cw = list(where)
+        same = (self.src is not None and other.id == self.src.id and not self.grouped
+                and self.geo == "geom")
+        if same:
+            eq = [f"p.g OPERATOR({self.ext}.=) o.geom"]
+            eq += [f"p.{a} IS NOT DISTINCT FROM o.{_qi(c)}" for c, a in self.src_cols]
+            cw.append(f"NOT ({' AND '.join(eq)})")
+        cw.append("o.geom IS NOT NULL")
+        if mode == "nearest":
+            k = NEAR_K + (1 if same else 0)
+            tv = f", {take.col} AS v" if take else ""
+            body = (f"SELECT {d} AS d{tv} FROM {other.relation} o WHERE {' AND '.join(cw)} "
+                    f"ORDER BY o.geom OPERATOR({self.ext}.<->) {ppt} LIMIT {k}")
+            cols = [f"round(j.d)::bigint AS {self.alias_for(as_, N, st, other, r, 'nearest')}"]
+            if take:
+                cols.append(f"j.v AS {self.alias_for(as_ + '_v', take.type, st, other, r, 'take', take)}")
+            self.add(f"SELECT p.*, {', '.join(cols)} FROM {self.cur} p LEFT JOIN LATERAL "
+                     f"(SELECT d{', v' if take else ''} FROM ({body}) c WHERE d <= {rp}::float8 "
+                     f"ORDER BY d LIMIT 1) j ON true")
+        else:
+            pad = self.p(r * NEAR_PAD)
+            box = (f"{self.fn('ST_Expand')}({ppt}, {pad}::float8 / (111320.0 * cos(radians(p.{ay}))), "
+                   f"{pad}::float8 / 110574.0)")
+            cand = (f"FROM {other.relation} o WHERE o.geom OPERATOR({self.ext}.&&) {box} "
+                    f"AND {' AND '.join(cw)} AND {d} <= {rp}::float8")
+            if mode in ("none", "any"):
+                neg = "NOT " if mode == "none" else ""
+                self.add(f"SELECT p.* FROM {self.cur} p WHERE {neg}EXISTS (SELECT 1 {cand})")
+            else:
+                cols = [f"j.n AS {self.alias_for(as_, N, st, other, r, 'count')}"]
+                agg = "count(*) AS n"
+                if sum_f:
+                    agg += f", coalesce(sum({_num(sum_f.col, sum_f.type)}), 0) AS s"
+                    cols.append(f"j.s AS {self.alias_for(as_ + '_sum', N, st, other, r, 'sum', sum_f)}")
+                self.add(f"SELECT p.*, {', '.join(cols)} FROM {self.cur} p CROSS JOIN LATERAL "
+                         f"(SELECT {agg} {cand}) j")
+        self.credit(other)
+
+    def alias_for(self, name: str, typ: str, st: dict, other: Table, r: float, kind: str,
+                  src: Field | None = None) -> str:
+        """A new field of near: its alias, registered with its Hebrew label."""
+        a = self.alias()
+        title = (other.title or other.id).split("(")[0].strip()
+        dist = near_distance(r)
+        given = _label(st.get("label"))
+        if kind == "count":
+            label = given or f"{title}: מספר עד {dist}"
+        elif kind == "nearest":
+            label = given or f"מרחק ל{title} הקרוב (מ')"
+        elif kind == "sum":
+            label = f"{src.label} בטווח {dist}"
+        else:
+            label = f"{src.label} (הקרוב)"
+        self.fields[name] = Field(name, a, typ, label[:60])
+        return a
+
     def ratio(self, st: dict, i: int) -> None:
         num, den = self.need(st.get("num"), i), self.need(st.get("den"), i)
         per = st.get("per", 1)
@@ -500,6 +649,13 @@ class _Compiler:
         withs = ",\n".join(f"{name} AS ({body})" for name, body in self.ctes)
         return (f"WITH {withs}\nSELECT {', '.join(cols)} FROM {self.cur}"
                 f"{self.order_by()} LIMIT {MAX_OUT}")
+
+
+def near_distance(r: float) -> str:
+    """500 → "500 מ'", 1500 → "1.5 ק"מ" (near's labels)."""
+    if r < 1000:
+        return f"{int(round(r)):,} מ'"
+    return f"{r / 1000:g} ק\"מ"
 
 
 def compile_recipe(recipe, tables: dict[str, Table], ext: str) -> Plan:

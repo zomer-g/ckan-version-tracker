@@ -13,6 +13,8 @@ on:
       - "app/services/osm_layers.py"
       - "scripts/osm_extract.py"
       - "scripts/osm_check.py"
+      - "app/services/analysis_engine.py"
+      - "tests/test_analysis_near.py"
       - ".github/workflows/osm-check.yml"
 
 permissions:
@@ -38,7 +40,11 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install osmium==4.4.0 asyncpg==0.30.0
+        run: pip install osmium==4.4.0 asyncpg==0.30.0 pytest
+      - name: near step against a brute-force reference (PostGIS)
+        env:
+          OVER_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/osm
+        run: python -m pytest -q --noconftest -p no:cacheprovider tests/test_analysis_near.py
       - name: Extract, load and time recipes
         run: |
           /usr/bin/time -v python scripts/osm_check.py \
