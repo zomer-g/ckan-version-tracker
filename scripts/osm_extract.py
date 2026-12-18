@@ -23,7 +23,20 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.services import osm_layers  # noqa: E402
 
 
-def download(url: str, dest: str) -> int:
+def download(url: str, dest: str, tries: int = 4) -> int:
+    """download_once, retried with a growing pause (a network blip, a busy mirror)."""
+    for attempt in range(1, tries + 1):
+        try:
+            return download_once(url, dest)
+        except OSError as e:
+            if attempt == tries:
+                raise
+            print(f"download failed ({e}); retry {attempt} in {30 * attempt}s", flush=True)
+            time.sleep(30 * attempt)
+    return 0
+
+
+def download_once(url: str, dest: str) -> int:
     req = urllib.request.Request(url, headers={"User-Agent": "over.org.il OSM loader (weekly)"})
     size = 0
     t0 = time.monotonic()
