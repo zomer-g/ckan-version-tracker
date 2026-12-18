@@ -177,7 +177,7 @@ async def _build(layer: str, source: str, columns: list[str], version: str, ext:
                 await conn.execute(f"SET LOCAL statement_timeout = {BUILD_TIMEOUT_MS}")
                 await conn.execute(f"DROP TABLE IF EXISTS {target}")
                 for s in build_sql(source, columns, target, ext):
-                    await conn.execute(s)
+                    await conn.execute(s, timeout=BUILD_TIMEOUT_MS / 1000)   # past the pool's 180 s
                 if role:
                     await conn.execute(f"GRANT SELECT ON {target} TO {_qi(role)}")
                 pieces = await conn.fetchval(f"SELECT count(*) FROM {target}")
