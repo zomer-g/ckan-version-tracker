@@ -573,6 +573,17 @@ def loads_ddl() -> str:
         error text)"""
 
 
+def stage_ddl(stage: str, cols: list[str]) -> str:
+    """The staging table a theme's CSV is COPYed into (pure). A plain, logged
+    table: xhostd's Postgres refuses UNLOGGED ("UNLOGGED tables and sequences
+    are not supported on xhost": it backs up and restores only logged data),
+    and the first production load failed on exactly this, 2026-12-18. Not
+    TEMP either, for the reason index_mirror._append gives: temp tables live
+    in the session's small local buffer pool."""
+    return (f"CREATE TABLE public.{_qi(stage)} ("
+            + ", ".join(f"{_qi(c)} text" for c in cols) + ")")
+
+
 async def load_dir(conn, out_dir: str, *, ext: str, role: str | None = None,
                    only: list[str] | None = None) -> dict:
     """COPY every theme's CSV in ``out_dir`` and swap the tables in. Returns
@@ -588,9 +599,7 @@ async def load_dir(conn, out_dir: str, *, ext: str, role: str | None = None,
         stage = theme["table"] + "__stage"
         cols = columns_of(theme)
         await conn.execute(f"DROP TABLE IF EXISTS public.{_qi(stage)}")
-        await conn.execute(
-            f"CREATE UNLOGGED TABLE public.{_qi(stage)} ("
-            + ", ".join(f"{_qi(c)} text" for c in cols) + ")")
+        await conn.execute(stage_ddl(stage, cols))
         await conn.copy_to_table(stage, schema_name="public", source=path, columns=cols,
                                  format="csv", header=True)
         build, swap = load_statements(theme, ext, role)
