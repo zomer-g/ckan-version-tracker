@@ -54,7 +54,7 @@ def main() -> int:
         os.remove(pbf)
     res["bytes"] = size
     try:
-        import resource  # noqa: PLC0415 — Linux/macOS only
+        import resource  # noqa: PLC0415: Linux/macOS only
         res["max_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
     except ImportError:
         pass

@@ -309,7 +309,7 @@ _OVER_TITLES = {
     "over_engagements": "דוחות התקשרויות — כל שורות הדוחות הרבעוניים של משרדי הממשלה, בפורמט אחיד",
     "over_engagement_files": "דוחות התקשרויות — קבצי המקור ומיפוי הכותרות של כל קובץ",
     # OpenStreetMap layers (app/services/osm_layers.py).
-    "over_osm_loads": "OpenStreetMap — יומן הטעינות השבועיות (תאריך הקובץ ומספר השורות בכל טבלה)",
+    "over_osm_loads": "OpenStreetMap: יומן הטעינות השבועיות (תאריך הקובץ ומספר השורות בכל טבלה)",
 }
 
 #: `over_*` tables kept OUT of the public /data catalog.

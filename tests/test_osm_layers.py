@@ -136,3 +136,9 @@ def test_notes():
     assert O.licence_notes(["govmap_23_x", "osm_health"]) == [O.ANALYSIS_NOTE]
     assert O.licence_notes(["govmap_23_x"]) == []
     assert all(ord(ch) < 128 for v in O.export_headers().values() for ch in v)
+
+
+def test_skip_setting():
+    assert O.tables_to_load("") == list(O.TABLES)
+    left = O.tables_to_load(" osm_buildings , osm_roads")
+    assert "osm_buildings" not in left and "osm_roads" not in left and len(left) == len(O.TABLES) - 2

@@ -718,6 +718,9 @@ class Settings(BaseSettings):
     # extract runs in a child process with pyosmium; the load COPYs here.
     osm_layers_enabled: bool = True
     osm_layers_cron: str = "30 2 * * sun"
+    # Tables NOT to load, comma-separated (e.g. "osm_buildings": 1.03M rows,
+    # ~300 MB with its index). A table already loaded stays until dropped.
+    osm_layers_skip: str = ""
     catalog_watch_interval_hours: float = 24.0
     # A layer GovMap republished since we last scraped it is re-scraped, but
     # no more often than this. The cadastre republishes daily from 2026-09.

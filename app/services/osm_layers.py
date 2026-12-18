@@ -442,7 +442,7 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
     timestamp (ISO) or None, "seconds": ...}. Node locations are kept in
     ``node_index`` (default: a sparse file array next to the output), so RAM
     stays flat whatever the extract's size."""
-    import osmium  # noqa: PLC0415 — heavy, Linux-only; imported where used
+    import osmium  # noqa: PLC0415: heavy, Linux-only; imported where used
 
     os.makedirs(out_dir, exist_ok=True)
     idx = node_index or f"sparse_file_array,{os.path.join(out_dir, 'nodes.idx')}"
@@ -460,7 +460,7 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
             return
         try:
             wkb = make()
-        except Exception:  # noqa: BLE001 — missing node locations, broken rings
+        except Exception:  # noqa: BLE001: missing node locations, broken rings
             return
         for theme, key, value in hits:
             writers[theme["table"]].writerow(build_row(theme, osm_type, osm_id, tags, key, value, wkb))
@@ -490,7 +490,7 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
     try:
         hdr = osmium.io.Reader(pbf_path, osmium.osm.osm_entity_bits.NOTHING).header()
         stamp = hdr.get("osmosis_replication_timestamp") or None
-    except Exception:  # noqa: BLE001 — a missing header field is not fatal
+    except Exception:  # noqa: BLE001: a missing header field is not fatal
         logger.debug("osm: no replication timestamp", exc_info=True)
     try:
         Handler().apply_file(pbf_path, locations=True, idx=idx,
@@ -618,6 +618,15 @@ def work_dir() -> str:
         os.environ.get("TMPDIR") or "/tmp", "over_osm")
 
 
+def tables_to_load(skip: str | None = None) -> list[str]:
+    """Every theme table but those in ``settings.osm_layers_skip``."""
+    if skip is None:
+        from app.config import settings  # noqa: PLC0415
+        skip = settings.osm_layers_skip
+    drop = {t.strip() for t in (skip or "").split(",") if t.strip()}
+    return [t for t in TABLES if t not in drop]
+
+
 async def run_weekly(*, url: str = PBF_URL) -> dict:
     """Download + extract in a child process, then load here. One at a time.
     Logs the run in over_osm_loads and invalidates the catalogue caches."""
@@ -653,7 +662,7 @@ async def run_weekly(*, url: str = PBF_URL) -> dict:
         summary = json.loads(text.strip().splitlines()[-1])
         async with pool.acquire() as conn:
             loaded = await load_dir(conn, out_dir, ext=postgis_schema.qschema(),
-                                    role=_readonly_role())
+                                    role=_readonly_role(), only=tables_to_load())
             await conn.execute(
                 f"UPDATE public.{_qi(LOADS_TABLE)} SET finished_at = now(), status = 'ok', "
                 f"source_timestamp = $2, tables = $3::jsonb, seconds = $4::jsonb WHERE id = $1",
@@ -667,7 +676,7 @@ async def run_weekly(*, url: str = PBF_URL) -> dict:
             logger.debug("osm: geo cache clear failed", exc_info=True)
         result = {"status": "ok", "id": load_id, "timestamp": summary.get("timestamp"),
                   **loaded}
-    except Exception as e:  # noqa: BLE001 — logged in the loads table, retried next week
+    except Exception as e:  # noqa: BLE001: logged in the loads table, retried next week
         logger.exception("osm: weekly load failed")
         async with pool.acquire() as conn:
             await conn.execute(
@@ -735,7 +744,7 @@ def catalog_records(cols_by_table: dict[str, list[dict]], est: dict[str, int],
             "table": t["table"],
             "schema": "public",
             "kind": "osm",
-            "title": f"OpenStreetMap — {t['title']}",
+            "title": f"OpenStreetMap: {t['title']}",
             "description": (
                 f"{t['title']}, מתוך OpenStreetMap (OSM) לישראל"
                 + (f", נכון ל-{stamp[:10]}" if stamp else "")
