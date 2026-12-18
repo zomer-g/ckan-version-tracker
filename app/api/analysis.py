@@ -205,5 +205,6 @@ async def ops(_key=Depends(require_analysis_key)):
         "limits": {"steps": E.MAX_STEPS, "rows_out": E.MAX_OUT, "tables": E.MAX_TABLES,
                    "timeout_ms": TIMEOUT_MS, "heavy_runs": HEAVY_RUNS,
                    "polygon_points": E.MAX_RING, "list_values": E.MAX_LIST},
-        "near": {"modes": list(E.NEAR_MODES), "max_within_m": E.NEAR_MAX},
+        # area_edge: a Polygon/MultiPolygon row is measured from its edge
+        "near": {"modes": list(E.NEAR_MODES), "max_within_m": E.NEAR_MAX, "area_edge": True},
     }

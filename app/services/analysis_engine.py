@@ -485,14 +485,22 @@ class _Compiler:
         nearest (nearest, and ``take`` a field of it), or only the rows with none
         / some (none / any).
 
-        Distances are haversine metres between points: the row's point (the
-        centroid of its geometry, or a group's mean point) and each feature's
-        centroid (a point layer: the point itself). The GiST index of ``from``
-        finds the candidates: a degree box around the row (``&&``) for count,
-        none and any, KNN (``<->``, NEAR_K candidates) for nearest; the
-        haversine distance then decides. KNN orders by the distance to the
-        geometry, so on a polygon layer a feature whose centroid is nearer but
-        whose outline is farther than the 8 found can be missed.
+        Distances are measured to each feature's centroid (a point layer: the
+        point itself), from the row:
+
+        * a Polygon / MultiPolygon row (an area, before any group): from its
+          edge, in metres on the spheroid (``ST_DWithin`` / ``ST_Distance`` on
+          geography). A feature inside the area is at 0 m;
+        * any other row (a point, a line, a group's mean point): haversine
+          metres from the row's point (the centroid of its geometry, or the
+          group's mean point), omap's own formula.
+
+        The GiST index of ``from`` finds the candidates: a degree box around
+        the row's geometry (``&&``) for count, none and any, KNN (``<->``,
+        NEAR_K candidates) for nearest; the distance then decides. KNN orders by
+        the distance to the feature's geometry, so on a polygon ``from`` layer
+        a feature whose centroid is nearer but whose outline is farther than
+        the 8 found can be missed.
 
         A row never counts itself: when ``from`` is the source and no group came
         before, a feature with the row's geometry and every source column equal
@@ -534,16 +542,24 @@ class _Compiler:
             if name in self.fields:
                 raise RecipeError(f"שלב {i}: השם {name} כבר בשימוש. תנו as אחר")
 
-        # The row's point, once, as two columns the candidates read.
+        # The row's point, once, as two columns the candidates read; and for
+        # geometry rows whether the row is an area (its edge is measured) and
+        # the latitude its degree box is widened for.
         ax, ay = self.alias(), self.alias()
-        if self.geo == "geom":
+        geom = self.geo == "geom"
+        if geom:
+            aa, al = self.alias(), self.alias()
             pt = self.point("p.")
-            self.add(f"SELECT p.*, {self.fn('ST_X')}({pt}) AS {ax}, {self.fn('ST_Y')}({pt}) AS {ay} "
+            gt = f"{self.fn('GeometryType')}(p.g)"
+            self.add(f"SELECT p.*, {self.fn('ST_X')}({pt}) AS {ax}, {self.fn('ST_Y')}({pt}) AS {ay}, "
+                     f"coalesce({gt} IN ('POLYGON', 'MULTIPOLYGON'), false) AS {aa}, "
+                     f"greatest(abs({self.fn('ST_YMin')}(p.g)), abs({self.fn('ST_YMax')}(p.g))) AS {al} "
                      f"FROM {self.cur} p")
         else:
             self.add(f"SELECT p.*, p.lng AS {ax}, p.lat AS {ay} FROM {self.cur} p")
         ppt = f"{self.fn('ST_SetSRID')}({self.fn('ST_MakePoint')}(p.{ax}, p.{ay}), 4326)"
         oc = f"{self.fn('ST_Centroid')}(o.geom)"
+        geog = f"{self.ext}.geography"
         d = self._hav(f"p.{ax}", f"p.{ay}", f"{self.fn('ST_X')}({oc})", f"{self.fn('ST_Y')}({oc})")
         rp = self.p(r)
         cw = list(where)
@@ -557,13 +573,19 @@ class _Compiler:
         if mode == "nearest":
             k = NEAR_K + (1 if same else 0)
             tv = f", {take.col} AS v" if take else ""
-            # The KNN picks k candidates by the index alone; the haversine is
+            # The KNN picks k candidates by the index alone; the distance is
             # computed on those k only, outside it.
             dk = self._hav(f"p.{ax}", f"p.{ay}", "c0.cx", "c0.cy")
+            near_to = ppt
+            if geom:
+                cg = (f"{self.fn('ST_SetSRID')}({self.fn('ST_MakePoint')}(c0.cx, c0.cy), 4326)")
+                dk = (f"(CASE WHEN p.{aa} THEN {self.fn('ST_Distance')}(p.g::{geog}, {cg}::{geog}) "
+                      f"ELSE {dk} END)")
+                near_to = f"(CASE WHEN p.{aa} THEN p.g ELSE {ppt} END)"
             body = (f"SELECT {dk} AS d{', c0.v' if take else ''} FROM ("
                     f"SELECT {self.fn('ST_X')}({oc}) AS cx, {self.fn('ST_Y')}({oc}) AS cy{tv} "
                     f"FROM {other.relation} o WHERE {' AND '.join(cw)} "
-                    f"ORDER BY o.geom OPERATOR({self.ext}.<->) {ppt} LIMIT {k}) c0")
+                    f"ORDER BY o.geom OPERATOR({self.ext}.<->) {near_to} LIMIT {k}) c0")
             cols = [f"round(j.d)::bigint AS {self.alias_for(as_, N, st, other, r, 'nearest')}"]
             if take:
                 cols.append(f"j.v AS {self.alias_for(as_ + '_v', take.type, st, other, r, 'take', take)}")
@@ -572,10 +594,27 @@ class _Compiler:
                      f"ORDER BY d LIMIT 1) j ON true")
         else:
             pad = self.p(r * NEAR_PAD)
-            box = (f"{self.fn('ST_Expand')}({ppt}, {pad}::float8 / (111320.0 * cos(radians(p.{ay}))), "
-                   f"{pad}::float8 / 110574.0)")
+            if geom:
+                # The box around the whole geometry (a point's is the point's),
+                # widened by the radius at its farthest latitude.
+                deg = f"({pad}::float8 / (111320.0 * cos(radians(least(p.{al}, 89.0)))))"
+                box = f"{self.fn('ST_Expand')}(p.g, {deg}, {pad}::float8 / 110574.0)"
+                # An area: a planar ST_DWithin in degrees first (the radius as
+                # degrees of longitude at the area's farthest latitude, so never
+                # short of it), cheap on the area's cached tree; the geography
+                # distance only for what is left. Measured on production: the
+                # 3,857 areas of 2022 against 10,754 schools, without it over
+                # 10 s, with it well under.
+                dist = (f"(CASE WHEN p.{aa} THEN ({self.fn('ST_DWithin')}(p.g, {oc}, {deg}) "
+                        f"AND ({self.fn('ST_Intersects')}(p.g, {oc}) "
+                        f"OR {self.fn('ST_DWithin')}(p.g::{geog}, {oc}::{geog}, {rp}::float8))) "
+                        f"ELSE {d} <= {rp}::float8 END)")
+            else:
+                box = (f"{self.fn('ST_Expand')}({ppt}, {pad}::float8 / (111320.0 * cos(radians(p.{ay}))), "
+                       f"{pad}::float8 / 110574.0)")
+                dist = f"{d} <= {rp}::float8"
             cand = (f"FROM {other.relation} o WHERE o.geom OPERATOR({self.ext}.&&) {box} "
-                    f"AND {' AND '.join(cw)} AND {d} <= {rp}::float8")
+                    f"AND {' AND '.join(cw)} AND {dist}")
             if mode in ("none", "any"):
                 neg = "NOT " if mode == "none" else ""
                 self.add(f"SELECT p.* FROM {self.cur} p WHERE {neg}EXISTS (SELECT 1 {cand})")
