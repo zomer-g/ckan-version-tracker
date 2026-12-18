@@ -112,6 +112,30 @@ def test_self_match_only_on_the_source_before_group():
     assert "LIMIT 9" in plan.sql
 
 
+def test_an_area_row_is_measured_from_its_edge():
+    """A Polygon/MultiPolygon row: ST_DWithin / ST_Distance on geography from
+    the outline; any other row keeps the haversine from its point."""
+    for mode in ("count", "none", "any"):
+        plan = compile_([SRC, {"op": "near", "from": "osm_health", "within": 1, "mode": mode}])
+        assert "GeometryType" in plan.sql and "'MULTIPOLYGON'" in plan.sql
+        assert '"postgis".ST_DWithin(p.g::"postgis".geography' in plan.sql
+        assert "12742000.0" in plan.sql            # the haversine, for non-area rows
+        assert '"postgis".ST_Expand(p.g,' in plan.sql
+    plan = compile_([SRC, {"op": "near", "from": "osm_health", "within": 500, "mode": "nearest"}])
+    assert '"postgis".ST_Distance(p.g::"postgis".geography' in plan.sql
+    assert 'OPERATOR("postgis".<->) (CASE WHEN p.' in plan.sql
+
+
+def test_after_group_the_mean_point_stays():
+    plan = compile_([SRC, {"op": "group", "by": ["kind"]},
+                     {"op": "near", "from": "osm_health", "within": 300, "mode": "none"}])
+    assert "ST_DWithin" not in plan.sql and "GeometryType" not in plan.sql
+    assert "p.lng" in plan.sql and "12742000.0" in plan.sql
+    plan = compile_([SRC, {"op": "group", "by": ["kind"]},
+                     {"op": "near", "from": "osm_health", "within": 300, "mode": "nearest"}])
+    assert "ST_Distance" not in plan.sql
+
+
 # ── for real, on a throwaway PostGIS ─────────────────────────────────────────
 
 DSN = os.environ.get("OVER_TEST_PG_DSN")
@@ -203,3 +227,78 @@ def test_every_mode_matches_a_brute_force_reference():
     assert {r["name"] for r in out["any"]} == near150
     assert {r["name"] for r in out["none"]} == {f[0] for f in frames} - near150
     assert by_name(out["nearest"])["f0"]["near_m"] == 0
+
+
+@pytest.mark.skipif(not DSN, reason="OVER_TEST_PG_DSN not set")
+def test_areas_are_measured_from_the_edge():
+    """Squares of ~1.1 km; a school inside, one 0.5 m outside the edge, one
+    300 m outside. Its centroid is ~550 m from the edge points, so the old
+    centroid rule would answer otherwise."""
+    import asyncpg
+
+    AREAS = E.Table(id="areas", relation='public."areas_t"',
+                    columns={"name": ("text", "שם")}, title="אזורים")
+    SCH = E.Table(id="schools", relation='public."schools_t"',
+                  columns={"name": ("text", "שם"), "stage": ("text", "שלב")}, title="בתי ספר")
+    tables = {"areas": AREAS, "schools": SCH}
+    # one degree of latitude is 110,574 m here; of longitude 111,320 · cos(lat)
+    lat0, lng0 = 32.0, 34.8
+    dy = 1 / 110574.0
+    dx = 1 / (111320.0 * math.cos(math.radians(lat0)))
+    side = 0.01
+    squares = {f"a{i}": (lng0 + i * 0.05, lat0) for i in range(4)}
+    sch = [
+        ("in", "עליונה", lng0 + side / 2, lat0 + side / 2),               # a0 inside
+        ("edge", "עליונה", lng0 + 0.05 + side + 0.5 * dx, lat0 + side / 2),  # a1, 0.5 m out
+        ("far", "עליונה", lng0 + 0.10 + side + 300 * dx, lat0 + side / 2),   # a2, 300 m out
+        ("low", "יסודי", lng0 + 0.15 + side / 2, lat0 + side / 2),          # a3, filtered out
+    ]
+
+    async def go():
+        conn = await asyncpg.connect(DSN)
+        try:
+            ext = await conn.fetchval("SELECT extnamespace::regnamespace::text FROM pg_extension "
+                                      "WHERE extname = 'postgis'")
+            if ext is None:
+                pytest.skip("no PostGIS")
+            q = '"' + ext.strip('"') + '"'
+            await conn.execute("DROP TABLE IF EXISTS public.areas_t, public.schools_t")
+            await conn.execute(f"CREATE TABLE public.areas_t (name text, geom {q}.geometry)")
+            await conn.execute(f"CREATE TABLE public.schools_t (name text, stage text, geom {q}.geometry)")
+            for name, (x, y) in squares.items():
+                await conn.execute(
+                    f"INSERT INTO public.areas_t VALUES ($1, {q}.ST_Multi({q}.ST_MakeEnvelope("
+                    f"$2, $3, $4, $5, 4326)))", name, x, y, x + side, y + side)
+            await conn.executemany(
+                f"INSERT INTO public.schools_t VALUES ($1, $2, {q}.ST_SetSRID({q}.ST_MakePoint($3, $4), 4326))",
+                sch)
+            await conn.execute("CREATE INDEX ON public.schools_t USING gist (geom)")
+
+            async def run(st, mid=()):
+                plan = E.compile_recipe({"steps": [
+                    {"op": "source", "from": "areas"}, *mid, st,
+                    {"op": "sort", "by": "name", "dir": "asc"}]}, tables, q)
+                return E.answer(plan, await conn.fetch(plan.sql, *plan.params))["rows"]
+            hs = [["stage", "contains", "עליונה"]]
+            out = {
+                "none": await run({"op": "near", "from": "schools", "within": 1, "mode": "none",
+                                   "where": hs}),
+                "any": await run({"op": "near", "from": "schools", "within": 1, "mode": "any",
+                                  "where": hs}),
+                "count": await run({"op": "near", "from": "schools", "within": 350, "where": hs}),
+                "nearest": await run({"op": "near", "from": "schools", "within": 5000,
+                                      "mode": "nearest", "take": "name"}),
+            }
+            await conn.execute("DROP TABLE IF EXISTS public.areas_t, public.schools_t")
+            return out
+        finally:
+            await conn.close()
+
+    out = asyncio.run(go())
+    assert {r["name"] for r in out["none"]} == {"a2", "a3"}
+    assert {r["name"] for r in out["any"]} == {"a0", "a1"}
+    assert {r["name"]: r["near_n"] for r in out["count"]} == {"a0": 1, "a1": 1, "a2": 1, "a3": 0}
+    nearest = {r["name"]: (r["near_m"], r["near_m_v"]) for r in out["nearest"]}
+    assert nearest["a0"] == (0, "in") and nearest["a3"] == (0, "low")
+    assert nearest["a1"][1] == "edge" and nearest["a1"][0] in (0, 1)
+    assert nearest["a2"][1] == "far" and abs(nearest["a2"][0] - 300) <= 2
