@@ -107,6 +107,7 @@ def test_middleware_records_one_row(monkeypatch):
     monkeypatch.setattr(log, "enqueue", rows.append)
     monkeypatch.setattr(settings, "api_access_log_enabled", True)
     monkeypatch.setattr(settings, "maintenance_mode", False)
+    monkeypatch.setattr(settings, "trust_cloudflare", True)
     c = TestClient(_app())
     r = c.get("/api/v1/datasets/abc?limit=5&token=zzz",
               headers={"user-agent": "python-requests/2.31", "cf-ipcountry": "IL",
