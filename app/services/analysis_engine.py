@@ -94,6 +94,9 @@ class Table:
     columns: dict[str, tuple[str, str]]  # column name -> (field type, label)
     credit: str = ""
     version: str = ""                   # what the cache key changes with
+    # join_within reads this instead of ``relation`` when set: the layer's
+    # subdivided, indexed copy at this version (app/services/geo_subdivide.py)
+    subdivided: str | None = None
 
 
 @dataclass
@@ -442,9 +445,12 @@ class _Compiler:
         pt = self.point("p.")
         inner = ", ".join(f"o.{_qi(c)} AS {a}" for c, a, _ in take)
         kind = "JOIN" if st.get("inside_only") is True else "LEFT JOIN"
+        # The subdivided copy when there is one: every piece carries its area's
+        # columns, so the first piece the point falls in answers as the area would.
+        rel = other.subdivided or other.relation
         self.add(
             f"SELECT p.*, {', '.join(f'j.{a}' for _, a, _ in take)} FROM {self.cur} p "
-            f"{kind} LATERAL (SELECT {inner} FROM {other.relation} o "
+            f"{kind} LATERAL (SELECT {inner} FROM {rel} o "
             f"WHERE o.geom OPERATOR({self.ext}.&&) {pt} "
             f"AND {self.fn('ST_Intersects')}(o.geom, {pt}) LIMIT 1) j ON true")
         for _, a, f in take:

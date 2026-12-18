@@ -18,6 +18,7 @@ of the recipe and the versions of the tables it reads, so the same question
 asked again, by anyone, costs nothing until a table changes.
 """
 import asyncio
+import dataclasses
 import json
 import logging
 import time
@@ -31,7 +32,7 @@ from app.api import geo_layers
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
 from app.services import analysis_engine as E
-from app.services import append_store, postgis_schema
+from app.services import append_store, geo_subdivide, postgis_schema
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,12 @@ JOIN_TOO_LARGE = (
     f"החיבור המרחבי (join_within) לא הסתיים תוך {TIMEOUT_MS // 1000} שניות: יש יותר מדי "
     "שורות לבדוק מול השטחים. צמצמו לאזור לפני החיבור: שלב within עם bbox או polygon "
     "(למשל עיר או מחוז), או סננו את השכבה (filter) לפני join_within.")
+
+
+BUILD_RETRY_AFTER = 60
+JOIN_BUILDING = (
+    "שכבת השטחים מוכנה כעת לחיבור ארצי מהיר (עותק מפורק ומאונדקס שנבנה פעם אחת לכל "
+    "גרסה). נסו שוב בעוד דקה.")
 
 
 def require_analysis_key(request: Request):
@@ -130,6 +137,60 @@ async def resolve_tables(ids: list[str], db: AsyncSession) -> dict[str, E.Table]
     return out
 
 
+def join_targets(recipe) -> list[str]:
+    """The layers a recipe's join_within steps read (pure; the recipe is checked)."""
+    out = []
+    for st in recipe.get("steps") or []:
+        if isinstance(st, dict) and st.get("op") == "join_within":
+            tid = E.clean_table_id(st.get("from"), 0)
+            if tid not in out:
+                out.append(tid)
+    return out
+
+
+async def use_subdivided(recipe, tables: dict[str, E.Table]) -> None:
+    """Point each join_within at its layer's subdivided copy when one is built
+    for the layer's current version; otherwise leave the layer itself and, for
+    a listed layer, start building the copy in the background
+    (app/services/geo_subdivide.py). Never raises."""
+    for tid in join_targets(recipe):
+        t = tables.get(tid)
+        if t is None or tid not in geo_subdivide.layers():
+            continue
+        try:
+            rel = await geo_subdivide.lookup(tid, t.version)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("subdivided lookup %s: %s", tid, e)
+            rel = None
+        if rel:
+            # a copy, never the caller's (or a cached) Table changed in place
+            tables[tid] = dataclasses.replace(t, subdivided=rel)
+        else:
+            geo_subdivide.build_soon(tid, t.relation, list(t.columns), t.version,
+                                     postgis_schema.qschema())
+
+
+async def warm_subdivided() -> None:
+    """At boot: build (or confirm) the copy of every listed layer. Never raises."""
+    from app.database import async_session
+    try:
+        async with async_session() as db:
+            tables = {}
+            for tid in sorted(geo_subdivide.layers()):
+                try:
+                    tables.update(await resolve_tables([tid], db))
+                except E.RecipeError:
+                    logger.info("geo_subdiv: %s is not in the map catalogue", tid)
+        for tid, t in tables.items():
+            try:
+                await geo_subdivide.build(tid, t.relation, list(t.columns), t.version,
+                                          postgis_schema.qschema())
+            except Exception as e:  # noqa: BLE001 — one layer must not stop the rest
+                logger.warning("geo_subdiv: %s not built: %s", tid, e)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("geo_subdiv warm failed: %s", e)
+
+
 async def execute(plan: E.Plan) -> list:
     """Run the plan's statement: read-only pool, read-only transaction, under
     the statement timeout. Patched out in tests."""
@@ -165,6 +226,7 @@ async def run_recipe(
         ids = E.table_ids(recipe)
         tables = await resolve_tables(ids, db)
         await release_connection(db)
+        await use_subdivided(recipe, tables)
         plan = E.compile_recipe(recipe, tables, postgis_schema.qschema(), shape=shape)
     except E.RecipeError as e:
         return _error(422, str(e), "bad_recipe")
@@ -189,6 +251,12 @@ async def run_recipe(
             # against large (TOASTed) area polygons, ~0.3-0.6 ms a row on the
             # production database, so a million rows cannot finish in time.
             # Nothing a retry changes: say what will (docs/analysis-api.md).
+            building = [t for t in join_targets(recipe) if geo_subdivide.is_building(t)]
+            if building:
+                # The layer's subdivided copy is being built right now; once it
+                # is, the same join answers in seconds. Say when to come back.
+                return _error(503, JOIN_BUILDING, "join_building",
+                              {"Retry-After": str(BUILD_RETRY_AFTER)})
             return _error(422, JOIN_TOO_LARGE, "join_too_large")
         return _error(504, f"הניתוח ארך יותר מ-{TIMEOUT_MS // 1000} שניות. צמצמו אזור, "
                            "סננו קודם, או קבצו.", "timeout")
