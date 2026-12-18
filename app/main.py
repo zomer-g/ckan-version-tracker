@@ -520,6 +520,10 @@ async def lifespan(app: FastAPI):
     # (app/services/geo_subdivide.py): built once per layer version.
     from app.api import analysis as _analysis
     _spawn(_analysis.warm_subdivided())
+    # /registers' list of linked tables, so the first request after a deploy
+    # does not pay for it inside its 1 s budget (nadlan_registers._cache).
+    from app.services import nadlan_registers as _nr
+    _spawn(_nr.warm())
     # Tables moved to the cold tier (docs/history-phase4-plan.md), held in
     # memory for the /data console's note. One catalog query; never raises.
     from app.services import history_query as _hq_cold

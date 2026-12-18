@@ -3,6 +3,9 @@
 Column detection is the part that decides whether a register reaches a parcel
 at all, so it is tested on column lists copied from the live catalog."""
 import asyncio
+import time
+
+import asyncpg
 
 import pytest
 
@@ -119,7 +122,7 @@ def test_register_cubes_join_the_catalog_and_dispatch(monkeypatch):
              "gush_col": "Data.Block", "helka_col": "Data.Plot", "helka_to_col": None,
              "combined_col": None, "links": 1772}]
 
-    async def fake_linked():
+    async def fake_linked(**_):
         return rows
 
     monkeypatch.setattr(nr, "_linked_tables", fake_linked)
@@ -276,7 +279,7 @@ def test_parcel_registers_splits_counts_and_keeps_only_hits(monkeypatch):
           "tbl": "public.append_subgushallshape_bb29e909", "title": "גושים shape",
           "gush_col": "GUSH_NUM", "helka_col": None, "has_geometry": True}
 
-    async def linked():
+    async def linked(**_):
         return [t, t2, t3]
 
     async def fetch(sql, *a):
@@ -475,7 +478,7 @@ def test_registers_are_sorted_by_their_last_date(monkeypatch):
            "unplaced_rows": 1, "last_date": None, "date_col": None}
           for c, t in (("a", "בלי תאריך"), ("b", "ישן"), ("c", "חדש"))]
 
-    async def linked():
+    async def linked(**_):
         return ts
 
     async def fetch(sql, *a):
@@ -506,3 +509,114 @@ def test_registers_are_sorted_by_their_last_date(monkeypatch):
     # without dates, the old order: the parcel's own rows, then the most rows
     assert nr.sort_key({"last_date": None, "hits_parcel": 2, "hits": 2, "title": "x"}) < \
         nr.sort_key({"last_date": None, "hits_parcel": 1, "hits": 9, "title": "a"})
+
+
+# ── the list of linked tables: never filled inside a request's budget ─────────
+
+_STATE = [{"dataset_id": "d1", "tbl": "public.a", "title": "א", "helka_col": "h"}]
+
+
+def _fetch_with(monkeypatch, *, delay=0.0, fail=None, calls=None):
+    async def fetch(sql, *args):
+        if calls is not None:
+            calls.append(sql)
+        await asyncio.sleep(delay)
+        if fail is not None:
+            raise fail
+        if "pg_attribute" in sql:
+            return [{"tbl": "public.a"}]
+        return [dict(r) for r in _STATE]
+    monkeypatch.setattr(nr, "_fetch", fetch)
+    monkeypatch.setattr(nr, "_refresh_task", None)
+
+
+def test_a_cancelled_request_does_not_cancel_the_fill(monkeypatch):
+    """The 2026-12-18 bug: the route's 1 s budget cancelled the fill, the cache
+    stayed empty, and the next request started from scratch: 503 on repeat."""
+    monkeypatch.setattr(nr, "_cache", None)
+    _fetch_with(monkeypatch, delay=0.05)
+
+    async def scenario():
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(nr._linked_tables(), 0.01)
+        await nr._refresh_task                     # it went on without the request
+        return await asyncio.wait_for(nr._linked_tables(), 0.01)
+
+    rows = asyncio.run(scenario())
+    assert [r["tbl"] for r in rows] == ["public.a"] and rows[0]["has_geometry"]
+
+
+def test_a_stale_list_is_served_at_once_and_refreshed_behind(monkeypatch):
+    old = [{"tbl": "public.old", "has_geometry": False}]
+    monkeypatch.setattr(nr, "_cache", (float("-inf"), old))
+    _fetch_with(monkeypatch, delay=0.05)
+
+    async def scenario():
+        first = await asyncio.wait_for(nr._linked_tables(), 0.01)
+        await nr._refresh_task
+        return first, await nr._linked_tables()
+
+    first, then = asyncio.run(scenario())
+    assert first is old
+    assert [r["tbl"] for r in then] == ["public.a"]
+
+
+def test_a_fresh_list_reads_nothing(monkeypatch):
+    calls = []
+    monkeypatch.setattr(nr, "_cache", (time.monotonic(), [{"tbl": "x"}]))
+    _fetch_with(monkeypatch, calls=calls)
+    assert asyncio.run(nr._linked_tables()) == [{"tbl": "x"}] and calls == []
+
+
+def test_a_failed_refresh_keeps_the_last_good_list(monkeypatch):
+    from app.services.append_store import PublicReadBusy
+    old = [{"tbl": "public.old", "has_geometry": True}]
+    monkeypatch.setattr(nr, "_cache", (float("-inf"), old))
+    _fetch_with(monkeypatch, fail=PublicReadBusy("registers query ran past its time limit"))
+    assert asyncio.run(nr._refresh()) == old
+    assert nr._cache[1] == old and nr._cache[0] > 0
+
+
+def test_a_failed_first_fill_is_not_cached_as_no_registers(monkeypatch):
+    """It used to cache [] for ten minutes: every parcel answered "no registers"."""
+    from app.services.append_store import PublicReadBusy
+    monkeypatch.setattr(nr, "_cache", None)
+    _fetch_with(monkeypatch, fail=PublicReadBusy("busy"))
+    with pytest.raises(PublicReadBusy):
+        asyncio.run(nr._linked_tables(strict=True))    # /registers: 503
+    monkeypatch.setattr(nr, "_refresh_task", None)
+    assert asyncio.run(nr._linked_tables()) == []      # /layers: goes on without
+    assert nr._cache is None
+
+
+def test_not_built_yet_is_an_empty_list(monkeypatch):
+    monkeypatch.setattr(nr, "_cache", None)
+    _fetch_with(monkeypatch, fail=asyncpg.exceptions.UndefinedTableError("no table"))
+    assert asyncio.run(nr._linked_tables()) == []
+
+
+def test_a_failed_geometry_read_keeps_what_the_last_list_knew(monkeypatch):
+    from app.services.append_store import PublicReadBusy
+    monkeypatch.setattr(nr, "_cache", (float("-inf"), [{"tbl": "public.a", "has_geometry": True}]))
+    monkeypatch.setattr(nr, "_refresh_task", None)
+
+    async def fetch(sql, *args):
+        if "pg_attribute" in sql:
+            raise PublicReadBusy("busy")
+        return [dict(r) for r in _STATE]
+    monkeypatch.setattr(nr, "_fetch", fetch)
+    rows = asyncio.run(nr._refresh())
+    assert rows[0]["has_geometry"] is True
+
+
+def test_invalidate_keeps_serving_the_list_while_it_refreshes(monkeypatch):
+    monkeypatch.setattr(nr, "_cache", (time.monotonic(), [{"tbl": "x"}]))
+    nr.invalidate_cache()
+    assert nr._cache[1] == [{"tbl": "x"}]
+    assert time.monotonic() - nr._cache[0] >= nr._CACHE_TTL
+
+
+def test_warm_never_raises(monkeypatch):
+    monkeypatch.setattr(nr, "_cache", None)
+    _fetch_with(monkeypatch, fail=RuntimeError("no database"))
+    asyncio.run(nr.warm())

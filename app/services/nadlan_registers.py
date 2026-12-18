@@ -59,6 +59,8 @@ import logging
 import re
 import time
 
+import asyncpg
+
 from app.services import append_store
 from app.services.append_store import _qi
 
@@ -722,52 +724,127 @@ async def _fetch(sql: str, *args) -> list[dict]:
                                           search_path="public")
 
 
+# The list of linked tables, per process. A request never waits on a refresh
+# it does not need, and a refresh never dies with the request that started it:
+#
+# * fresh: served as is;
+# * stale (older than _CACHE_TTL): served as is, and refreshed in the background;
+# * none yet: the request awaits the fill under asyncio.shield, so when the
+#   route's budget (BUDGET_S) cancels the request the fill still finishes and
+#   the next request finds the list.
+#
+# Until 2026-12-18 the fill ran inside the request: four round trips, each
+# taking a connection from the busy read-only pool, under a 1 s budget. When
+# the budget ran out the fill was cancelled and the cache stayed empty, so the
+# next request started from scratch too. /registers answered 503 until one
+# request happened to fit in the second, then 200 for ten minutes, then 503
+# again. warm() fills it at boot.
 _CACHE_TTL = 600.0
 _cache: tuple[float, list[dict]] | None = None
 _cache_lock = asyncio.Lock()
+_refresh_task: asyncio.Task | None = None
 
 
 def invalidate_cache() -> None:
+    """Mark the list stale (after a build): the next read refreshes it in the
+    background and serves the previous list meanwhile."""
     global _cache
-    _cache = None
+    if _cache:
+        _cache = (float("-inf"), _cache[1])
 
 
 def cube_id(dataset_id: str) -> str:
     return CUBE_PREFIX + dataset_id.replace("-", "")[:8].lower()
 
 
-async def _linked_tables() -> list[dict]:
-    """Every source table with links, from the state table (cached)."""
+async def _read_linked_tables(previous: list[dict] | None) -> list[dict] | None:
+    """The state table's linked tables, with ``has_geometry``. None when the
+    read failed and there is a previous list to keep serving."""
+    try:
+        rows = await _fetch(
+            f"SELECT * FROM public.{_qi(TABLES_TABLE)} "
+            f"WHERE status = 'ok' AND links > 0 ORDER BY title, tbl")
+    except asyncpg.exceptions.UndefinedTableError:
+        return []                            # not built on this deployment yet
+    except Exception as e:  # noqa: BLE001 — keep the last good list
+        logger.warning("registers: state unavailable: %s", e)
+        if previous is not None:
+            return None
+        raise
+    if not rows:
+        return []
+    # Which of them carry a geometry: one catalogue read, here, rather than an
+    # information_schema read per schema inside a request.
+    try:
+        geo = {r["tbl"] for r in await _fetch(
+            "SELECT n.nspname || '.' || c.relname AS tbl FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid "
+            "WHERE a.attname IN ('geom', 'geometry_wkt') AND NOT a.attisdropped "
+            "AND n.nspname || '.' || c.relname = ANY($1::text[])",
+            sorted({r["tbl"] for r in rows}))}
+    except Exception as e:  # noqa: BLE001 — a nicety, never the answer
+        logger.warning("registers: geometry columns unavailable: %s", e)
+        # what the previous list knew, rather than "none has a geometry"
+        geo = {r["tbl"] for r in previous or [] if r.get("has_geometry")}
+    return [{**r, "has_geometry": r["tbl"] in geo} for r in rows]
+
+
+async def _refresh() -> list[dict]:
     global _cache
-    if _cache and time.monotonic() - _cache[0] < _CACHE_TTL:
-        return _cache[1]
     async with _cache_lock:
-        if _cache and time.monotonic() - _cache[0] < _CACHE_TTL:
-            return _cache[1]
-        try:
-            rows = await _fetch(
-                f"SELECT * FROM public.{_qi(TABLES_TABLE)} "
-                f"WHERE status = 'ok' AND links > 0 ORDER BY title, tbl")
-        except Exception as e:  # noqa: BLE001 — not built on this deployment yet
-            logger.info("registers: state unavailable: %s", e)
-            rows = []
-        if rows:
-            # Which of them carry a geometry: one catalogue read, here, rather
-            # than an information_schema read per schema inside a request.
-            try:
-                geo = {r["tbl"] for r in await _fetch(
-                    "SELECT n.nspname || '.' || c.relname AS tbl FROM pg_catalog.pg_class c "
-                    "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
-                    "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid "
-                    "WHERE a.attname IN ('geom', 'geometry_wkt') AND NOT a.attisdropped "
-                    "AND n.nspname || '.' || c.relname = ANY($1::text[])",
-                    sorted({r["tbl"] for r in rows}))}
-            except Exception as e:  # noqa: BLE001 — a nicety, never the answer
-                logger.warning("registers: geometry columns unavailable: %s", e)
-                geo = set()
-            rows = [{**r, "has_geometry": r["tbl"] in geo} for r in rows]
+        previous = _cache[1] if _cache else None
+        rows = await _read_linked_tables(previous)
+        if rows is None:                     # read failed: keep the old list
+            rows = previous or []
         _cache = (time.monotonic(), rows)
         return rows
+
+
+def _refresh_soon() -> asyncio.Task:
+    """The running refresh, or a new one. One at a time per event loop."""
+    global _refresh_task
+    loop = asyncio.get_running_loop()
+    t = _refresh_task
+    if t is None or t.done() or t.get_loop() is not loop:
+        t = _refresh_task = loop.create_task(_refresh())
+        t.add_done_callback(_log_refresh_failure)
+    return t
+
+
+def _log_refresh_failure(t: asyncio.Task) -> None:
+    if not t.cancelled() and t.exception() is not None:
+        logger.warning("registers: list refresh failed: %s", t.exception())
+
+
+async def _linked_tables(*, strict: bool = False) -> list[dict]:
+    """Every source table with links, from the state table (cached; see
+    _cache above for when a request waits).
+
+    When the first fill fails: ``strict`` raises (/registers answers 503: the
+    registers could not be read), otherwise [] for this call only, never
+    cached (/layers and the cubes leave the registers out and go on)."""
+    if _cache is not None:
+        if time.monotonic() - _cache[0] >= _CACHE_TTL:
+            _refresh_soon()
+        return _cache[1]
+    try:
+        return await asyncio.shield(_refresh_soon())
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if strict:
+            raise
+        logger.info("registers: list unavailable: %s", e)
+        return []
+
+
+async def warm() -> None:
+    """Fill the list at boot, so the first request after a deploy is fast."""
+    try:
+        await _refresh_soon()
+    except Exception as e:  # noqa: BLE001 — never break boot on this
+        logger.warning("registers: warm-up failed: %s", e)
 
 
 def _describe(cols: list[dict]) -> str:
@@ -986,7 +1063,7 @@ async def parcel_registers(gush: int, helka: int, rows: int = 0) -> list[dict]:
     with a hit, sorted by ``sort_key``: the latest ``last_date`` first.
     ``rows`` > 0 adds each register's first rows (``features``, as in
     ``register_cube``)."""
-    tables = await _linked_tables()
+    tables = await _linked_tables(strict=True)
     if not tables:
         return []
     # links.d is added by the build's ensure_tables, together with the state
