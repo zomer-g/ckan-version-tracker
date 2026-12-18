@@ -126,10 +126,15 @@ def test_map_routes_have_their_own_larger_budget(monkeypatch):
 
 def test_which_routes_count_as_map_routes():
     for p in ("/api/tables/t1/tiles/12/2440/1660.mvt", "/api/tables/t1/geo-info",
-              "/api/tables/geo/layers", "/api/tables/geo/licences"):
+              "/api/tables/geo/layers", "/api/tables/geo/licences",
+              "/api/buildings/floors/15/19560/13280.geojson",
+              "/api/deals/price-map/parcel/15/19560/13280.geojson",
+              "/api/deals/price-map/hood/12/2445/1660.geojson"):
         assert b.is_map_route(p), p
     for p in ("/api/tables/t1/features", "/api/tables/sql", "/api/tables/geo/search",
-              "/api/tables/export.csv", "/api/nadlan/point", "/api/tables/t1/tiles/x"):
+              "/api/tables/export.csv", "/api/nadlan/point", "/api/tables/t1/tiles/x",
+              "/api/deals/search", "/api/deals/price-map/parcel/15/1/x.geojson",
+              "/api/buildings/floors"):
         assert not b.is_map_route(p), p
     assert b.limits_for("1.2.3.4", map_route=True) == (b.MAP_PER_MINUTE, b.MAP_PER_HOUR, b.MAP_PER_DAY)
     assert b.limits_for("k:standard:1", map_route=True) is None
