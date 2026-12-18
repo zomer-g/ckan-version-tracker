@@ -414,6 +414,7 @@ async def export_csv(
     sql: str | None = None,
     sql_b64: str | None = None,
     user: User = Depends(require_signed_in_user),
+    _sql_slot: None = Depends(sql_slot),
 ):
     """Run the SQL on the server and stream the full result (≤200k rows) as CSV
     over both schemas. First chunk is pulled eagerly so validation/SQL errors
@@ -440,9 +441,14 @@ async def export_csv(
         raise public_error(e, 400) from e
 
     async def _chain():
-        yield first
-        async for chunk in stream:
-            yield chunk
+        # Close the export when the client goes away, so its slot of the CSV
+        # gate and its connection come back now, not at garbage collection.
+        try:
+            yield first
+            async for chunk in stream:
+                yield chunk
+        finally:
+            await stream.aclose()
 
     headers = {"Content-Disposition": 'attachment; filename="over_query.csv"'}
     # OpenStreetMap rows: the licence travels with the file's response (a note

@@ -246,6 +246,7 @@ def test_readonly_txn_sets_the_backstop_first_inside_a_readonly_transaction(monk
         ("acquire",),
         ("begin", {"readonly": True}),
         ("execute", "SET LOCAL statement_timeout = '30s'"),
+        ("execute", "SET LOCAL idle_in_transaction_session_timeout = '30s'"),
         ("fetch", "SELECT 1"),
         ("end",),
         ("release",),
@@ -286,8 +287,10 @@ def test_readers_that_set_no_timeout_of_their_own_run_under_the_backstop(
     asyncio.run(call())
     begin = events.index(("begin", {"readonly": True}))
     assert events[begin + 1] == ("execute", "SET LOCAL statement_timeout = '30s'")
-    assert events[begin + 2][0] == "fetch"
-    assert events.index(("end",)) > begin + 2
+    assert events[begin + 2] == (
+        "execute", "SET LOCAL idle_in_transaction_session_timeout = '30s'")
+    assert events[begin + 3][0] == "fetch"
+    assert events.index(("end",)) > begin + 3
 
 
 def test_readwrite_pool_has_no_statement_timeout(monkeypatch):

@@ -51,6 +51,102 @@ def _batch_cost(request: Request) -> int:
     return len(body) if isinstance(body, list) else 1
 
 
+# ── per-user limits for Google-signed-in (JWT) users and personal keys ──────
+# Any Google account can sign in, and /mcp is outside the /api request budget,
+# so without these one account could keep the five-connection read-only pool
+# busy on its own (parallel run_sql calls, each up to its statement timeout).
+# A key already has a per-minute limit (api_keys.check_mcp_rate); JWT users
+# get one here, and both get a cap on requests RUNNING at once. A batch is
+# processed message by message, so a request is one query at a time: capping
+# requests caps the user's queries. The service gateway is exempt.
+MCP_USER_RATE = "120/minute"
+MCP_USER_RUNNING = 2
+MCP_BUSY_RETRY_AFTER = 5
+
+_running: dict[str, int] = {}
+_SLOTS_KEY = "_mcp_user_slots"
+
+
+def check_mcp_user_rate(user_id, cost: int = 1) -> int | None:
+    """None when this JWT user's call may go ahead; else the seconds until it
+    may. The rate limiter's own storage, a bucket per api_users id; a batch is
+    charged once per message, as a key's is."""
+    import time
+
+    from limits import parse
+
+    from app.rate_limit import limiter
+    item = parse(MCP_USER_RATE)
+    strategy = limiter.limiter
+    if strategy.hit(item, "mcp-user", str(user_id), cost=max(1, cost)):
+        return None
+    try:
+        reset_at, _ = strategy.get_window_stats(item, "mcp-user", str(user_id))
+        return max(1, int(reset_at - time.time()))
+    except Exception:  # noqa: BLE001
+        return 60
+
+
+def _take_running_slot(request: Request, who: str) -> bool:
+    """Hold one of ``who``'s MCP_USER_RUNNING slots until the request ends
+    (McpUserSlotMiddleware releases it). False when all are taken."""
+    state = request.scope.get("state")
+    held = state.get(_SLOTS_KEY) if isinstance(state, dict) else None
+    if held is None:
+        # Not under the middleware (a unit test calling authenticate
+        # directly): nothing would release the slot, so do not take one.
+        return True
+    if _running.get(who, 0) >= MCP_USER_RUNNING:
+        return False
+    _running[who] = _running.get(who, 0) + 1
+    held.append(who)
+    return True
+
+
+def _release_slots(held: list) -> None:
+    for who in held:
+        n = _running.get(who, 0) - 1
+        if n > 0:
+            _running[who] = n
+        else:
+            _running.pop(who, None)
+    held.clear()
+
+
+class McpUserSlotMiddleware:
+    """Pure ASGI: gives each HTTP request a list for the running-query slots
+    authenticate() takes, and releases them when the response is done (or the
+    request fails). Pure ASGI, not BaseHTTPMiddleware, so the slot is held for
+    the whole handler, in the same scope the route sees."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self.app(scope, receive, send)
+        held: list = []
+        scope.setdefault("state", {})[_SLOTS_KEY] = held
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _release_slots(held)
+
+
+def _too_many(description: str, wait: int) -> JSONResponse:
+    return JSONResponse(status_code=429, headers={"Retry-After": str(wait)},
+                        content={"error": "rate_limited", "error_description": description})
+
+
+async def _peek_body(request: Request) -> None:
+    """Parse the body now (Starlette caches it for the route) so a batch is
+    charged per message, not as one call."""
+    try:
+        await request.json()
+    except Exception:  # noqa: BLE001 — the route answers a parse error itself
+        pass
+
+
 async def _authenticate_key(request: Request, key: str, challenge_fn) -> McpUser | Response:
     """A personal API key on an MCP server: valid, in scope, under its limit."""
     from app.services import api_keys
@@ -66,19 +162,15 @@ async def _authenticate_key(request: Request, key: str, challenge_fn) -> McpUser
                             f"This API key does not open the {server} MCP server")
         resp.status_code = 403
         return resp
-    # Peek at the body (Starlette caches it for the route) so a batch is
-    # charged per message, not as one call.
-    try:
-        await request.json()
-    except Exception:  # noqa: BLE001 — the route answers a parse error itself
-        pass
+    await _peek_body(request)
     wait = api_keys.check_mcp_rate(p, _batch_cost(request))
     if wait is not None:
-        return JSONResponse(
-            status_code=429, headers={"Retry-After": str(wait)},
-            content={"error": "rate_limited",
-                     "error_description": f"API key over its MCP limit "
-                                          f"({api_keys.mcp_limit_for(p)}); retry in {wait}s"})
+        return _too_many(f"API key over its MCP limit "
+                         f"({api_keys.mcp_limit_for(p)}); retry in {wait}s", wait)
+    if not _take_running_slot(request, f"key:{p.id}"):
+        return _too_many(f"At most {MCP_USER_RUNNING} MCP requests of this API key "
+                         f"may run at once; retry in {MCP_BUSY_RETRY_AFTER}s",
+                         MCP_BUSY_RETRY_AFTER)
     current_api_key.set(p.id)
     return McpUser(id=API_KEY_USER_ID, email=f"api-key:{p.prefix}", tier=f"key:{p.tier}",
                    client_id=None, api_key_id=p.id)
@@ -190,6 +282,15 @@ async def authenticate(
     # address by joining api_users at read time, so the email is stored in
     # ONE table rather than copied into every request row.
     stamp_actor(request, "mcp_user", str(user.id), None)
+    await _peek_body(request)
+    wait = check_mcp_user_rate(user.id, _batch_cost(request))
+    if wait is not None:
+        return _too_many(f"Over the MCP limit of a signed-in user ({MCP_USER_RATE}); "
+                         f"retry in {wait}s", wait)
+    if not _take_running_slot(request, f"user:{user.id}"):
+        return _too_many(f"At most {MCP_USER_RUNNING} MCP requests of one user may "
+                         f"run at once; retry in {MCP_BUSY_RETRY_AFTER}s",
+                         MCP_BUSY_RETRY_AFTER)
     out = McpUser(id=user.id, email=user.email, tier=user.tier, client_id=claims.get("cid"))
     # The tool call that follows can run for a long time on other pools or
     # outbound HTTP; end this read transaction so the pooled connection is not
