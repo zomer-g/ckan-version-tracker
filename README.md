@@ -46,7 +46,8 @@ journalists, and researchers.
 - **Public REST API** — a stable, read-only `/api/v1` surface with a per-IP byte
   budget to guard against bulk scraping.
 - **Remote MCP server** — `over.org.il/mcp` exposes the version data to
-  Claude.ai / ChatGPT / Cursor via OAuth 2.1 + PKCE (invite-only).
+  Claude.ai / ChatGPT / Cursor via OAuth 2.1 + PKCE — open to anyone after a
+  Google sign-in, with no registration or approval.
 - **Google SSO + admin approval** — secure login via Google OAuth2; new tracking
   requests require admin approval.
 - **System health checks** — a daily light pass and a weekly full pass over
@@ -152,6 +153,16 @@ only what is ready to go live; work on a branch otherwise.
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No | Google OAuth2 credentials |
 | `APP_BASE_URL` | No | Public URL (`https://over.org.il`) |
 | `ODATA_API_KEY` | No | Legacy: API key for writing to odata.org.il |
+
+## Access / גישה
+
+- **API** — `/api/v1` is open to everyone, with no sign-in or key; a per-IP
+  budget guards against bulk scraping.
+- **MCP** — `/mcp` (and the other MCP servers) is open to anyone after a simple
+  Google sign-in. No registration, invitation or approval: the sign-in exists only
+  to protect the servers from abuse.
+- **SQL** — the `/data` console is open to anyone after the same Google sign-in,
+  with no registration or approval.
 
 ## API
 

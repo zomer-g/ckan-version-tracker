@@ -109,6 +109,7 @@ class Plan:
     sql: str
     params: list
     fields: list[Field]
+    spatial_join: bool = field(default=False, kw_only=True)   # has a join_within step
     geo: str | None
     credits: list[str]
     shape: bool = False                 # the statement returns an outline column (shape)
@@ -193,6 +194,7 @@ class _Compiler:
         self.geo: str | None = None     # "geom" (column g) | "point" (lng, lat) | None
         self.order: list[str] = []
         self.credits: list[str] = []
+        self.spatial_join = False
 
     # helpers
     def p(self, v) -> str:
@@ -436,6 +438,7 @@ class _Compiler:
             raise RecipeError(f"שלב {i}: join_within צריך שורות עם גאומטריה, לפני group")
         other = self.table(st.get("from"))
         take = self._take(st, i, other, set())
+        self.spatial_join = True
         pt = self.point("p.")
         inner = ", ".join(f"o.{_qi(c)} AS {a}" for c, a, _ in take)
         kind = "JOIN" if st.get("inside_only") is True else "LEFT JOIN"
@@ -534,7 +537,7 @@ def compile_recipe(recipe, tables: dict[str, Table], ext: str, shape: bool = Fal
     if shape and not with_shape:
         fallback = "grouped" if c.geo == "point" else "no_geometry"
     return Plan(c.finish(with_shape), c.params, list(c.fields.values()), c.geo, c.credits,
-                shape=with_shape, shape_fallback=fallback)
+                shape=with_shape, shape_fallback=fallback, spatial_join=c.spatial_join)
 
 
 def geometry_mode(v) -> bool:
