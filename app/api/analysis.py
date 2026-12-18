@@ -48,6 +48,11 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 _runs = asyncio.Semaphore(HEAVY_RUNS)
 
+JOIN_TOO_LARGE = (
+    f"החיבור המרחבי (join_within) לא הסתיים תוך {TIMEOUT_MS // 1000} שניות: יש יותר מדי "
+    "שורות לבדוק מול השטחים. צמצמו לאזור לפני החיבור: שלב within עם bbox או polygon "
+    "(למשל עיר או מחוז), או סננו את השכבה (filter) לפני join_within.")
+
 
 def require_analysis_key(request: Request):
     """403 unless the request carries a verified API key with the analysis
@@ -175,6 +180,12 @@ async def run_recipe(
     try:
         records = await execute(plan)
     except asyncpg.exceptions.QueryCanceledError:
+        if plan.spatial_join:
+            # A spatial join over a whole national layer: every row is tested
+            # against large (TOASTed) area polygons, ~0.3-0.6 ms a row on the
+            # production database, so a million rows cannot finish in time.
+            # Nothing a retry changes: say what will (docs/analysis-api.md).
+            return _error(422, JOIN_TOO_LARGE, "join_too_large")
         return _error(504, f"הניתוח ארך יותר מ-{TIMEOUT_MS // 1000} שניות. צמצמו אזור, "
                            "סננו קודם, או קבצו.", "timeout")
     except asyncpg.PostgresError as e:

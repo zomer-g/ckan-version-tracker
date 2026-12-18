@@ -404,6 +404,30 @@ def test_timeout_is_504_and_a_full_queue_503(route, monkeypatch):
     assert r.status_code == 503 and r.headers["retry-after"]
 
 
+def test_a_spatial_join_that_times_out_is_a_422_that_says_to_narrow_the_area(route, monkeypatch):
+    import asyncpg
+    s, c, calls = route
+    h = {"X-API-Key": s.add(("analysis",))}
+
+    async def slow(plan):
+        raise asyncpg.exceptions.QueryCanceledError("canceling statement due to statement timeout")
+    monkeypatch.setattr(A, "execute", slow)
+    body = {"steps": [SRC, {"op": "join_within", "from": "govmap_2_areas", "fields": ["name"],
+                            "inside_only": True},
+                      {"op": "group", "by": ["name"]}]}
+    r = c.post("/api/analysis/run", json=body, headers=h)
+    assert r.status_code == 422 and r.json()["error"] == "join_too_large"
+    assert "within" in r.json()["detail"] and "צמצמו" in r.json()["detail"]
+    assert r.headers["cache-control"] == "no-store"
+    # without a spatial join a timeout stays a 504
+    assert c.post("/api/analysis/run", json=BODY, headers=h).status_code == 504
+
+
+def test_the_plan_knows_it_joins_in_space():
+    assert not compile_([SRC]).spatial_join
+    assert compile_([SRC, {"op": "join_within", "from": "govmap_2_areas"}]).spatial_join
+
+
 # ── for real, on a throwaway PostGIS ─────────────────────────────────────────
 
 DSN = os.environ.get("OVER_TEST_PG_DSN")
