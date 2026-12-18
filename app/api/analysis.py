@@ -1,6 +1,7 @@
 """Analysis recipes run on OVER's PostGIS, for omap.org.il's analysis workspace.
 
-    POST /api/analysis/run    {"steps": [...]}  -> {columns, rows, geo, credits, n, truncated, ms, cache}
+    POST /api/analysis/run    {"steps": [...], "geometry"?: "point"|"shape"}
+                              -> {columns, rows, geo, credits, n, truncated, ms, cache}
     GET  /api/analysis/ops    the steps, aggregates and limits this server accepts
 
 Only an API key with the ``analysis`` scope (app/services/api_keys.py) may call
@@ -151,12 +152,15 @@ async def run_recipe(
     t0 = time.monotonic()
     recipe = {"steps": body.get("steps")}
     try:
+        shape = E.geometry_mode(body.get("geometry"))
+        if shape:
+            recipe["geometry"] = "shape"     # part of the cache key
         if len(json.dumps(recipe, ensure_ascii=False, default=str)) > MAX_BODY_CHARS:
             raise E.RecipeError("המתכון גדול מדי")
         ids = E.table_ids(recipe)
         tables = await resolve_tables(ids, db)
         await release_connection(db)
-        plan = E.compile_recipe(recipe, tables, postgis_schema.qschema())
+        plan = E.compile_recipe(recipe, tables, postgis_schema.qschema(), shape=shape)
     except E.RecipeError as e:
         return _error(422, str(e), "bad_recipe")
 
@@ -197,7 +201,11 @@ async def ops(_key=Depends(require_analysis_key)):
         "steps": list(E.STEP_OPS),
         "filter_ops": sorted(E.OPS),
         "aggs": sorted(E.AGGS),
+        "options": ["geometry:shape"],
         "limits": {"steps": E.MAX_STEPS, "rows_out": E.MAX_OUT, "tables": E.MAX_TABLES,
                    "timeout_ms": TIMEOUT_MS, "heavy_runs": HEAVY_RUNS,
-                   "polygon_points": E.MAX_RING, "list_values": E.MAX_LIST},
+                   "polygon_points": E.MAX_RING, "list_values": E.MAX_LIST,
+                   "shape_tolerance_deg": E.SHAPE_TOLERANCE, "shape_digits": E.SHAPE_DIGITS,
+                   "shape_ring_points": E.SHAPE_RING_POINTS,
+                   "shape_bytes": E.SHAPE_MAX_BYTES},
     }
