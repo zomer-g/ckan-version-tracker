@@ -27,6 +27,11 @@ The view carries the table's own columns plus ``first_seen``. It leaves out
 matters: hash_compaction changes that column's TYPE, and Postgres refuses to
 change the type of a column a view depends on.
 
+The idx mirror's tables (index_mirror.py) get views too, once they carry its
+``_last_seen`` stamp: same rule, its own column name. A view may also add a
+derived column (DERIVED below), such as the town of a bus stop, which the
+source only gives inside a free-text address.
+
 Tables are dropped with CASCADE (append_store.drop_table), which takes the
 view with them. A table that gains a column gets its view rebuilt, because the
 view's comment holds a signature of the column list. Both are checked at boot
@@ -45,11 +50,31 @@ logger = logging.getLogger(__name__)
 
 SCHEMA = "current"
 VALIDITY_COL = "last_seen"
+# The idx mirror (index_mirror.py) stamps its own rows the same way, under a
+# bookkeeping name of its own: its tables hold the source's columns verbatim,
+# and a source may well publish a column called last_seen.
+IDX_SCHEMA = "idx"
+IDX_VALIDITY_COL = "_last_seen"
+_VALIDITY = {"public": VALIDITY_COL, IDX_SCHEMA: IDX_VALIDITY_COL}
 # Columns a "current" view does not carry: the validity stamp is always NULL
 # in it, and the dedup hash is bookkeeping whose type hash_compaction alters.
-_OMIT = {VALIDITY_COL, "row_hash", "_row_hash"}
+_OMIT = {VALIDITY_COL, IDX_VALIDITY_COL, "row_hash", "_row_hash"}
 _CHECK_TTL = 600
 _state: dict = {"checked_at": 0.0, "views": frozenset()}
+
+# Columns a view adds, computed from a source column, so a question the source
+# answers only inside free text can be asked as a column. Each: (name, source
+# column it needs, SQL expression over that column, caption). Added only when
+# the table has the source column and no column of that name of its own.
+#
+# city: the Ministry of Transport's bus-stop layer packs the address into one
+# field, "רחוב: X עיר: Y רציף: Z קומה: ". The town is what sits between
+# "עיר:" and the next label (or the end), trimmed; NULL when there is none.
+_CITY_EXPR = (r"NULLIF(btrim(regexp_replace(substring({c} from 'עיר:(.*)$'), "
+              r"'\s*(רציף|קומה):.*$', '')), '')")
+DERIVED: list[tuple[str, str, str, str]] = [
+    ("city", "stop_desc", _CITY_EXPR, "עיר (מתוך stop_desc)"),
+]
 
 
 def _qi(name: str) -> str:
@@ -60,25 +85,40 @@ def _lit(value) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def derived(columns: list[str]) -> list[tuple[str, str, str]]:
+    """[(name, SQL expression, caption)] a view over ``columns`` adds (pure)."""
+    have = set(columns)
+    return [(name, expr.format(c=_qi(src)), caption)
+            for name, src, expr, caption in DERIVED
+            if src in have and name not in have]
+
+
 def view_columns(columns: list[str]) -> list[str]:
-    """The base table's columns a view exposes, in table order (pure)."""
-    return [c for c in columns if c not in _OMIT]
+    """The columns a view exposes, in table order, then the derived ones
+    (pure). Idempotent: a list that already names a derived column (the
+    catalog's, which lists them) does not get it twice."""
+    base = [c for c in columns if c not in _OMIT]
+    return base + [name for name, _e, _c in derived(base)]
 
 
 def signature(columns: list[str]) -> str:
-    """Changes whenever the base table's column list does (pure)."""
-    raw = json.dumps(columns, ensure_ascii=False)
+    """Changes whenever the base table's column list does (pure). The derived
+    expressions are part of it, so changing one rebuilds every view."""
+    raw = json.dumps([columns, DERIVED], ensure_ascii=False)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
-def view_sql(table: str, columns: list[str]) -> str | None:
+def view_sql(table: str, columns: list[str], schema: str = "public") -> str | None:
     """Body of ``current.<table>`` (pure). None when there is nothing to show."""
-    cols = view_columns(columns)
-    if not cols or VALIDITY_COL not in columns:
+    validity = _VALIDITY.get(schema)
+    base = [c for c in columns if c not in _OMIT]
+    if not base or validity is None or validity not in columns:
         return None
-    return (f"SELECT {', '.join(_qi(c) for c in cols)}\n"
-            f"FROM public.{_qi(table)}\n"
-            f"WHERE {_qi(VALIDITY_COL)} IS NULL")
+    sel = [_qi(c) for c in base] + [f"{expr} AS {_qi(name)}"
+                                     for name, expr, _c in derived(base)]
+    return (f"SELECT {', '.join(sel)}\n"
+            f"FROM {_qi(schema) if schema != 'public' else 'public'}.{_qi(table)}\n"
+            f"WHERE {_qi(validity)} IS NULL")
 
 
 def view_ref(table: str) -> str:
@@ -92,34 +132,38 @@ def known_views() -> frozenset[str]:
     return _state["views"]
 
 
-async def _tables(conn) -> dict[str, list[str]]:
-    """{table: [columns in order]} for every public append table whose
-    ``last_seen`` is OVER's validity stamp (timestamptz). A source that
-    publishes its own ``last_seen`` column gets no validity column
-    (append_store.ensure_table), and its text column must not be mistaken
-    for one."""
+async def _tables(conn) -> dict[str, tuple[str, list[str]]]:
+    """{table: (schema, [columns in order])} for every table whose validity
+    stamp is OVER's (timestamptz): public append tables with ``last_seen``
+    and idx mirror tables with ``_last_seen``. A source that publishes its own
+    ``last_seen`` column gets no validity column (append_store.ensure_table),
+    and its text column must not be mistaken for one. The idx mirror's
+    staging tables (``…__stg``) are never views."""
     rows = await conn.fetch(
         """
-        SELECT c.table_name, c.column_name
+        SELECT c.table_schema, c.table_name, c.column_name
         FROM information_schema.columns c
-        WHERE c.table_schema = 'public'
-          AND c.table_name LIKE 'append\\_%'
+        WHERE ((c.table_schema = 'public' AND c.table_name LIKE 'append\\_%')
+               OR (c.table_schema = $2 AND c.table_name NOT LIKE '%\\_\\_stg'))
           AND EXISTS (
               SELECT 1 FROM information_schema.columns v
-              WHERE v.table_schema = 'public' AND v.table_name = c.table_name
-                AND v.column_name = $1
+              WHERE v.table_schema = c.table_schema AND v.table_name = c.table_name
+                AND v.column_name = CASE c.table_schema WHEN 'public' THEN $1 ELSE $3 END
                 AND v.data_type = 'timestamp with time zone')
           AND EXISTS (
               SELECT 1 FROM information_schema.tables t
-              WHERE t.table_schema = 'public' AND t.table_name = c.table_name
+              WHERE t.table_schema = c.table_schema AND t.table_name = c.table_name
                 AND t.table_type = 'BASE TABLE')
-        ORDER BY c.table_name, c.ordinal_position
+        ORDER BY c.table_schema DESC, c.table_name, c.ordinal_position
         """,
-        VALIDITY_COL,
+        VALIDITY_COL, IDX_SCHEMA, IDX_VALIDITY_COL,
     )
-    out: dict[str, list[str]] = {}
+    out: dict[str, tuple[str, list[str]]] = {}
     for r in rows:
-        out.setdefault(r["table_name"], []).append(r["column_name"])
+        schema, table = r["table_schema"], r["table_name"]
+        got = out.setdefault(table, (schema, []))
+        if got[0] == schema:          # one name in both schemas: public wins
+            got[1].append(r["column_name"])
     return out
 
 
@@ -161,8 +205,8 @@ async def ensure_views(*, force: bool = False) -> dict:
         existing = await _existing(conn)
         have: set[str] = set()
 
-        for table, columns in tables.items():
-            body = view_sql(table, columns)
+        for table, (schema, columns) in tables.items():
+            body = view_sql(table, columns, schema)
             if body is None:
                 continue
             sig = signature(columns)
@@ -178,7 +222,7 @@ async def ensure_views(*, force: bool = False) -> dict:
                     await conn.execute(f"CREATE VIEW {ref} AS\n{body}")
                     await conn.execute(
                         f"COMMENT ON VIEW {ref} IS "
-                        f"{_lit('השורות שבתוקף עכשיו ב-public.' + table + ' · sig=' + sig)}")
+                        f"{_lit('השורות שבתוקף עכשיו ב-' + schema + '.' + table + ' · sig=' + sig)}")
                     if role:
                         await conn.execute(f"GRANT SELECT ON {ref} TO {_qi(role)}")
                 built += 1

@@ -104,11 +104,23 @@ STATE_TABLE = "_sync_state"
 # since last month" without diffing R2 objects by hand.
 HASH_COLUMN = "_row_hash"
 FIRST_SEEN_COLUMN = "_first_seen"
+# `_last_seen` is when a row stopped being in the source's snapshot: set by the
+# incremental sync for every open row the new CSV does not carry, cleared again
+# if the row comes back. NULL = in the latest snapshot. It is what lets the
+# catalogue, the map, /features and the analysis engine read the CURRENT layer
+# (current.<table>, app/services/current_views.py) while the table keeps every
+# row ever seen. Without it a layer whose rows change between versions stacked
+# up: GovMap renumbers objectId on every load, so the bus stops (layer 20) held
+# 173,755 rows for ~35,000 stops after eight loads.
+LAST_SEEN_COLUMN = "_last_seen"
+#: A snapshot smaller than this share of the open rows closes nothing: far more
+#: likely a truncated download or a partial scrape than half a layer removed.
+MIN_SNAPSHOT_FRACTION = 0.5
 
 # Source columns the loader drops rather than lets collide with its own. `_id`
 # was already excluded (it is CKAN's, and meaningless once mirrored); the other
 # two would silently shadow the columns this module writes.
-SYSTEM_COLUMNS = frozenset({"_id", HASH_COLUMN, FIRST_SEEN_COLUMN})
+SYSTEM_COLUMNS = frozenset({"_id", HASH_COLUMN, FIRST_SEEN_COLUMN, LAST_SEEN_COLUMN})
 
 # Process-local cache of the checkpoint read — see loaded_versions(). None =
 # not read yet / invalidated. Every writer of STATE_TABLE that can change what
@@ -907,7 +919,8 @@ async def _rebuild(conn, tmp: str, table: str, columns: list[str],
     await conn.execute(
         f"CREATE TABLE {_qt(staging)} ({defs}, "
         f"{_qi(HASH_COLUMN)} uuid, "
-        f"{_qi(FIRST_SEEN_COLUMN)} timestamptz NOT NULL DEFAULT now())")
+        f"{_qi(FIRST_SEEN_COLUMN)} timestamptz NOT NULL DEFAULT now(), "
+        f"{_qi(LAST_SEEN_COLUMN)} timestamptz)")
 
     rows = 0
     try:
@@ -990,14 +1003,12 @@ async def _append(conn, tmp: str, table: str, live_cols: list[str],
     rebuild is the honest answer to "the whole column changed meaning"."""
     staging = _staging_name(table)
     defs = ", ".join(f"{_qi(c)} text" for c in columns)
-    src = ", ".join(_qi(c) for c in live_cols)
     rows = 0
     # Same name the rebuild path stages under, on purpose: one stray-object shape
     # to reason about, and either path's pre-emptive DROP cleans up after the
-    # other. The INSERT is a single statement and therefore atomic on its own —
-    # the delta lands whole or not at all — so no explicit transaction is needed
-    # around the load, and holding one open across a multi-minute COPY would only
-    # pin the target table for longer.
+    # other. No transaction is held open across the multi-minute COPY, which
+    # would only pin the target table for longer; the insert, reopen and close
+    # that follow it share one, so the delta lands whole or not at all.
     await conn.execute(f"DROP TABLE IF EXISTS {_qt(staging)}")
     # A plain (logged) table: xhostd refuses UNLOGGED outright — "UNLOGGED
     # tables and sequences are not supported on xhost", since it backs up and
@@ -1025,22 +1036,42 @@ async def _append(conn, tmp: str, table: str, live_cols: list[str],
                             live_crs, new_crs)
                 return None
 
-        # The CTE's hash column is prefixed because a source column really can
-        # be called anything — an index CSV with an `_h` column would otherwise
-        # make this ambiguous.
+        # The staged snapshot's hash, once, indexed: the insert, the reopen and
+        # the close below all probe it. The column is prefixed because a source
+        # column really can be called anything.
         as_uuid = await _hash_is_uuid(conn, table)
-        tag = await conn.execute(f"""
-            WITH h AS (
-                SELECT {src}, {_hash_expr(live_cols, alias='s', as_uuid=as_uuid)} AS _idx_h
-                FROM {_qt(staging)} s
-            )
-            INSERT INTO {_qt(table)} ({src}, {_qi(HASH_COLUMN)})
-            SELECT {src}, h._idx_h FROM h
-            WHERE NOT EXISTS (
-                SELECT 1 FROM {_qt(table)} f
-                WHERE f.{_qi(HASH_COLUMN)} = h._idx_h
-            )
-        """)
+        await conn.execute(
+            f"ALTER TABLE {_qt(staging)} ADD COLUMN _idx_h {'uuid' if as_uuid else 'text'}")
+        await conn.execute(
+            f"UPDATE {_qt(staging)} s SET _idx_h = "
+            f"{_hash_expr(live_cols, alias='s', as_uuid=as_uuid)}")
+        await conn.execute(
+            f"CREATE INDEX {_qi(_index_name(staging, 'h_ix'))} ON {_qt(staging)} (_idx_h)")
+        await conn.execute(f"ANALYZE {_qt(staging)}")
+        # A table mirrored before the validity stamp: every row it holds
+        # counts as open until this sync measures it.
+        first = not await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = $1 AND table_name = $2 AND column_name = $3)",
+            SCHEMA, table, LAST_SEEN_COLUMN)
+        await conn.execute(
+            f"ALTER TABLE {_qt(table)} ADD COLUMN IF NOT EXISTS "
+            f"{_qi(LAST_SEEN_COLUMN)} timestamptz")
+        open_rows = await conn.fetchval(
+            f"SELECT count(*) FROM {_qt(table)} WHERE {_qi(LAST_SEEN_COLUMN)} IS NULL")
+        sqls = append_sync_sql(table, staging, live_cols)
+        async with conn.transaction():
+            # One transaction: a reader of current.<table> sees the previous
+            # snapshot or this one, never the new rows beside the old.
+            tag = await conn.execute(sqls["insert"])
+            reopened = _count(await conn.execute(sqls["reopen"]))
+            refusal = close_refusal(open_rows=int(open_rows or 0), snapshot=rows,
+                                    first=first)
+            closed = 0
+            if refusal is None:
+                closed = _count(await conn.execute(sqls["close"]))
+            else:
+                logger.warning("idx mirror: %s — not closing: %s", table, refusal)
     finally:
         try:
             await conn.execute(f"DROP TABLE IF EXISTS {_qt(staging)}")
@@ -1058,7 +1089,56 @@ async def _append(conn, tmp: str, table: str, live_cols: list[str],
         await conn.execute(f"ANALYZE {_qt(table)}")
     total = await conn.fetchval(f"SELECT count(*) FROM {_qt(table)}")
     return {"rows": int(total or 0), "new_rows": new_rows, "seen_rows": rows,
+            "closed_rows": closed, "reopened_rows": reopened, "close_refused": refusal,
             "mode": "append", "geom": geom}
+
+
+def _count(tag) -> int:
+    try:
+        return int(str(tag).rsplit(" ", 1)[-1])
+    except (ValueError, AttributeError):
+        return 0
+
+
+def close_refusal(*, open_rows: int, snapshot: int, first: bool = False) -> str | None:
+    """Why this sync must not close rows, or None (pure). An empty snapshot,
+    or one under MIN_SNAPSHOT_FRACTION of the open rows, is a broken load far
+    more often than a layer that lost half its features: the rows stay open
+    and the next version measures again.
+
+    ``first``: the table is stamped for the first time, so its open rows are
+    every state it ever appended (a GovMap layer that renumbers its features
+    on every load holds several snapshots stacked) and are no measure of the
+    source's size. Only an empty snapshot is refused then. Closing stamps
+    rows, it never deletes them, and a row the next snapshot carries again is
+    reopened."""
+    if snapshot <= 0:
+        return "empty snapshot"
+    if not first and open_rows and snapshot < open_rows * MIN_SNAPSHOT_FRACTION:
+        return (f"snapshot of {snapshot:,} rows is under {MIN_SNAPSHOT_FRACTION:.0%} "
+                f"of the {open_rows:,} open rows")
+    return None
+
+
+def append_sync_sql(table: str, staging: str, live_cols: list[str]) -> dict[str, str]:
+    """The three statements of an incremental sync (pure), against a staging
+    table whose ``_idx_h`` holds each snapshot row's hash:
+
+    * ``insert``: snapshot rows the table does not hold;
+    * ``reopen``: closed rows the snapshot carries again (``_last_seen`` NULL);
+    * ``close``: open rows the snapshot no longer carries (``_last_seen`` now)."""
+    src = ", ".join(_qi(c) for c in live_cols)
+    t, st = _qt(table), _qt(staging)
+    h, ls = _qi(HASH_COLUMN), _qi(LAST_SEEN_COLUMN)
+    return {
+        "insert": (f"INSERT INTO {t} ({src}, {h}) "
+                   f"SELECT {', '.join('s.' + _qi(c) for c in live_cols)}, s._idx_h "
+                   f"FROM {st} s WHERE NOT EXISTS (SELECT 1 FROM {t} f WHERE f.{h} = s._idx_h)"),
+        "reopen": (f"UPDATE {t} f SET {ls} = NULL WHERE f.{ls} IS NOT NULL "
+                   f"AND EXISTS (SELECT 1 FROM {st} s WHERE s._idx_h = f.{h})"),
+        "close": (f"UPDATE {t} f SET {ls} = now() WHERE f.{ls} IS NULL "
+                  f"AND NOT EXISTS (SELECT 1 FROM {st} s WHERE s._idx_h = f.{h})"),
+    }
 
 
 async def load_index_csv(r2_value: str, table: str, *,

@@ -473,7 +473,7 @@ def _check_sql(table: str, tol_m: float = 0.0) -> tuple[str, str]:
                zz_src.geom
         FROM {src} zz_src
         CROSS JOIN LATERAL (SELECT to_jsonb(zz_src) - 'geom' - 'geometry_wkt'
-                                   - '_row_hash' - '_first_seen' AS j) a
+                                   - '_row_hash' - '_first_seen' - '_last_seen' AS j) a
         WHERE zz_src.geom IS NOT NULL
           AND NOT {touches(None, 'zz_src.geom')}{near_clause}
         ON CONFLICT (dataset_id, row_hash) DO NOTHING

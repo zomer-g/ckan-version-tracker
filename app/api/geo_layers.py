@@ -92,7 +92,7 @@ LIST_HEADERS = {"Cache-Control": "public, max-age=300, stale-while-revalidate=36
 
 # Columns that are bookkeeping or duplicate the geometry, never shown.
 HIDDEN = {"geom", "geometry_wkt", "_row_hash", "_first_seen", "first_seen",
-          "last_seen", "shape_length", "shape_area", "shape_leng", "shape__area",
+          "last_seen", "_last_seen", "shape_length", "shape_area", "shape_leng", "shape__area",
           "shape__length", "shape_le_1", "x", "y", "e_ord", "n_ord"}
 
 

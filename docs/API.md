@@ -605,8 +605,9 @@ the server cap) and `offset`.
 - **`columns` omitted:** every column of the table comes back in `properties`,
   except `geom` (it is the feature's geometry), `geometry_wkt` (the same shape
   as text) and `_row_hash` (bookkeeping). A table with history is read from its
-  current view, so `last_seen` and `row_hash` are not there either;
-  `history=1` reads the whole table.
+  current view, so `last_seen` / `_last_seen` and `row_hash` are not there
+  either, and the view's derived columns (such as `city`, below) are;
+  `history=1` reads the whole table, without the derived columns.
 - **`columns=a,b`:** only those, each checked against the table's column
   list (400 on an unknown name).
 - **Errors:** 404 for an unknown table or one without `geom`; 400 for a bad
@@ -615,6 +616,40 @@ the server cap) and `offset`.
   seconds). Never a 500 for a busy pool: until 2026-12-18 the optional
   `import_warning` lookup could wait on a full pool and answer 500, whatever
   `columns` was.
+
+## Current rows of collection indexes (`idx`): `current.<table>`
+
+The `idx` schema mirrors each scraper/GovMap dataset's index CSV, one table per
+dataset, synced by append: rows whose hash the table lacks are added. Until
+2026-12 nothing was ever closed, so a source whose rows all change between
+loads stacked every load. GovMap renumbers `objectId` on each load of a layer,
+so the bus-stop layer (`govmap_20_42de706b_41734d96`, "תחנות אוטובוס — משרד
+התחבורה") held 173,755 rows over 8 loads for about 35,000 stops, and every count
+on it was about five times too large.
+
+- **`_last_seen`** (timestamptz, bookkeeping): set when a sync's snapshot no
+  longer carries the row, cleared if a later snapshot carries it again. Rows are
+  never deleted; `_first_seen` still says when a row first arrived.
+- A sync closes nothing when the snapshot is empty, or (from the second stamped
+  sync on) under half of the rows open before it: that is a broken load more
+  often than a layer that lost half its features. The response of the sync
+  says so in `close_refused`. On a table's first stamped sync only the empty
+  check applies, since its open rows are every load it ever stacked.
+- **`current.<table>`**: a view of the rows with `_last_seen IS NULL`, under
+  the same name, without `_last_seen` and `_row_hash`. In the catalog
+  (`/api/tables`, `/api/tables/geo/layers`, the MCP SQL server's table info) it
+  is the record's `current_table`; map tiles, `/features` and
+  `/api/analysis` read it instead of the table. `idx.<table>` keeps every state.
+- **Derived columns.** A view adds `city` where the table has `stop_desc` and
+  no `city` of its own: the text between `עיר:` and the next label
+  (`רציף:` / `קומה:`) or the end, trimmed, NULL when empty. In the catalog it is
+  flagged `"derived": true`; it exists in the view only. Measured on production
+  (2026-12-18): all 5,401 stops of the latest bus-stop load have a city, 426
+  distinct (ירושלים 1,753).
+- **Existing tables:** a table gets `_last_seen` and its view on its next sync.
+  Until then it has no `current_table` and reads as before. A forced rebuild
+  (admin, `force_rebuild`) loads only the latest snapshot and heals a stacked
+  table at once.
 
 ## Building floors tiles: `/api/buildings/floors/{z}/{x}/{y}.geojson`
 

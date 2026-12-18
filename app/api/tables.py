@@ -214,12 +214,13 @@ async def table_features(
     await release_connection(db)
     if rec is None:
         raise HTTPException(status_code=404, detail="Unknown table")
-    names = [c["name"] for c in (rec.get("columns") or [])]
+    # Derived columns live in the current view only.
+    names = [c["name"] for c in (rec.get("columns") or []) if not c.get("derived")]
     schema = rec["schema"]
     current = bool(rec.get("current_table")) and not history
     if current:
         # Same table name in the current schema; the view leaves out the
-        # validity stamp and the dedup hash.
+        # validity stamp and the dedup hash, and adds its derived columns.
         schema = current_views.SCHEMA
         names = current_views.view_columns(names)
     if "geom" not in names:
@@ -234,7 +235,7 @@ async def table_features(
     # payload nobody wants twice in the same response) and the mirror's
     # bookkeeping. ?columns= narrows further, and is validated against the live
     # column list rather than trusted.
-    default = [c for c in names if c not in ("geom", "geometry_wkt", "_row_hash")]
+    default = [c for c in names if c not in ("geom", "geometry_wkt", "_row_hash", "_last_seen")]
     if columns:
         wanted = [c.strip() for c in columns.split(",") if c.strip()]
         unknown = [c for c in wanted if c not in names]
