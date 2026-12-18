@@ -133,7 +133,7 @@ async def resolve_tables(ids: list[str], db: AsyncSession) -> dict[str, E.Table]
         version = json.dumps([rec.get("version_id"), list(geo_layers._signature(rec, compact))],
                              default=str)
         out[tid] = E.Table(id=tid, relation=geo_layers._source(rec), columns=cols,
-                           credit=credit, version=version)
+                           credit=credit, version=version, title=title)
     return out
 
 
@@ -292,4 +292,6 @@ async def ops(_key=Depends(require_analysis_key)):
                    "shape_tolerance_deg": E.SHAPE_TOLERANCE, "shape_digits": E.SHAPE_DIGITS,
                    "shape_ring_points": E.SHAPE_RING_POINTS,
                    "shape_bytes": E.SHAPE_MAX_BYTES},
+        # area_edge: a Polygon/MultiPolygon row is measured from its edge
+        "near": {"modes": list(E.NEAR_MODES), "max_within_m": E.NEAR_MAX, "area_edge": True},
     }
