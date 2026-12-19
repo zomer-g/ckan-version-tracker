@@ -14,7 +14,7 @@ from app.auth import security
 from app.config import settings
 from app.database import Base
 from app.mcp import oauth
-from app.models.mcp import ApiUser, McpOauthClient, McpRefreshToken
+from app.models.mcp import ApiUser, McpOauthClient, McpOauthCode, McpRefreshToken
 from app.models.user import User  # noqa: F401 — api_users.invited_by FK target
 
 SECRET = "s" * 40
@@ -66,7 +66,8 @@ def test_mcp_state_without_its_audience_is_refused():
 
 # ── MCP refresh rotation ─────────────────────────────────────────────────────
 
-_TABLES = [ApiUser.__table__, McpOauthClient.__table__, McpRefreshToken.__table__]
+_TABLES = [ApiUser.__table__, McpOauthClient.__table__, McpRefreshToken.__table__,
+           McpOauthCode.__table__]
 
 
 class _Req:
@@ -87,7 +88,8 @@ def db():
         async with Session() as s:
             s.add(ApiUser(id=user_id, email="a@x.org", is_active=True))
             s.add(McpOauthClient(client_id=client_id, client_name="c", redirect_uris=[],
-                                 grant_types=[], response_types=[]))
+                                 grant_types=[], response_types=[],
+                                 token_endpoint_auth_method="none"))
             await s.commit()
     asyncio.run(setup())
     s = Session()
@@ -136,3 +138,81 @@ def test_refresh_for_another_user_is_refused(db):
         return await oauth._spend_refresh(db, c)
 
     assert asyncio.run(run())[1]
+
+
+def test_retry_inside_grace_gets_the_same_successor(db):
+    """A lost response retried (or two racing refreshes of one client) must
+    not fork the family into two live chains: the retry is handed the very
+    token the first call issued."""
+    from sqlalchemy import func, select
+
+    uid, cid = db.ids
+
+    async def run():
+        first = _claims(await oauth._issue_refresh(db, _Req(), uid, cid))
+        succ = oauth._successor_jti(first["jti"])
+        fam, err = await oauth._spend_refresh(db, first)
+        assert err is None
+        a = await oauth._issue_refresh(db, _Req(), uid, cid, family=fam, jti=succ)
+        fam2, err2 = await oauth._spend_refresh(db, first)   # the retry
+        assert err2 is None and fam2 == fam
+        b = await oauth._issue_refresh(db, _Req(), uid, cid, family=fam2, jti=succ)
+        assert a == b
+        n = (await db.execute(select(func.count()).select_from(McpRefreshToken)
+                              .where(McpRefreshToken.family == fam))).scalar()
+        assert n == 2   # the spent token and ONE successor
+        # The successor is a normal single-use token from here on.
+        assert (await oauth._spend_refresh(db, _claims(b)))[1] is None
+
+    asyncio.run(run())
+
+
+class _TokenReq(_Req):
+    def __init__(self, body):
+        self._body = body
+
+    async def form(self):
+        return self._body
+
+
+def test_token_endpoint_refresh_retry_is_idempotent(db):
+    uid, cid = db.ids
+
+    async def run():
+        tok = await oauth._issue_refresh(db, _Req(), uid, cid)
+        body = {"grant_type": "refresh_token", "client_id": cid, "refresh_token": tok}
+        r1 = await oauth.token(_TokenReq(body), db)
+        r2 = await oauth.token(_TokenReq(body), db)
+        import json
+        assert r1.status_code == r2.status_code == 200
+        assert json.loads(r1.body)["refresh_token"] == json.loads(r2.body)["refresh_token"]
+
+    asyncio.run(run())
+
+
+def test_authorization_code_redeems_once(db):
+    """DELETE … RETURNING: the code is handed to one redemption only."""
+    import base64
+    import hashlib
+    import json
+
+    uid, cid = db.ids
+    verifier = "v" * 50
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+    async def run():
+        db.add(McpOauthCode(code="the-code", client_id=uuid.UUID(cid), api_user_id=uuid.UUID(uid),
+                            redirect_uri="https://claude.ai/cb", code_challenge=challenge,
+                            code_challenge_method="S256", scope="mcp",
+                            expires_at=datetime.now(timezone.utc) + timedelta(minutes=5)))
+        await db.commit()
+        body = {"grant_type": "authorization_code", "client_id": cid, "code": "the-code",
+                "code_verifier": verifier, "redirect_uri": "https://claude.ai/cb"}
+        r1 = await oauth.token(_TokenReq(body), db)
+        r2 = await oauth.token(_TokenReq(body), db)
+        assert r1.status_code == 200, r1.body
+        assert json.loads(r1.body)["access_token"]
+        assert r2.status_code == 400
+        assert "not found" in json.loads(r2.body)["error_description"]
+
+    asyncio.run(run())

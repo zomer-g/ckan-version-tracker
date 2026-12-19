@@ -99,6 +99,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# OAuth codes/state and URL-borne keys out of the uvicorn access log.
+from app import access_log_redact as _access_log_redact
+_access_log_redact.install()
+
 
 def _guard_db_separation() -> bool:
     """Report whether the public SQL consoles share a database with the secrets.
@@ -749,15 +753,34 @@ async def _body_size_cap(request, call_next):
     return await call_next(request)
 
 
+# Responses that depend on who is asking must not be kept by a browser cache
+# or a shared cache in between. Sign-in, the admin API and the OAuth endpoints
+# are always private (RFC 6749 §5.1 requires no-store on token responses), so
+# there it is forced. Anything else asked with an Authorization header gets it
+# unless the route chose its own Cache-Control: tiles and other public bytes
+# set "public, …" themselves and stay cacheable.
+_ALWAYS_PRIVATE_PREFIXES = ("/api/auth/", "/api/admin/", "/mcp/oauth/", "/admin/login")
+_ALWAYS_PRIVATE_PATHS = ("/api/auth", "/api/admin")
+
+
+def _apply_private_cache_control(request, response) -> None:
+    path = request.url.path
+    if path.startswith(_ALWAYS_PRIVATE_PREFIXES) or path in _ALWAYS_PRIVATE_PATHS:
+        response.headers["Cache-Control"] = "no-store"
+    elif request.headers.get("authorization"):
+        response.headers.setdefault("Cache-Control", "no-store")
+
+
 @app.middleware("http")
 async def _security_headers(request, call_next):
     response = await call_next(request)
+    _apply_private_cache_control(request, response)
     response.headers.setdefault("Referrer-Policy", "strict-origin")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     # A CSP that cannot break the page: no <base> hijack, no plugins, no
-    # framing by other sites. A script-src policy needs an inventory of the
-    # inline scripts, gtag and map tile hosts first, so it is not here yet.
+    # framing by other sites. script-src is reported, not yet enforced, on the
+    # SPA shell (Content-Security-Policy-Report-Only, see app/csp.py).
     response.headers.setdefault(
         "Content-Security-Policy", "base-uri 'self'; object-src 'none'; frame-ancestors 'self'")
     # HSTS only where the request really arrived over HTTPS (uvicorn runs with
@@ -1294,6 +1317,11 @@ if frontend_dist.exists() and index_html.exists():
     # <head> block composed per request, so re-reading the file per view would
     # buy nothing but disk I/O.
     _shell = index_html.read_text(encoding="utf-8")
+    # script-src for the shell, from the build's own inline scripts (app/csp.py).
+    # Computed from the file, not from each rendered page, so anything injected
+    # into a page later is NOT covered by the hashes.
+    from app.csp import spa_script_policy
+    _shell_script_policy = spa_script_policy(_shell)
 
     async def _spa_response(path: str) -> Response:
         """index.html with a real <head> for this route.
@@ -1321,6 +1349,7 @@ if frontend_dist.exists() and index_html.exists():
                 # Short, revalidated: the HTML names hashed assets, so a stale
                 # copy would pin an old bundle. Long enough to absorb a burst.
                 "Cache-Control": "public, max-age=60, stale-while-revalidate=600",
+                "Content-Security-Policy-Report-Only": _shell_script_policy,
             },
         )
 

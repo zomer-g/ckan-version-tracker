@@ -531,17 +531,21 @@ async def download_resource(
 # a time; the archive itself is never buffered.
 ZIP_MAX_FILES = 200
 ZIP_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB of source bytes
-# One member is read whole into memory before it is compressed; past this it is
-# left out (with a line in _errors.txt) rather than risk the process.
+# Kept for _get_capped (whole-body fetches elsewhere). The ZIP itself streams
+# each member in chunks of _ZIP_CHUNK bytes, so a member's size is bounded only
+# by ZIP_MAX_TOTAL_BYTES and memory holds one chunk, not one file.
 ZIP_MAX_FILE_BYTES = 300 * 1024 * 1024
+_ZIP_CHUNK = 1024 * 1024
 _ZIP_SLOTS = 2
 _zip_in_flight = 0
-# When each held slot was taken. The generator's finally frees a slot, but a
-# generator that is never started (the client gone before the first byte) has
-# no finally to run; such a slot is reclaimed once it is older than any real
-# download could be.
+# When each slot that is reserved but NOT yet streaming was taken. The
+# generator removes its entry as it starts and frees the slot in its finally,
+# when the download ends or the client goes away. A generator that never starts
+# (the client gone before the first byte) has no finally to run; only such a
+# slot is reclaimed, once older than any response takes to begin. A download
+# that is running holds its slot for as long as it runs.
 _zip_reserved_at: list[float] = []
-_ZIP_SLOT_MAX_AGE_S = 60 * 60
+_ZIP_SLOT_MAX_AGE_S = 5 * 60
 
 
 def _reserve_version_zip_slot() -> bool:
@@ -561,11 +565,15 @@ def _reserve_version_zip_slot() -> bool:
     return True
 
 
+def _mark_version_zip_slot_started() -> None:
+    """The reserved slot is now held by a running stream: not reclaimable."""
+    if _zip_reserved_at:
+        _zip_reserved_at.pop(0)
+
+
 def _release_version_zip_slot() -> None:
     global _zip_in_flight
     _zip_in_flight = max(0, _zip_in_flight - 1)
-    if _zip_reserved_at:
-        _zip_reserved_at.pop(0)
 
 
 class _ZipBuf:
@@ -640,6 +648,8 @@ async def _version_zip_stream(entries: list[dict], odata_pkg, slot_held: bool):
 
     import httpx
 
+    if slot_held:
+        _mark_version_zip_slot_started()
     buf = _ZipBuf()
     zf = zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED)
     manifest = _io.StringIO()
@@ -660,32 +670,48 @@ async def _version_zip_stream(entries: list[dict], odata_pkg, slot_held: bool):
                     stem, _, ext = name.rpartition(".")
                     name = (stem or name) + "_" + str(len(seen)) + (("." + ext) if stem else "")
                 seen.add(name)
+                written = 0
+                member = None
                 try:
-                    if e["stored"]:
-                        # Straight from the object store: no HTTP hop, and no
-                        # presigned URL that could expire mid-archive.
-                        size = await storage_client.object_size(e["value"])
-                        if size and size > ZIP_MAX_FILE_BYTES:
-                            raise _TooBig(size)
-                        data = await storage_client.get_object_bytes(e["value"])
-                        if data is None:
-                            raise FileNotFoundError("object missing from storage")
-                    else:
-                        url = (settings.odata_url + "/dataset/" + str(odata_pkg)
-                               + "/resource/" + str(e["value"]) + "/download")
-                        data = await _get_capped(client, url, ZIP_MAX_FILE_BYTES)
-                    # Deflate runs in a thread: on the loop it froze every route.
-                    await asyncio.to_thread(zf.writestr, name, data)
-                    total += len(data)
+                    async with _member_chunks(client, e, odata_pkg) as chunks:
+                        async for data in chunks:
+                            if member is None:
+                                # Opened on the first chunk, so a file that
+                                # cannot be fetched at all leaves no member.
+                                member = zf.open(name, mode="w", force_zip64=True)
+                            # Deflate runs in a thread: on the loop it froze every route.
+                            await asyncio.to_thread(member.write, data)
+                            written += len(data)
+                            total += len(data)
+                            out = buf.drain()
+                            if out:
+                                yield out
+                            if total >= ZIP_MAX_TOTAL_BYTES:
+                                truncated = True
+                                break
+                    if member is None:  # an empty file is still a member
+                        member = zf.open(name, mode="w")
                     src = "storage" if e["stored"] else "odata"
-                    manifest.write('"%s","%s",%d,%s\r\n' % (name, e["key"], len(data), src))
+                    manifest.write('"%s","%s",%d,%s\r\n' % (name, e["key"], written, src))
+                    if truncated:
+                        errors.append("%s\tנקטע אחרי %d בתים" % (e["key"], written))
                 except Exception as ex:  # noqa: BLE001 -- keep the archive going
-                    errors.append("%s\t%s: %s" % (e["key"], type(ex).__name__, ex))
+                    if written:
+                        errors.append("%s\tנקטע אחרי %d בתים: %s" % (
+                            e["key"], written, type(ex).__name__))
+                    else:
+                        errors.append("%s\t%s: %s" % (e["key"], type(ex).__name__, ex))
                     logger.warning("version zip: %s failed: %s", e["key"], ex)
-                chunk = buf.drain()
-                if chunk:
-                    yield chunk
-                if total >= ZIP_MAX_TOTAL_BYTES:
+                finally:
+                    # Closes the member even half-written (the client left, or
+                    # the source failed mid-file): zipfile refuses any other
+                    # write while a member is open.
+                    if member is not None:
+                        member.close()
+                out = buf.drain()
+                if out:
+                    yield out
+                if truncated or total >= ZIP_MAX_TOTAL_BYTES:
                     truncated = True
                     errors.append(
                         "[TRUNCATED]\tההורדה נקטעה לאחר %d בתים. הורידו את הקבצים "
@@ -704,6 +730,46 @@ async def _version_zip_stream(entries: list[dict], odata_pkg, slot_held: bool):
     finally:
         if slot_held:
             _release_version_zip_slot()
+
+
+class _member_chunks:
+    """``async with _member_chunks(client, entry, pkg) as chunks: async for …``
+    — one version file as a stream of chunks, from the object store or from
+    ODATA, closed on exit whether or not it was read to the end."""
+
+    def __init__(self, client, entry: dict, odata_pkg):
+        self._client, self._e, self._pkg = client, entry, odata_pkg
+        self._cm = None
+        self._gen = None
+
+    async def __aenter__(self):
+        if self._e["stored"]:
+            # Straight from the object store: no HTTP hop, and no presigned URL
+            # that could expire mid-archive.
+            self._gen = storage_client.iter_object_chunks(self._e["value"], _ZIP_CHUNK)
+            return self._gen
+        url = (settings.odata_url + "/dataset/" + str(self._pkg)
+               + "/resource/" + str(self._e["value"]) + "/download")
+        cm = self._client.stream("GET", url)
+        resp = await cm.__aenter__()
+        try:
+            resp.raise_for_status()
+        except BaseException as e:
+            await cm.__aexit__(type(e), e, e.__traceback__)
+            raise
+        self._cm = cm
+        self._gen = resp.aiter_bytes(_ZIP_CHUNK)
+        return self._gen
+
+    async def __aexit__(self, *exc):
+        if self._gen is not None and hasattr(self._gen, "aclose"):
+            try:
+                await self._gen.aclose()
+            except Exception:  # noqa: BLE001
+                pass
+        if self._cm is not None:
+            await self._cm.__aexit__(*exc)
+        return False
 
 
 # Which mapping keys name a FILE. resource_mappings mixes real resources with

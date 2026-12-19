@@ -102,10 +102,10 @@ def test_member_names_cannot_escape_the_archive():
 def test_the_stream_builds_a_readable_zip(monkeypatch):
     """End to end over the real generator: a valid archive, every member
     present, plus the index."""
-    async def _get(value):
-        return ("rows for " + value).encode("utf-8")
+    async def _get(value, chunk_size=None):
+        yield ("rows for " + value).encode("utf-8")
 
-    monkeypatch.setattr(storage.storage_client, "get_object_bytes", _get)
+    monkeypatch.setattr(storage.storage_client, "iter_object_chunks", _get)
     entries = [
         {"key": "a", "value": "r2:x/a.csv", "stored": True, "filename": "a.csv"},
         {"key": "b", "value": "r2:x/b.csv", "stored": True, "filename": "b.csv"},
@@ -130,10 +130,12 @@ def test_a_file_that_fails_is_reported_not_swallowed(monkeypatch):
     """Once the first byte is out, failing the request hands over a truncated
     archive with no explanation. The rest of the files still go, and the
     failure is named inside."""
-    async def _get(value):
-        return None if "b" in value else b"ok"
+    async def _get(value, chunk_size=None):
+        if "b" in value:
+            raise FileNotFoundError("object missing from storage")
+        yield b"ok"
 
-    monkeypatch.setattr(storage.storage_client, "get_object_bytes", _get)
+    monkeypatch.setattr(storage.storage_client, "iter_object_chunks", _get)
     entries = [
         {"key": "a", "value": "r2:x/a.csv", "stored": True, "filename": "a.csv"},
         {"key": "b", "value": "r2:x/b.csv", "stored": True, "filename": "b.csv"},
@@ -156,10 +158,10 @@ def test_the_concurrency_slot_is_released_by_the_generator(monkeypatch):
     """The slot is reserved before the response is handed off, so the only
     thing that can free it is the generator's finally — including when the
     client disconnects mid-archive."""
-    async def _get(value):
-        return b"x"
+    async def _get(value, chunk_size=None):
+        yield b"x"
 
-    monkeypatch.setattr(storage.storage_client, "get_object_bytes", _get)
+    monkeypatch.setattr(storage.storage_client, "iter_object_chunks", _get)
     before = vapi._zip_in_flight
     assert vapi._reserve_version_zip_slot() is True
     assert vapi._zip_in_flight == before + 1
@@ -173,3 +175,60 @@ def test_the_concurrency_slot_is_released_by_the_generator(monkeypatch):
 
     run(collect())
     assert vapi._zip_in_flight == before, "the slot leaked"
+
+
+def test_a_member_is_streamed_in_chunks_not_read_whole(monkeypatch):
+    """A big file goes out chunk by chunk: bytes reach the client before the
+    member has been read to its end, so memory holds a chunk, not the file."""
+    produced = []
+
+    async def _get(value, chunk_size=None):
+        for i in range(4):
+            produced.append(i)
+            yield bytes([65 + i]) * 50_000
+
+    monkeypatch.setattr(storage.storage_client, "iter_object_chunks", _get)
+    entries = [{"key": "a", "value": "r2:x/a.csv", "stored": True, "filename": "a.csv"}]
+
+    async def collect():
+        out, first_seen_at = b"", None
+        async for chunk in vapi._version_zip_stream(entries, "pkg", False):
+            if first_seen_at is None and chunk:
+                first_seen_at = len(produced)
+            out += chunk
+        return out, first_seen_at
+
+    blob, first_seen_at = run(collect())
+    assert first_seen_at is not None and first_seen_at < 4, "member was buffered whole"
+    zf = zipfile.ZipFile(io.BytesIO(blob))
+    assert zf.testzip() is None
+    assert zf.read("a.csv") == b"".join(bytes([65 + i]) * 50_000 for i in range(4))
+
+
+def test_a_running_download_keeps_its_slot_past_the_reclaim_age(monkeypatch):
+    """The stale-slot reclaim is for generators that never started. A
+    download still streaming after _ZIP_SLOT_MAX_AGE_S keeps its slot."""
+    monkeypatch.setattr(vapi, "_zip_in_flight", 0)
+    monkeypatch.setattr(vapi, "_zip_reserved_at", [])
+    for _ in range(vapi._ZIP_SLOTS):
+        assert vapi._reserve_version_zip_slot() is True
+
+    async def _get(value, chunk_size=None):
+        yield b"x"
+
+    monkeypatch.setattr(storage.storage_client, "iter_object_chunks", _get)
+    entries = [{"key": "a", "value": "r2:x/a.csv", "stored": True, "filename": "a.csv"}]
+
+    async def scenario():
+        gens = [vapi._version_zip_stream(entries, "pkg", True) for _ in range(vapi._ZIP_SLOTS)]
+        for g in gens:
+            await g.__anext__()          # both streams are running
+        # Nothing left to reclaim however old: running streams are not pending.
+        assert vapi._zip_reserved_at == []
+        refused = vapi._reserve_version_zip_slot() is False
+        for g in gens:
+            await g.aclose()             # client gone: the finally frees the slot
+        return refused
+
+    assert run(scenario()) is True
+    assert vapi._zip_in_flight == 0
