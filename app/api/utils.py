@@ -69,7 +69,10 @@ def public_error(exc: BaseException, status_code: int = 400, *, where: str = "")
 
     These routes used to answer ``f"{type(e).__name__}: {e}"``. For a SQL
     error that is the useful answer, and it stays: Postgres and DuckDB errors
-    are about the caller's own query. Anything else — a connection failure
+    are about the caller's own query — but only the message and its HINT:
+    str() of an asyncpg error appends Postgres's DETAIL, which quotes row
+    values (``Key (email)=(…) already exists``, the failing row of a check
+    constraint), so DETAIL is logged and left out. Anything else — a connection failure
     naming the database host, a library's internal message — is logged here
     and answered generically.
     """
@@ -91,7 +94,8 @@ def public_error(exc: BaseException, status_code: int = 400, *, where: str = "")
                              detail="השאילתה חרגה מזמן הריצה המותר (query timed out)")
     if isinstance(exc, asyncpg.PostgresError) and not isinstance(
             exc, (asyncpg.InsufficientPrivilegeError, asyncpg.InvalidAuthorizationSpecificationError)):
-        return HTTPException(status_code=status_code, detail=f"{type(exc).__name__}: {exc}")
+        return HTTPException(status_code=status_code,
+                             detail=f"{type(exc).__name__}: {_postgres_message(exc)}")
     try:
         import duckdb
         if isinstance(exc, (duckdb.ParserException, duckdb.BinderException,
@@ -103,3 +107,22 @@ def public_error(exc: BaseException, status_code: int = 400, *, where: str = "")
     log.exception("public route error%s", f" ({where})" if where else "")
     return HTTPException(status_code=status_code,
                          detail="שגיאה פנימית; היא נרשמה ביומן (internal error, logged)")
+
+
+def _postgres_message(exc) -> str:
+    """An asyncpg error as the public sees it: message and HINT, no DETAIL.
+
+    The HINT is kept because it is the part that fixes the caller's query
+    ("Perhaps you meant to reference the column …") and is built from the
+    schema, not from rows."""
+    import logging
+
+    msg = str(exc.args[0]) if getattr(exc, "args", None) else ""
+    detail = getattr(exc, "detail", None)
+    if detail:
+        logging.getLogger("app.api.public_error").info(
+            "public SQL error DETAIL withheld: %s", detail)
+    hint = getattr(exc, "hint", None)
+    if hint:
+        msg += f"\nHINT:  {hint}"
+    return msg

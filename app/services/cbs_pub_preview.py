@@ -29,6 +29,8 @@ import logging
 import re
 from urllib.parse import quote, unquote, urlparse
 
+from app.services.error_text import PublicMessageError
+
 logger = logging.getLogger(__name__)
 
 CBS = "https://www.cbs.gov.il"
@@ -51,7 +53,7 @@ TOTAL_TIMEOUT = 45.0
 MAX_FILES = 1000
 
 
-class CbsPreviewError(RuntimeError):
+class CbsPreviewError(PublicMessageError):
     """The page could not be read. The message is shown to the user."""
 
 

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.database import Base
 
@@ -120,6 +120,16 @@ class TrackedDataset(Base):
         different value — behaves exactly as it always has.
         """
         return (self.scraper_config or {}).get("push_mode") == "external"
+
+    @validates("last_error")
+    def _redact_last_error(self, _key, value):
+        """last_error is served on every public dataset response, and its
+        writers store raw exception text (presigned R2 URLs, SQLAlchemy
+        ``[SQL: …]`` blocks). One validator covers every writer; the full text
+        is in the log, where the writers already put it."""
+        from app.services.error_text import public_error_text
+
+        return public_error_text(value)
 
     versions = relationship("VersionIndex", back_populates="tracked_dataset", cascade="all, delete-orphan")
     tags = relationship(

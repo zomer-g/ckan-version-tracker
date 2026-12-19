@@ -8,6 +8,10 @@
 fastapi==0.135.0
 starlette==1.9.0
 uvicorn[standard]==0.34.0
+# uvicorn's HTTP/1.1 parser, pinned so a resolver cannot fall back below 0.16
+# (CVE-2025-43859: lenient chunked-encoding parsing, request smuggling behind
+# a proxy). 0.16.0 is what this tree runs and tests against.
+h11==0.16.0
 
 # Database
 sqlalchemy[asyncio]==2.0.36

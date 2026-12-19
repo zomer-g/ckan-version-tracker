@@ -190,8 +190,19 @@ async def preview_source_url(
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
-        logger.warning("source preview failed for %s: %s", url, exc)
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        # A previewer's own message ("not a publication page") is written for
+        # the visitor and is shown, redacted. Any other exception's text names
+        # upstream hosts, internal URLs and library internals: it goes to the
+        # log, and the visitor gets a plain answer.
+        from app.services.error_text import PublicMessageError, public_error_text
+
+        logger.warning("source preview failed for %s: %s: %s", url, type(exc).__name__, exc)
+        if isinstance(exc, PublicMessageError):
+            detail = public_error_text(str(exc), limit=300)
+        else:
+            detail = ("לא הצלחנו לקרוא את רשימת הקבצים מהאתר כרגע. נסו שוב בעוד כמה דקות "
+                      "(could not read the file list from the source site)")
+        raise HTTPException(status_code=502, detail=detail) from exc
     files = await _mark_tracked(db, result.get("files") or [])
     return {**result, "files": files, "source_id": match.source_id}
 

@@ -564,6 +564,33 @@ class StorageClient:
 
         return await asyncio.to_thread(_do)
 
+    async def iter_object_chunks(self, key_or_value: str, chunk_size: int = 1024 * 1024):
+        """Yield an object's bytes in chunks of up to ``chunk_size``, holding
+        one chunk in memory at a time. Raises FileNotFoundError when the
+        object is missing or storage is not configured."""
+        if not self.is_configured():
+            raise FileNotFoundError("object storage is not configured")
+        key = key_of(key_or_value)
+
+        def _open():
+            try:
+                return self._get_client().get_object(Bucket=settings.s3_bucket, Key=key)["Body"]
+            except Exception as e:  # noqa: BLE001
+                raise FileNotFoundError(f"object missing from storage ({type(e).__name__})") from e
+
+        body = await asyncio.to_thread(_open)
+        try:
+            while True:
+                chunk = await asyncio.to_thread(body.read, chunk_size)
+                if not chunk:
+                    return
+                yield chunk
+        finally:
+            try:
+                await asyncio.to_thread(body.close)
+            except Exception:  # noqa: BLE001
+                pass
+
     async def object_size(self, key_or_value: str) -> int | None:
         """Return the object's size in bytes via HEAD, or None if it's
         missing / unreachable (callers treat None as 'unknown size')."""
