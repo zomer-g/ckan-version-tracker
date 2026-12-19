@@ -943,7 +943,11 @@ async def _rebuild(conn, tmp: str, table: str, columns: list[str],
 
         # Atomic cutover: readers see the old table or the new one.
         async with conn.transaction():
-            await conn.execute(f"DROP TABLE IF EXISTS {_qt(table)}")
+            # CASCADE: once a table carries _last_seen it has a view
+            # current.<table> (current_views.py), and a plain DROP refuses with
+            # "other objects depend on it", so every later force_rebuild failed.
+            # The view is rebuilt right after (_refresh_current_views below).
+            await conn.execute(f"DROP TABLE IF EXISTS {_qt(table)} CASCADE")
             await conn.execute(
                 f"ALTER TABLE {_qt(staging)} RENAME TO {_qi(table)}")
             # Only now are the names free: an index shares the relation
@@ -970,7 +974,32 @@ async def _rebuild(conn, tmp: str, table: str, columns: list[str],
     # Planner stats for the fresh table (cheap, and the /data console's row
     # estimates read reltuples).
     await conn.execute(f"ANALYZE {_qt(table)}")
+    _refresh_current_views()
     return {"rows": rows, "new_rows": rows, "mode": "rebuild", "geom": geom}
+
+
+def _refresh_current_views() -> None:
+    """Rebuild current.<table> now that a rebuild dropped it (CASCADE above),
+    instead of leaving the map, /features and the analysis engine without the
+    current layer until the next catalogue check. Best-effort and in the
+    background: the rebuild itself has already succeeded."""
+    try:
+        import asyncio
+
+        from app.services import current_views
+
+        async def _run() -> None:
+            try:
+                # Not force=True, which drops and recreates EVERY view: lift
+                # the TTL so the check runs now, and only the missing view is built.
+                current_views._state["checked_at"] = 0.0
+                await current_views.ensure_views()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("current views not rebuilt after idx rebuild: %s", e)
+
+        asyncio.get_running_loop().create_task(_run())
+    except Exception:  # noqa: BLE001 — no loop (tests), nothing to schedule
+        logger.debug("idx: current views refresh not scheduled", exc_info=True)
 
 
 async def _append(conn, tmp: str, table: str, live_cols: list[str],
@@ -1745,7 +1774,7 @@ async def purge_ineligible(db, *, apply: bool = False) -> dict:
                    if str(r["dataset_id"]) not in eligible]
         if apply and victims:
             for dsid, table in victims:
-                await conn.execute(f"DROP TABLE IF EXISTS {_qt(table)}")
+                await conn.execute(f"DROP TABLE IF EXISTS {_qt(table)} CASCADE")
                 await conn.execute(
                     f"DELETE FROM {_qt(STATE_TABLE)} WHERE dataset_id = $1", dsid)
     if apply and victims:
