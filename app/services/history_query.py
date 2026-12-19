@@ -598,11 +598,11 @@ async def refresh_cold_tables() -> set:
     try:
         from sqlalchemy import select
 
-        from app.database import async_session
+        from app.database import background_session
         from app.models.history_part import HistoryPart
         from app.services import union_views
 
-        async with async_session() as db:
+        async with background_session() as db:
             names = {r[0] for r in (await db.execute(
                 select(HistoryPart.table_name).distinct().where(
                     HistoryPart.kind == "full", HistoryPart.deleted_from_sql.is_(True)))).all()}

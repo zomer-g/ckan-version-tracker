@@ -502,46 +502,57 @@ async def lifespan(app: FastAPI):
     # Warm the declarative source-registry cache so the first pasted URL and
     # the first neon-eligibility check don't race an empty cache. Manifests
     # are pushed by the worker; see app/services/source_registry.py.
-    from app.database import async_session
+    from app.database import background_session
     from app.services import source_registry
-    _spawn(source_registry.warm_cache(async_session))
-    # The map-layer list and every layer's geo-info, so a map's first request
-    # after a deploy does not wait seconds for them (app/api/geo_layers.py).
-    from app.api import geo_layers as _geo_layers
-    _spawn(_geo_layers.prime())
+    _spawn(source_registry.warm_cache(background_session))
+    # Grants and revokes: quick, on the archive / ocoi pools, and about who can
+    # read what, so they run now.
     # The read-only role's SELECT on the search name index, which something
     # outside the app takes away (app/services/geo_names.grant_readonly_at_boot).
     from app.services import geo_names as _geo_names
     _spawn(_geo_names.grant_readonly_at_boot())
-    # The crime index behind the parcel card's area section: built here, not
-    # by the first /api/nadlan/card after a deploy (which waited ~20-40 s).
-    from app.services import crime_index as _crime_index
-    _spawn(_crime_index.warm())
     from app.services import ocoi_db as _ocoi_db
     _spawn(_ocoi_db.revoke_private_from_console())
-    from app.services import union_views
-    _spawn(union_views.ensure_views_safely())
-    # current.<table>: every append table's rows in force now (current_views.py).
-    from app.services import current_views
-    _spawn(current_views.ensure_views_safely())
-    # Subdivided copies of the area layers join_within reads at national scale
-    # (app/services/geo_subdivide.py): built once per layer version.
+    # The heavy warm-ups: later, and one at a time (app/services/boot_warmup.py).
+    # All at once at boot they took the archive pool while the old container,
+    # the reconnecting workers and the first visitors arrived, and what waited
+    # on it held APP pool connections until requests got 500s.
     from app.api import analysis as _analysis
-    _spawn(_analysis.warm_subdivided())
-    # /registers' list of linked tables, so the first request after a deploy
-    # does not pay for it inside its 1 s budget (nadlan_registers._cache).
-    from app.services import nadlan_registers as _nr
-    _spawn(_nr.warm())
-    # Tables moved to the cold tier (docs/history-phase4-plan.md), held in
-    # memory for the /data console's note. One catalog query; never raises.
+    from app.api import geo_layers as _geo_layers
+    from app.services import boot_warmup
+    from app.services import crime_index as _crime_index
+    from app.services import current_views
     from app.services import history_query as _hq_cold
-    _spawn(_hq_cold.refresh_cold_tables())
+    from app.services import nadlan_registers as _nr
+    from app.services import union_views
+    warmups = [
+        # Tables moved to the cold tier (docs/history-phase4-plan.md), held in
+        # memory for the /data console's note. One catalog query.
+        ("cold tables", _hq_cold.refresh_cold_tables),
+        # The map-layer list and every layer's geo-info, so a map's request
+        # does not wait seconds for them (app/api/geo_layers.py).
+        ("geo layers", _geo_layers.prime),
+        # /registers' list of linked tables (nadlan_registers._cache).
+        ("registers", _nr.warm),
+        ("union views", union_views.ensure_views_safely),
+        # current.<table>: every append table's rows in force now.
+        ("current views", current_views.ensure_views_safely),
+        # The crime index behind the parcel card's area section, so the first
+        # /api/nadlan/card does not build it (~20-40 s).
+        ("crime index", _crime_index.warm),
+        # Subdivided copies of the area layers join_within reads at national
+        # scale (app/services/geo_subdivide.py), once per layer version. Last:
+        # the longest.
+        ("subdivided layers", _analysis.warm_subdivided),
+    ]
     # History query engine (docs/history-phase3-plan.md): install DuckDB's httpfs
-    # and postgres extensions and probe the hot side once, on a thread, without
-    # holding up boot. Off by default; the engine reports "disabled" then.
+    # and postgres extensions and probe the hot side once, on a thread. Off by
+    # default; the engine reports "disabled" then.
     if settings.history_query_enabled:
         from app.services import history_query
-        _spawn(asyncio.to_thread(history_query.ensure_extensions))
+        warmups.append(("history engine",
+                        lambda: asyncio.to_thread(history_query.ensure_extensions)))
+    _spawn(boot_warmup.run_staggered(warmups, delay_s=float(settings.boot_warmup_delay_s)))
     yield
     shutdown_scheduler()
     for t in list(_writer_tasks) + list(_boot_tasks):
@@ -606,6 +617,22 @@ async def _public_read_busy(request: Request, exc: Exception):
 
 from app.services.append_store import PublicReadBusy as _PublicReadBusy
 app.add_exception_handler(_PublicReadBusy, _public_read_busy)
+
+
+async def _db_pool_busy(request: Request, exc: Exception):
+    # The APP pool had no connection free within app_db_pool_timeout_s
+    # ("QueuePool limit of size 5 overflow 5 reached"): busy for a moment, not
+    # broken, so 503 and a short Retry-After rather than a 500. After a deploy
+    # this is what the first visitors used to get as 500s.
+    logger.warning("app DB pool exhausted on %s %s: %s",
+                   request.method, request.url.path, exc)
+    return JSONResponse(
+        {"detail": "The server is busy. Try again in a few seconds."},
+        status_code=503, headers={"Retry-After": "5"})
+
+
+from sqlalchemy.exc import TimeoutError as _PoolTimeout
+app.add_exception_handler(_PoolTimeout, _db_pool_busy)
 
 
 def _is_internal_route(route) -> bool:

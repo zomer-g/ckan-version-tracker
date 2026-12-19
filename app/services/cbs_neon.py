@@ -179,8 +179,8 @@ async def backfill_if_empty() -> int:
         existing = await append_store.table_count(CBS_APPEND_TABLE)
         if existing and existing > 0:
             return 0
-        from app.database import async_session
-        async with async_session() as db:
+        from app.database import background_session
+        async with background_session() as db:
             return await backfill(db)
     except Exception:  # noqa: BLE001 — startup mirror is advisory
         logger.warning("cbs_neon.backfill_if_empty failed", exc_info=True)

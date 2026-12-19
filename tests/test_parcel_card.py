@@ -203,4 +203,5 @@ def test_warm_never_raises(monkeypatch):
 
 def test_boot_warms_the_crime_index():
     src = open(os.path.join(os.path.dirname(__file__), "..", "app", "main.py"), encoding="utf-8").read()
-    assert "_crime_index.warm()" in src
+    # One of the staggered boot warm-ups (app/services/boot_warmup.py).
+    assert '("crime index", _crime_index.warm)' in src

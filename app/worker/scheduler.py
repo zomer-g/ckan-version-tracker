@@ -8,7 +8,7 @@ from apscheduler.triggers.date import DateTrigger
 from sqlalchemy import select
 
 from app.config import settings
-from app.database import async_session
+from app.database import background_session
 from app.services import heap
 from app.models.scrape_task import INTERRUPTED_MESSAGE, PHASE_INTERRUPTED, ScrapeTask
 from app.models.tracked_dataset import TrackedDataset
@@ -77,7 +77,7 @@ async def cleanup_stuck_scrape_tasks() -> None:
     """
     now = datetime.now(timezone.utc)
     heartbeat_cutoff = now - timedelta(minutes=10)
-    async with async_session() as db:
+    async with background_session() as db:
         result = await db.execute(
             select(ScrapeTask).where(
                 ScrapeTask.status == "running",
@@ -107,7 +107,7 @@ async def cleanup_stuck_scrape_tasks() -> None:
 
 async def init_scheduler() -> None:
     """Load all active tracked datasets and schedule their poll jobs."""
-    async with async_session() as db:
+    async with background_session() as db:
         result = await db.execute(
             select(TrackedDataset).where(
                 TrackedDataset.is_active.is_(True),
@@ -170,7 +170,7 @@ async def init_scheduler() -> None:
     async def facets_file_formats_job() -> None:
         try:
             from app.services import dataset_facets
-            async with async_session() as db:
+            async with background_session() as db:
                 await dataset_facets.sync_file_formats(db)
         except Exception:  # noqa: BLE001
             logger.exception("dataset_facets file_formats sync failed")
@@ -178,7 +178,7 @@ async def init_scheduler() -> None:
     async def facets_field_flags_job() -> None:
         try:
             from app.services import field_flags
-            async with async_session() as db:
+            async with background_session() as db:
                 await field_flags.recompute(db, fields=field_flags.ALL_FIELDS)
         except Exception:  # noqa: BLE001
             logger.exception("field_flags scheduled recompute failed")
@@ -192,7 +192,7 @@ async def init_scheduler() -> None:
             return
         try:
             from app.services import govmap_abroad
-            async with async_session() as db:
+            async with background_session() as db:
                 await govmap_abroad.run(db)
         except Exception:  # noqa: BLE001
             logger.exception("govmap_abroad scheduled run failed")
@@ -222,7 +222,7 @@ async def init_scheduler() -> None:
             return
         try:
             from app.services import geo_names
-            async with async_session() as db:
+            async with background_session() as db:
                 # paced, and at most NIGHTLY_BUDGET_S a night: the first full
                 # build spreads over a few early mornings instead of one long run
                 await geo_names.run(db, max_seconds=geo_names.NIGHTLY_BUDGET_S)
@@ -248,7 +248,7 @@ async def init_scheduler() -> None:
             return
         try:
             from app.services import engagements
-            async with async_session() as db:
+            async with background_session() as db:
                 out = await engagements.load(db, limit=400)
             if out.get("parsed") or not out.get("ok"):
                 logger.info("engagements tick: %s",
@@ -273,7 +273,7 @@ async def init_scheduler() -> None:
             return
         try:
             from app.services import table_profiler
-            async with async_session() as db:
+            async with background_session() as db:
                 await table_profiler.sweep(db, limit=100)
         except Exception:  # noqa: BLE001
             logger.exception("table profile sweep failed")
@@ -780,10 +780,10 @@ async def init_scheduler() -> None:
     async def index_mirror_sync_job() -> None:
         if not _settings.append_database_url:
             return
-        from app.database import async_session
+        from app.database import background_session
         from app.services import index_mirror
         try:
-            async with async_session() as db:
+            async with background_session() as db:
                 await index_mirror.sync_due(db, limit=_settings.index_mirror_chunk)
         except Exception:  # noqa: BLE001 — never let one bad CSV kill the job
             logger.exception("index_mirror sync tick failed")
@@ -823,10 +823,10 @@ async def init_scheduler() -> None:
     async def column_alias_job() -> None:
         if not _settings.append_database_url:
             return
-        from app.database import async_session
+        from app.database import background_session
         from app.services import column_aliases
         try:
-            async with async_session() as db:
+            async with background_session() as db:
                 r = await column_aliases.refresh(db, limit=40)
             if r.get("columns"):
                 logger.info("column_aliases tick: %s", r)
@@ -884,10 +884,10 @@ async def init_scheduler() -> None:
     async def site_index_job() -> None:
         if not _settings.append_database_url:
             return
-        from app.database import async_session
+        from app.database import background_session
         from app.services import site_index
         try:
-            async with async_session() as db:
+            async with background_session() as db:
                 await site_index.refresh(db)
         except Exception:  # noqa: BLE001 — a derived index must never kill a tick
             logger.exception("site_index refresh tick failed")
@@ -910,12 +910,12 @@ async def init_scheduler() -> None:
     async def geocode_enqueue_job() -> None:
         if not _settings.append_database_url:
             return
-        from app.database import async_session
+        from app.database import background_session
         from app.models.tracked_dataset import TrackedDataset
         from sqlalchemy import select as _select
         from app.services import geocode_queue
         try:
-            async with async_session() as db:
+            async with background_session() as db:
                 ds = (await db.execute(
                     _select(TrackedDataset).where(
                         TrackedDataset.ckan_name == geocode_queue.DATASET_SLUG)
@@ -960,10 +960,10 @@ async def init_scheduler() -> None:
     async def address_dataset_snapshot_job() -> None:
         if not _settings.append_database_url:
             return
-        from app.database import async_session
+        from app.database import background_session
         from app.services import address_dataset
         try:
-            async with async_session() as db:
+            async with background_session() as db:
                 res = await address_dataset.snapshot(db)
                 await db.commit()
             if res.get("published"):
@@ -1036,7 +1036,7 @@ async def init_scheduler() -> None:
         from app.services import sampling_runs
 
         now = datetime.now(timezone.utc)
-        async with async_session() as db:
+        async with background_session() as db:
             datasets = (await db.execute(
                 select(TrackedDataset).where(
                     TrackedDataset.is_active.is_(True),

@@ -172,9 +172,9 @@ async def use_subdivided(recipe, tables: dict[str, E.Table]) -> None:
 
 async def warm_subdivided() -> None:
     """At boot: build (or confirm) the copy of every listed layer. Never raises."""
-    from app.database import async_session
+    from app.database import background_session
     try:
-        async with async_session() as db:
+        async with background_session() as db:
             tables = {}
             for tid in sorted(geo_subdivide.layers()):
                 try:

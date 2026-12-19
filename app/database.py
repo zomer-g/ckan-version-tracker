@@ -1,3 +1,6 @@
+import asyncio
+import contextvars
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 from sqlalchemy import event
@@ -180,12 +183,56 @@ engine = create_async_engine(
     # xhostd's write role allows 15 server connections, direct and pooled
     # together, and this engine now connects direct (xhostd-env.sh). 5 + 5 here
     # leaves room for the archive pool (5), ocal (2) and ocoi (2) at their peaks.
-    pool_size=5,
-    max_overflow=5,
+    pool_size=int(settings.app_db_pool_size),
+    max_overflow=int(settings.app_db_max_overflow),
+    # A full pool is answered 503 + Retry-After (app/main.py), not after
+    # SQLAlchemy's default 30 s wait and a 500.
+    pool_timeout=float(settings.app_db_pool_timeout_s),
 )
 install_app_search_path(engine.sync_engine, db_url)
 install_app_timeouts(engine.sync_engine, db_url)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+# ── background work's share of the pool ─────────────────────────────────────
+# Boot warm-ups and scheduler jobs used the same ten connections as requests,
+# all at once right after a deploy, and some held theirs across slow work on
+# other pools. background_session() is async_session() behind a cap: at most
+# settings.app_db_background_slots of them at a time, so the rest of the pool
+# is always there for requests. It waits for a slot rather than failing.
+#
+# Re-entrant within a task: code already holding a slot (a job calling a
+# service that also opens a background session) does not wait on a second
+# one, which with every slot held that way would never come.
+_holding_background_slot: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "holding_background_slot", default=False)
+_background_slots: tuple[object, asyncio.Semaphore] | None = None
+
+
+def _background_semaphore() -> asyncio.Semaphore:
+    # One per event loop: a Semaphore binds to the loop it first waits on,
+    # and tests run many loops.
+    global _background_slots
+    loop = asyncio.get_running_loop()
+    if _background_slots is None or _background_slots[0] is not loop:
+        _background_slots = (loop, asyncio.Semaphore(max(1, int(settings.app_db_background_slots))))
+    return _background_slots[1]
+
+
+@asynccontextmanager
+async def background_session():
+    """A session for background work (not a request): see above."""
+    if _holding_background_slot.get():
+        async with async_session() as session:
+            yield session
+        return
+    async with _background_semaphore():
+        token = _holding_background_slot.set(True)
+        try:
+            async with async_session() as session:
+                yield session
+        finally:
+            _holding_background_slot.reset(token)
 
 
 class Base(DeclarativeBase):

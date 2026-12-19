@@ -545,6 +545,24 @@ class Settings(BaseSettings):
     # own SET LOCAL statement_timeout.
     app_statement_timeout_ms: int = 120_000
     app_idle_in_transaction_timeout_ms: int = 600_000
+    # The APP engine's pool (app/database.py). xhostd's write role allows 15
+    # server connections in all, shared with the archive (5), ocal (2) and
+    # ocoi (2) pools: do not raise size + overflow without checking that.
+    app_db_pool_size: int = 5
+    app_db_max_overflow: int = 5
+    # How long a request waits for a pooled connection before giving up. It
+    # used to be SQLAlchemy's 30 s, then a 500; now a 503 with Retry-After
+    # (app/main.py _db_pool_busy), sooner.
+    app_db_pool_timeout_s: float = 10.0
+    # At most this many of the pool's connections are taken by background work
+    # at once (boot warm-ups, scheduler jobs: app/database.background_session),
+    # so the rest always serve requests. Poll jobs have their own cap
+    # (poll_max_concurrency).
+    app_db_background_slots: int = 3
+    # Seconds after startup before the heavy boot warm-ups run, one after
+    # another (app/services/boot_warmup.py): past the deploy overlap with the
+    # old container (~15 s) and the burst of workers reconnecting.
+    boot_warmup_delay_s: float = 20.0
     # Boot migrations (alembic/env.py): give up on a lock instead of queueing
     # behind the old container's transactions during a deploy overlap.
     migration_lock_timeout_ms: int = 15_000

@@ -92,9 +92,9 @@ async def activate_mmm_archive_if_needed() -> dict:
     Never raises — a failure just logs and leaves the dataset untouched so boot
     is never blocked and a later deploy can retry."""
     try:
-        from app.database import async_session
+        from app.database import background_session
 
-        async with async_session() as db:
+        async with background_session() as db:
             ds = await get_mmm_dataset(db)
             if ds is None:
                 logger.info("MMM activate: dataset %s not found — skipping",

@@ -221,6 +221,13 @@ async def _build_catalog_uncached(db: AsyncSession) -> list[dict]:
     """Dataset (public) tables first, then the Knesset schema tables. Row counts
     are planner estimates; a table with no physical rows yet (est is None) is
     still listed so a freshly-tracked dataset appears immediately."""
+    # Whether the caller's session had a transaction open before our reads.
+    # If not, the transaction below is ours, holding nothing of the caller's,
+    # and it ends once the APP-database reads are done: everything after them
+    # is on the archive, ocal, odata and knesset pools, which right after a
+    # deploy can take many seconds, and an APP pool connection held idle for
+    # all of it (the first cold build per process) is one requests lacked.
+    ours = isinstance(db, AsyncSession) and not db.in_transaction()
     datasets = (await db.execute(
         select(TrackedDataset)
         .where(TrackedDataset.status.in_(["active", "pending"]))
@@ -235,6 +242,8 @@ async def _build_catalog_uncached(db: AsyncSession) -> list[dict]:
         pass
     neon_ds = [d for d in datasets if _dataset_is_neon(d)]
     mappings = await _latest_mappings(db, [d.id for d in neon_ds])
+    if ours and not (db.new or db.dirty or db.deleted) and db.in_transaction():
+        await db.commit()  # expire_on_commit=False: the datasets stay readable
 
     # One cheap round-trip each for estimates + columns across ALL append tables.
     est = await append_store.list_public_tables()
