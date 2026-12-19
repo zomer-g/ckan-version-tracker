@@ -70,6 +70,22 @@ _MAX_IDENT_BYTES = 63
 # transaction by readonly_txn (see get_readonly_pool).
 _READONLY_STATEMENT_TIMEOUT = "30s"
 
+# Every read-only transaction also ends itself if it sits idle this long: a
+# client that opens a streaming export and stops reading must not keep a
+# connection of the five checked out in an open transaction.
+_READONLY_IDLE_TIMEOUT = "30s"
+
+# How long a reader waits for a read-only connection before giving up with
+# PublicReadBusy (503 + Retry-After). The pool is five connections shared by
+# every public read (tiles, consoles, MCP, Looker, exports); a plain acquire()
+# waits forever, so a handful of slow queries used to stall the whole site.
+RO_ACQUIRE_S = 5.0
+# Scheduled / maintenance jobs on the same pool (profiler sweep, settlement
+# harvest, crime index build, health checks) are not a visitor waiting on a
+# page: they keep queueing for a connection, long enough to ride out a burst,
+# instead of failing after RO_ACQUIRE_S. Pass it as acquire(timeout=...).
+RO_BACKGROUND_ACQUIRE_S = 120.0
+
 
 def is_configured() -> bool:
     return bool(settings.append_database_url)
@@ -149,7 +165,57 @@ async def get_pool() -> asyncpg.Pool:
     return _pool
 
 
-async def get_readonly_pool() -> asyncpg.Pool:
+_DEFAULT_ACQUIRE = object()
+
+
+class _BoundedAcquire:
+    """pool.acquire() that gives up after a timeout with PublicReadBusy."""
+
+    __slots__ = ("_ctx",)
+
+    def __init__(self, ctx):
+        self._ctx = ctx
+
+    async def __aenter__(self):
+        try:
+            return await self._ctx.__aenter__()
+        except asyncio.TimeoutError as e:
+            raise PublicReadBusy("no read-only connection available") from e
+
+    async def __aexit__(self, *exc):
+        return await self._ctx.__aexit__(*exc)
+
+    def __await__(self):
+        return self.__aenter__().__await__()
+
+
+class BoundedPool:
+    """The read-only pool as every caller sees it: ``acquire()`` waits at most
+    RO_ACQUIRE_S (or an explicit ``timeout``) for a connection, then raises
+    PublicReadBusy instead of queueing forever. Everything else is the
+    asyncpg pool's own."""
+
+    def __init__(self, pool):
+        self._pool = pool
+
+    def acquire(self, *, timeout=_DEFAULT_ACQUIRE):
+        if timeout is _DEFAULT_ACQUIRE:
+            timeout = RO_ACQUIRE_S
+        return _BoundedAcquire(self._pool.acquire(timeout=timeout))
+
+    def __getattr__(self, name):
+        return getattr(self._pool, name)
+
+
+async def ro_txn_limits(conn) -> None:
+    """``SET LOCAL idle_in_transaction_session_timeout`` for a read-only
+    transaction (per transaction: a transaction-mode pooler refuses it as a
+    startup parameter, see get_readonly_pool)."""
+    await conn.execute(
+        f"SET LOCAL idle_in_transaction_session_timeout = '{_READONLY_IDLE_TIMEOUT}'")
+
+
+async def get_readonly_pool() -> "BoundedPool":
     """Pool for the PUBLIC SQL consoles ONLY (append run_readonly_sql, knesset
     run_sql / iter_sql_csv).
 
@@ -221,11 +287,12 @@ async def get_readonly_pool() -> asyncpg.Pool:
                     init=_register_geometry_codec,
                 )
                 logger.info("append_store: read-only connection pool created")
-    return _ro_pool
+    return BoundedPool(_ro_pool)
 
 
 @asynccontextmanager
-async def readonly_txn(timeout: str = _READONLY_STATEMENT_TIMEOUT):
+async def readonly_txn(timeout: str = _READONLY_STATEMENT_TIMEOUT, *,
+                       acquire_timeout: float | None = None):
     """Yield a read-only-pool connection inside a READ ONLY transaction whose
     first statement is ``SET LOCAL statement_timeout = <timeout>``.
 
@@ -234,13 +301,18 @@ async def readonly_txn(timeout: str = _READONLY_STATEMENT_TIMEOUT):
     holds through a transaction-mode pooler and never leaks to the next client
     of the server connection. ``timeout`` is a Postgres duration such as
     "30s" or "500ms"; it is validated because SET takes no bind parameters.
+    ``acquire_timeout`` overrides RO_ACQUIRE_S (background jobs pass
+    RO_BACKGROUND_ACQUIRE_S).
     """
     if not re.fullmatch(r"\d+(?:ms|s|min)?", timeout or ""):
         raise ValueError(f"invalid statement_timeout: {timeout!r}")
     pool = await get_readonly_pool()
-    async with pool.acquire() as conn:
+    acq = (pool.acquire() if acquire_timeout is None
+           else pool.acquire(timeout=acquire_timeout))
+    async with acq as conn:
         async with conn.transaction(readonly=True):
             await conn.execute(f"SET LOCAL statement_timeout = '{timeout}'")
+            await ro_txn_limits(conn)
             yield conn
 
 
@@ -301,6 +373,7 @@ async def gated_fetch(gate: ReadGate, sql: str, args, timeout_ms: int,
         async with pool.acquire() as conn:
             async with conn.transaction(readonly=True):
                 await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+                await ro_txn_limits(conn)
                 if search_path:
                     await conn.execute(f"SET LOCAL search_path = {search_path}")
                 try:
@@ -308,6 +381,13 @@ async def gated_fetch(gate: ReadGate, sql: str, args, timeout_ms: int,
                 except asyncpg.exceptions.QueryCanceledError as e:
                     raise PublicReadBusy(f"{gate.name} query ran past its time limit") from e
     return [dict(r) for r in rows]
+
+
+# Streaming CSV exports (archive download.csv, the consoles' export.csv) hold
+# a read-only connection for up to PUBLIC_CSV_TIMEOUT each. At most two run at
+# once, site-wide, and none wait: a third is PublicReadBusy (503) at once, so
+# exports can never take the pool from the tiles and the consoles.
+CSV_EXPORT_GATE = ReadGate("csv-export", concurrency=2, queue=0)
 
 
 # Public archive reads (rows page, datastore_search, item history, CSV
@@ -346,6 +426,7 @@ async def public_read(timeout: str = PUBLIC_READ_TIMEOUT):
     try:
         async with conn.transaction(readonly=True):
             await conn.execute(f"SET LOCAL statement_timeout = '{timeout}'")
+            await ro_txn_limits(conn)
             try:
                 yield conn
             except asyncpg.exceptions.QueryCanceledError as e:
@@ -1934,7 +2015,21 @@ _SQL_DENY = _re.compile(
     r"|pg_cancel_backend|pg_terminate_backend"
     # Every visitor shares one console role, and Postgres shows a role the
     # query text of its own other sessions: other visitors' SQL.
-    r"|pg_stat_activity|pg_stat_get_activity)\b",
+    r"|pg_stat_activity|pg_stat_get_activity|pg_stat_get_backend\w*|pg_stat_statements\w*"
+    # Functions that run SQL handed to them as a string. The guard reads a
+    # skeleton with literals blanked, and a string can be assembled at run time
+    # ('pg_' || 'terminate_backend(…)'), so whatever such a function runs is
+    # never seen here: every name above would be one string away. The *_to_xml
+    # family also serialises whole tables or the whole database in one call.
+    r"|query_to_xml\w*|query_to_xmlschema|cursor_to_xml\w*|table_to_xml\w*"
+    r"|schema_to_xml\w*|database_to_xml\w*|ts_stat"
+    # Server files and large objects: refused by the role's privileges today;
+    # named here so a later grant does not quietly open them.
+    r"|pg_read_file|pg_read_binary_file|pg_ls_\w+|pg_stat_file"
+    r"|lo_import|lo_export|lo_get|lo_put|lo_open|lo_creat|lo_create|lo_from_bytea|lo_unlink|loread|lowrite)\b"
+    # A Unicode-escaped identifier spells any name without its letters
+    # (U&"\0073et_config" is set_config), past every word above.
+    r"""|(?<![\w$])u&\"""",
     _re.IGNORECASE,
 )
 def _strip_sql_comments(s: str, *, blank_literals: bool = False) -> str:
@@ -2376,6 +2471,7 @@ async def run_readonly_sql(sql: str, *, table: str | None = None,
         async with pool.acquire() as conn:
             async with conn.transaction(readonly=True):
                 await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+                await ro_txn_limits(conn)
                 if search_path:
                     await conn.execute(f"SET LOCAL search_path = {_safe_search_path(search_path)}")
                 stmt = await conn.prepare(wrapped)
@@ -2718,9 +2814,10 @@ async def iter_sql_csv(sql: str, *, search_path: str | None = None,
     wrapped = sql_result_guard.guard_rows(
         f"SELECT * FROM (\n{s}\n) _q LIMIT {int(max_rows)}")
     pool = await get_readonly_pool()
-    async with pool.acquire() as conn:
+    async with CSV_EXPORT_GATE.admit(), pool.acquire() as conn:
         async with conn.transaction(readonly=True):
             await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+            await ro_txn_limits(conn)
             if search_path:
                 await conn.execute(f"SET LOCAL search_path = {_safe_search_path(search_path)}")
             stmt = await conn.prepare(wrapped)
@@ -3243,12 +3340,13 @@ async def iter_csv(
         _csv.writer(buf).writerow(["" if v is None else str(v) for v in values])
         return buf.getvalue().encode("utf-8")
 
-    # Header with BOM so Excel reads Hebrew correctly.
+    # Header with BOM so Excel reads Hebrew correctly. Yielded only once the
+    # export holds its gate slot and its connection, so a busy site answers
+    # 503 before the download starts (the route pulls this chunk eagerly).
     head = _io.StringIO()
     _csv.writer(head).writerow(cols)
-    yield ("﻿" + head.getvalue()).encode("utf-8")
-
-    async with public_read(PUBLIC_CSV_TIMEOUT) as conn:
+    async with CSV_EXPORT_GATE.admit(), public_read(PUBLIC_CSV_TIMEOUT) as conn:
+        yield ("﻿" + head.getvalue()).encode("utf-8")
         async for rec in conn.cursor(sql, *params):
             yield _row_to_csv([rec[c] for c in cols])
 

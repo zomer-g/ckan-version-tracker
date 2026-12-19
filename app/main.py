@@ -683,6 +683,11 @@ app.add_middleware(
     expose_headers=["Retry-After", "X-Min-Zoom"],
 )
 
+# Per-user running-request slots on the MCP servers (app/mcp/auth.py): taken
+# by authenticate(), released here when the request ends.
+from app.mcp.auth import McpUserSlotMiddleware
+app.add_middleware(McpUserSlotMiddleware)
+
 # MCP needs permissive cross-origin access (claude.ai etc.). Added AFTER the
 # global CORS so it's the OUTERMOST layer — it answers /mcp preflight before the
 # restrictive global policy can reject it, and no-ops on every other path.

@@ -28,15 +28,6 @@ _METERED_PREFIXES = ("/api/v1", "/api/append", "/api/knesset-db", "/api/tables",
                      "/api/connector", "/api/deep-search")
 
 
-def _client_ip(request: Request) -> str:
-    """Real client IP behind the Cloudflare→Render proxy chain.
-
-    Delegates to the single source of truth in app/client_ip.py — the SAME
-    derivation the rate limiter uses — so a forged X-Forwarded-For can neither
-    escape the rate-limit bucket nor reset this IP's data-budget tally."""
-    return get_client_ip(request)
-
-
 def _budget_bucket(request: Request, path: str) -> tuple[str, int | None]:
     """(bucket_key, limit_override) for this request.
 
@@ -58,7 +49,7 @@ def _budget_bucket(request: Request, path: str) -> tuple[str, int | None]:
         key = (getattr(settings, "connector_api_key", "") or "").strip()
         supplied = request.headers.get("x-connector-key", "").strip()
         if (key and supplied and secrets.compare_digest(supplied, key)) or (
-            key and google_ips.is_google_ip(_client_ip(request))
+            key and google_ips.is_google_ip(get_client_ip(request))
         ):
             return "connector", int(getattr(settings, "connector_daily_byte_budget", 0) or 0)
     return client_ip_key(request), None

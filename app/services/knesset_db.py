@@ -810,9 +810,10 @@ async def iter_sql_csv(sql: str, *, max_rows: int = 200_000, timeout_ms: int = 6
         return sv
 
     pool = await append_store.get_readonly_pool()  # least-privilege role: writes denied by the DB
-    async with pool.acquire() as conn:
+    async with append_store.CSV_EXPORT_GATE.admit(), pool.acquire() as conn:
         async with conn.transaction(readonly=True):
             await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+            await append_store.ro_txn_limits(conn)
             await conn.execute(f"SET LOCAL search_path = {_qi(PG_SCHEMA)}, public")
             first = True
             async for rec in conn.cursor(wrapped, prefetch=sql_result_guard.EXPORT_FETCH_BATCH):

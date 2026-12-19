@@ -74,7 +74,7 @@ async def _resolved_values(schema: str, table: str, col: str, cap: int) -> list[
         f"  AND s.res::float / NULLIF(s.tot,0) >= {MIN_RESOLVE_RATE} "
         f"ORDER BY r.c DESC LIMIT {int(cap)}"
     )
-    async with ro.acquire() as conn:
+    async with ro.acquire(timeout=append_store.RO_BACKGROUND_ACQUIRE_S) as conn:
         async with conn.transaction(readonly=True):
             await conn.execute("SET LOCAL statement_timeout = 60000")
             recs = await conn.fetch(sql)
@@ -182,7 +182,7 @@ async def _unresolved_values(schema: str, table: str, col: str, cap: int) -> lis
         f"  AND s.res::float / NULLIF(s.tot,0) >= {MIN_RESOLVE_RATE} "
         f"ORDER BY r.c DESC LIMIT {int(cap)}"
     )
-    async with ro.acquire() as conn:
+    async with ro.acquire(timeout=append_store.RO_BACKGROUND_ACQUIRE_S) as conn:
         async with conn.transaction(readonly=True):
             await conn.execute("SET LOCAL statement_timeout = 60000")
             recs = await conn.fetch(sql)
@@ -410,7 +410,8 @@ async def harvest(*, use_llm: bool = True, per_col_cap: int = 3000) -> dict:
 
 
 async def _resolve_authority(q: str) -> dict | None:
-    async with append_store.readonly_txn() as conn:
+    async with append_store.readonly_txn(
+            acquire_timeout=append_store.RO_BACKGROUND_ACQUIRE_S) as conn:
         row = await conn.fetchrow(
             f"""SELECT s.code, s.name
                 FROM public.{_qi(settlement_index.AUTH_ALIASES_TABLE)} a

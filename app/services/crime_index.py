@@ -143,8 +143,10 @@ def meta_sql(pg: str) -> str:
 
 
 async def _fetch(sql: str) -> list[dict]:
+    # Only the background build (_build, from warm / _refresh_in_background)
+    # reads here: it waits for a connection rather than failing in a burst.
     pool = await append_store.get_readonly_pool()
-    async with pool.acquire() as conn:
+    async with pool.acquire(timeout=append_store.RO_BACKGROUND_ACQUIRE_S) as conn:
         async with conn.transaction(readonly=True):
             await conn.execute(f"SET LOCAL statement_timeout = {_TIMEOUT_MS}")
             await conn.execute("SET LOCAL search_path = public, extensions, postgis")

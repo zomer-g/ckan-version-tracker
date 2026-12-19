@@ -57,7 +57,7 @@ src/
 
 ## מגבלות מובנות
 
-- 10,000 שורות ברירת מחדל, עד 50,000 (`app/api/connector.py`), timeout ‏30 שניות.
+- 10,000 שורות ברירת מחדל, עד 50,000 (`app/api/connector.py`), timeout ‏10 שניות.
 - SELECT/WITH בלבד — נאכף בשרת (`validate_readonly_sql`) על ה-role הקריאה-בלבד.
 - דלי תקציב משותף לכל תעבורת ה-connector: ‏10GB/יום (env `CONNECTOR_DAILY_BYTE_BUDGET`).
 - Apps Script: עד ‏50MB לתשובת fetch ו-6 דקות להרצה — טבלאות רחבות מאוד עם

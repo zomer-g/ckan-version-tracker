@@ -26,7 +26,9 @@ fi
 # Measured 2026-11-07: the xhostd ingress (Caddy) writes the real peer into
 # X-Forwarded-For and a forged value does not survive it (app/client_ip.py).
 # The ingress's own private address is not published, so the range stays the
-# private blocks rather than one host.
+# private blocks rather than one host. app/client_ip.py applies the same rule
+# (trusted peer only, right-most untrusted XFF hop): keep this list no wider
+# than its trusted set (private ranges + TRUSTED_PROXY_CIDRS).
 # xhostd renamed its variables (XHOST_* -> XHOSTD_*, 2026-10); with `set -u` the
 # old name alone made every boot fail. New name first, then the old, then PORT.
 HTTP_PORT="${XHOSTD_HTTP_PORT:-${XHOST_HTTP_PORT:-${PORT:-}}}"

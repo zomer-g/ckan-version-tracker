@@ -1,77 +1,76 @@
 """Single source of truth for the *real* client IP behind the proxy chain.
 
-Both the per-IP request rate limiter (``app/rate_limit.py``) and the per-IP
-bulk-data budget (``app/api_budget_middleware.py``) key off this value, so it is
-security-relevant: a client that could forge its own IP would (a) escape its
-rate-limit bucket and (b) reset its data-budget tally at will simply by rotating
-the ``X-Forwarded-For`` header. Keep this the ONE place IP is derived — the two
-consumers must agree, and the trust reasoning must live in exactly one spot.
+The per-route rate limiter (``app/rate_limit.py``), the site-wide request
+ceiling (``app/api_request_budget.py``), the per-IP byte budget
+(``app/api_budget_middleware.py``), the free-SQL running-query slots
+(``app/sql_concurrency.py``), the LLM per-client quota, the worker IP log and the
+Looker connector's Google-IP check all key off this value, so it is
+security-relevant: a client that could forge its own IP would get a fresh bucket
+per request simply by rotating a header. Keep this the ONE place IP is derived.
 
-Topology
---------
-over.org.il is served ``client → Cloudflare edge → Render edge/LB → Render
-internal → app`` (``Server: cloudflare`` + ``CF-RAY`` confirm Cloudflare
-fronting; the app runs on Render behind ``uvicorn --proxy-headers``).
+Deployment history
+------------------
+* Render (until 2026-11): ``client → Cloudflare edge → Render edge/LB → Render
+  internal → app``. The app sat behind several private hops, and Cloudflare's
+  ``CF-Connecting-IP`` was believed when the rightmost public hop was a
+  Cloudflare edge.
+* xhostd (measured 2026-11-07): ``client → Caddy ingress → app``, ONE hop, no
+  CDN. The ingress has a private address and writes the connecting peer as the
+  rightmost ``X-Forwarded-For`` hop. ``launch.sh`` binds uvicorn to 0.0.0.0.
 
-On xhostd (measured 2026-11-07) the chain is ``client → Caddy ingress → app``
-with no Cloudflare in front: over.org.il resolves to the ingress, and requests
-sent with a forged ``X-Forwarded-For`` and ``CF-Connecting-IP`` were logged
-under the sender's real address. The ingress writes the connecting peer as the
-rightmost XFF hop, so the derivation below holds unchanged; the Cloudflare
-branch simply never fires while nothing reaches us through a Cloudflare edge.
-Re-measure if a CDN is put back in front (tests/test_client_ip.py, xhostd).
+Trust model — a forwarding header is believed only from a trusted peer
+----------------------------------------------------------------------
+The *immediate TCP peer* (``request.client.host``) is the one address nobody
+can forge. Forwarding headers are believed only when that peer is a trusted
+proxy: loopback / private / link-local / reserved ranges (our own ingress) plus
+any CIDRs in ``settings.trusted_proxy_cidrs`` (env ``TRUSTED_PROXY_CIDRS``,
+comma-separated). A request from any other peer — someone reaching uvicorn on
+0.0.0.0 without going through Caddy — is bucketed by that peer, whatever
+``X-Forwarded-For`` it carries.
 
-Trust model — nothing the client sets is trusted directly
----------------------------------------------------------
-* ``X-Forwarded-For`` is *appended* to by each hop, and neither Cloudflare nor
-  Render strips a client-supplied value, so its LEFT entries are
-  attacker-controlled. Only the hops OUR infra appended (from the right) are
-  trustworthy. The naive "take XFF[0]" that Render's own docs suggest is exactly
-  the spoofable position — never use it.
-* ``CF-Connecting-IP`` is set by Cloudflare to the real visitor IP on every
-  request it proxies, overwriting any client-supplied value — unforgeable *for
-  traffic that truly goes through Cloudflare*. But the Render origin
-  (``*.onrender.com``) is reachable DIRECTLY too, where an attacker could set
-  ``CF-Connecting-IP`` themselves. So we trust it only after PROVING the request
-  transited Cloudflare.
+From a trusted peer, ``X-Forwarded-For`` is walked from the RIGHT, skipping
+trusted hops, and the first untrusted hop is the client: everything to its left
+was supplied by the client and is attacker-controlled. (Never "take XFF[0]".)
 
-Derivation (:func:`get_client_ip`):
-  1. Walk ``X-Forwarded-For`` from the RIGHT, skipping private/reserved/loopback
-     hops (Render's internal proxies), to find ``edge`` — the rightmost PUBLIC
-     IP, i.e. the address that actually connected to our infrastructure
-     (a Cloudflare edge for real traffic; the attacker's own IP for a direct
-     origin hit).
-  2. If ``edge`` is within Cloudflare's published ranges, the request came
-     through Cloudflare ⇒ return ``CF-Connecting-IP`` (the validated visitor).
-     A direct attacker cannot make ``edge`` be a Cloudflare IP: Render's edge
-     appends the attacker's true peer IP to the RIGHT of anything they forged,
-     so their real IP — not a forged Cloudflare one — is the rightmost public
-     hop. Hence they cannot trip this branch to smuggle a spoofed
-     ``CF-Connecting-IP``.
-  3. Otherwise the request did NOT come through Cloudflare (direct origin hit)
-     ⇒ return ``edge`` itself — the attacker's real connecting IP, which is
-     exactly what we want to bucket.
-  4. No usable XFF (local/dev, all-internal chain) ⇒ ``request.client.host``,
-     else ``"unknown"``.
+uvicorn ``--proxy-headers``: launch.sh (and render.yaml) run uvicorn with
+``--proxy-headers --forwarded-allow-ips=<loopback + private ranges>``. For a
+peer in that list uvicorn has ALREADY replaced ``scope["client"]`` with the
+right-most untrusted XFF hop (uvicorn 0.34 ``get_trusted_client_host``) before
+the app runs; for any other peer it leaves the real peer in place. Both cases
+come out right here: a rewritten public ``client.host`` is returned as is
+(the XFF is not consulted again), and an un-rewritten public peer is the
+attacker's own address. Keep ``--forwarded-allow-ips`` no wider than the
+trusted set here, and never ``"*"``.
 
-Both step 1 (rightmost non-internal) and step 2 (Cloudflare validation) make the
-returned value robust to X-Forwarded-For / CF-Connecting-IP spoofing.
+A peer that is not an IP address at all (Starlette's TestClient reports
+``"testclient"``; a unix-socket listener reports no client) is a local
+transport, not an internet client, and is treated as trusted.
+
+Cloudflare
+----------
+``CF-Connecting-IP`` is set by Cloudflare only for traffic that really transits
+it; anyone else can send the header. With no CDN in front of xhostd, it is
+ignored unless ``settings.trust_cloudflare`` (env ``TRUST_CLOUDFLARE``) is on.
+When on, it is used only if the client derived above is itself a Cloudflare
+edge (Cloudflare's published ranges, override with env ``CLOUDFLARE_IPS``).
+Re-measure before turning it on (tests/test_client_ip.py, xhostd).
 """
 from __future__ import annotations
 
+import functools
 import ipaddress
 import logging
 import os
 
 from starlette.requests import Request
 
+from app.config import settings
+
 logger = logging.getLogger(__name__)
 
 # Cloudflare's published edge ranges (https://www.cloudflare.com/ips/). Embedded
-# so IP derivation has NO network dependency on the request path; Cloudflare
-# egresses to origins from these same ranges, so a request that reached us via
-# Cloudflare shows one of these as its rightmost public XFF hop. Override with
-# the CLOUDFLARE_IPS env (comma-separated CIDRs) if Cloudflare ever rotates them.
+# so IP derivation has NO network dependency on the request path. Used only
+# when settings.trust_cloudflare is on.
 _CLOUDFLARE_CIDRS_DEFAULT = (
     # IPv4
     "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
@@ -84,19 +83,25 @@ _CLOUDFLARE_CIDRS_DEFAULT = (
 )
 
 
-def _load_cidrs(env_name: str, default: tuple[str, ...]) -> tuple:
-    raw = os.environ.get(env_name, "")
-    items = [s.strip() for s in raw.split(",") if s.strip()] or list(default)
+def _parse_cidrs(raw: str, source: str) -> tuple:
     nets = []
-    for item in items:
+    for item in (s.strip() for s in (raw or "").split(",")):
+        if not item:
+            continue
         try:
             nets.append(ipaddress.ip_network(item, strict=False))
         except ValueError:
-            logger.warning("client_ip: ignoring invalid CIDR %r in %s", item, env_name)
+            logger.warning("client_ip: ignoring invalid CIDR %r in %s", item, source)
     return tuple(nets)
 
 
-_CF_NETS = _load_cidrs("CLOUDFLARE_IPS", _CLOUDFLARE_CIDRS_DEFAULT)
+_CF_NETS = _parse_cidrs(os.environ.get("CLOUDFLARE_IPS", "")
+                        or ",".join(_CLOUDFLARE_CIDRS_DEFAULT), "CLOUDFLARE_IPS")
+
+
+@functools.lru_cache(maxsize=8)
+def _extra_trusted(raw: str) -> tuple:
+    return _parse_cidrs(raw, "TRUSTED_PROXY_CIDRS")
 
 
 def _parse_ip(token: str | None):
@@ -121,57 +126,83 @@ def _parse_ip(token: str | None):
 
 
 def _is_internal(ip) -> bool:
-    """A hop added by our own infra (Render internal / loopback) — never the
-    real client. Public internet clients are none of these."""
+    """A non-internet address: loopback, private, link-local, reserved. Our
+    own ingress lives here; a public internet client never does."""
     return (
         ip.is_private or ip.is_loopback or ip.is_link_local
         or ip.is_reserved or ip.is_unspecified or ip.is_multicast
     )
 
 
+def _is_trusted_proxy(ip) -> bool:
+    if _is_internal(ip):
+        return True
+    extra = _extra_trusted(getattr(settings, "trusted_proxy_cidrs", "") or "")
+    return any(ip.version == net.version and ip in net for net in extra)
+
+
 def _in_cloudflare(ip) -> bool:
-    return any(ip in net for net in _CF_NETS)
+    return any(ip.version == net.version and ip in net for net in _CF_NETS)
+
+
+def _peer(request: Request):
+    """(raw host string, parsed ip or None) of the immediate peer."""
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) if client else None
+    return host, _parse_ip(host)
+
+
+def _derive(request: Request):
+    """The client address as an ip object, or the raw peer string when the
+    peer is not an IP and no header names one, or None."""
+    host, peer = _peer(request)
+    if peer is not None and not _is_trusted_proxy(peer):
+        # An untrusted peer: nothing it says about who it forwards is believed.
+        return peer
+    xff = request.headers.get("x-forwarded-for", "")
+    hops = [ip for ip in (_parse_ip(t) for t in xff.split(",")) if ip is not None] if xff else []
+    # Right-most untrusted hop: everything to its right was appended by our
+    # own proxies, everything to its left by the client.
+    for ip in reversed(hops):
+        if not _is_trusted_proxy(ip):
+            return ip
+    if peer is not None:
+        return peer          # trusted peer, all-trusted (or empty) chain
+    if host:
+        return host          # local transport (TestClient), all-internal chain
+    return hops[0] if hops else None
+
+
+def _cloudflare_on() -> bool:
+    return bool(getattr(settings, "trust_cloudflare", False))
 
 
 def get_client_ip(request: Request) -> str:
     """The trustworthy real client IP for rate-limiting / budgeting.
 
-    See the module docstring for the full trust model. Returns a printable IP
+    See the module docstring for the trust model. Returns a printable IP
     string, or ``"unknown"`` when nothing usable is present.
     """
-    xff = request.headers.get("x-forwarded-for", "")
-    hops = [ip for ip in (_parse_ip(tok) for tok in xff.split(",")) if ip is not None] if xff else []
-
-    # Rightmost PUBLIC hop = the address that actually connected to our infra
-    # (a Cloudflare edge for real traffic; the attacker's own IP for a direct
-    # origin hit). Everything Render adds inside that is private and skipped.
-    edge = next((ip for ip in reversed(hops) if not _is_internal(ip)), None)
-
-    if edge is not None and _in_cloudflare(edge):
-        # Proven to have transited Cloudflare → CF-Connecting-IP is authoritative.
+    ip = _derive(request)
+    if ip is None:
+        return "unknown"
+    if isinstance(ip, str):
+        return ip
+    if _cloudflare_on() and _in_cloudflare(ip):
         cf_ip = _parse_ip(request.headers.get("cf-connecting-ip"))
         if cf_ip is not None:
             return str(cf_ip)
-        # Through Cloudflare but no CF-Connecting-IP (shouldn't happen): bucket
-        # by the CF edge rather than trusting a spoofable left-hand XFF value.
-        return str(edge)
-
-    if edge is not None:
-        return str(edge)
-
-    # No usable XFF (local/dev, or an all-internal chain): the direct peer.
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
+    return str(ip)
 
 
 def came_through_cloudflare(request: Request) -> bool:
-    """True when the rightmost public hop is a Cloudflare edge, i.e. the
-    Cloudflare-set headers (CF-Connecting-IP, CF-IPCountry) can be believed."""
-    xff = request.headers.get("x-forwarded-for", "")
-    hops = [ip for ip in (_parse_ip(tok) for tok in xff.split(",")) if ip is not None] if xff else []
-    edge = next((ip for ip in reversed(hops) if not _is_internal(ip)), None)
-    return edge is not None and _in_cloudflare(edge)
+    """True when Cloudflare is trusted (settings.trust_cloudflare) and the
+    client hop is a Cloudflare edge, i.e. the Cloudflare-set headers
+    (CF-Connecting-IP, CF-IPCountry) can be believed."""
+    if not _cloudflare_on():
+        return False
+    ip = _derive(request)
+    return ip is not None and not isinstance(ip, str) and _in_cloudflare(ip)
 
 
 def client_ip_key(request: Request) -> str:

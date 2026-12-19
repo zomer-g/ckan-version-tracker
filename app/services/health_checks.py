@@ -225,7 +225,7 @@ async def check_archive_db(ctx: Ctx) -> CheckResult:
     try:
         t0 = time.monotonic()
         ro = await append_store.get_readonly_pool()
-        async with ro.acquire() as conn:
+        async with ro.acquire(timeout=append_store.RO_BACKGROUND_ACQUIRE_S) as conn:
             await conn.fetchval("SELECT 1")
         items.append({"key": "readonly_pool", "label": "חיבור קריאה (קונסולה ציבורית)",
                       "status": OK, "message": f"{int((time.monotonic() - t0) * 1000)} ms"})

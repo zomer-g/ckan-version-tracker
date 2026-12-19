@@ -109,6 +109,14 @@ async def oauth_google_callback(request: Request, db: AsyncSession = Depends(get
     return await oauth.google_callback(request, db)
 
 
+# The consent page's POST (oauth.consent): a form from our own page, guarded by
+# the signed ticket it carries, so it needs no CORS either.
+@mcp_router.post("/oauth/consent")
+@limiter.limit("20/minute")
+async def oauth_consent(request: Request, db: AsyncSession = Depends(get_db)):
+    return await oauth.consent(request, db)
+
+
 @mcp_router.post("/oauth/token")
 async def oauth_token(request: Request, db: AsyncSession = Depends(get_db)):
     return _cors(await oauth.token(request, db))

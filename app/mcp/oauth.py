@@ -13,10 +13,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import logging
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 import jwt
@@ -243,6 +245,74 @@ def authorization_server_metadata(request: Request) -> JSONResponse:
     })
 
 
+# ── Redirect URI rules ─────────────────────────────────────────────────────
+#
+# Registration is anonymous, so a redirect URI is whatever a stranger typed.
+# Only two kinds are accepted (RFC 8252 / OAuth 2.1): https with a host, and
+# http to the loopback interface for native clients (Claude Code, MCP
+# Inspector, mcp-remote). Plus the private-use schemes of the desktop editors
+# the API page names (Cursor, VS Code), which only an app on the user's own
+# machine can receive.
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_NATIVE_SCHEMES = {"cursor", "vscode", "vscode-insiders"}
+# Clients whose redirect hosts the user is sent to without a consent page.
+# Exact host match: a subdomain is not the client.
+_KNOWN_REDIRECT_HOSTS = {
+    "claude.ai", "claude.com",
+    "chatgpt.com", "chat.openai.com",
+    "vscode.dev", "insiders.vscode.dev",
+}
+_CONSENT_AUDIENCE = "over-mcp-consent"
+_CONSENT_TTL_SECONDS = 5 * 60
+CONSENT_PATH = "/mcp/oauth/consent"
+
+
+def redirect_uri_problem(uri) -> str | None:
+    """Why ``uri`` may not be registered as a redirect URI, or None if it may."""
+    if not isinstance(uri, str) or not uri or len(uri) > 2000:
+        return "redirect URI must be a non-empty string"
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in uri):
+        return "redirect URI must not contain whitespace or control characters"
+    if "#" in uri:
+        return "redirect URI must not contain a fragment"
+    try:
+        parts = urlsplit(uri)
+        port_ok = parts.port is None or 0 < parts.port < 65536
+    except ValueError:
+        return "redirect URI is not a valid URI"
+    if not port_ok:
+        return "redirect URI has an invalid port"
+    if "@" in parts.netloc:
+        return "redirect URI must not contain userinfo"
+    scheme = parts.scheme.lower()
+    if scheme in _NATIVE_SCHEMES:
+        return None if parts.netloc else "redirect URI must name a host"
+    if scheme not in ("https", "http"):
+        return "redirect URI scheme must be https (or http to loopback)"
+    host = (parts.hostname or "").lower()
+    if not host:
+        return "redirect URI must name a host"
+    if scheme == "http" and host not in _LOOPBACK_HOSTS:
+        return "http redirect URIs are allowed only to 127.0.0.1, localhost or [::1]"
+    return None
+
+
+def _is_known_redirect(uri: str) -> bool:
+    """True when the code may go to ``uri`` without asking the user first:
+    loopback (the user's own machine), a desktop editor's private scheme, or a
+    known MCP client's https host."""
+    if redirect_uri_problem(uri):
+        return False
+    parts = urlsplit(uri)
+    scheme = parts.scheme.lower()
+    if scheme in _NATIVE_SCHEMES:
+        return True
+    host = (parts.hostname or "").lower()
+    if host in _LOOPBACK_HOSTS:
+        return True
+    return scheme == "https" and host in _KNOWN_REDIRECT_HOSTS
+
+
 # ── RFC 7591 Dynamic Client Registration ───────────────────────────────────
 
 async def register_client(request: Request, db: AsyncSession) -> Response:
@@ -256,6 +326,10 @@ async def register_client(request: Request, db: AsyncSession) -> Response:
         return _oauth_error(400, "invalid_client_metadata", "client_name required")
     if not isinstance(redirect_uris, list) or not redirect_uris or not all(isinstance(u, str) for u in redirect_uris):
         return _oauth_error(400, "invalid_client_metadata", "redirect_uris must be a non-empty string list")
+    for uri in redirect_uris[:10]:
+        problem = redirect_uri_problem(uri)
+        if problem:
+            return _oauth_error(400, "invalid_redirect_uri", problem)
 
     auth_method = body.get("token_endpoint_auth_method") or "none"
     plain_secret = secret_hash = None
@@ -311,11 +385,15 @@ async def authorize(request: Request, db: AsyncSession) -> Response:
         return _err_html(400, "לקוח לא רשום", "ה-MCP client לא רשום במערכת.")
     if redirect_uri not in (client.redirect_uris or []):
         return _err_html(400, "redirect_uri לא מאושר", "ה-redirect URI לא תואם למה שנרשם.")
+    if redirect_uri_problem(redirect_uri):
+        # A client registered before the redirect rules existed.
+        return _err_html(400, "redirect_uri לא מאושר", "כתובת החזרה של הלקוח אינה מותרת.")
     if not settings.google_client_id or not settings.google_client_secret:
         return _err_html(503, "הזדהות לא זמינה", "Google OAuth לא מוגדר בשרת.")
 
     state = jwt.encode({
         "client_id": client_id,
+        "client_name": (client.client_name or "")[:200],
         "redirect_uri": redirect_uri,
         "code_challenge": code_challenge,
         "code_challenge_method": q.get("code_challenge_method") or "S256",
@@ -327,7 +405,6 @@ async def authorize(request: Request, db: AsyncSession) -> Response:
         "exp": int(time.time()) + MCP_STATE_TTL_SECONDS,
     }, mcp_jwt_secret(), algorithm="HS256")
 
-    from urllib.parse import urlencode
     params = {
         "client_id": settings.google_client_id,
         "redirect_uri": google_callback_url(request),
@@ -397,11 +474,22 @@ async def google_callback(request: Request, db: AsyncSession) -> Response:
 
     api_user.last_seen_at = datetime.now(timezone.utc)
 
+    if not _is_known_redirect(st["redirect_uri"]):
+        # The code would leave for a host that is not a known MCP client: the
+        # user says yes first, on a page only their browser was given.
+        await db.commit()
+        return _consent_page(st, api_user.id)
+    return await _issue_code(db, st, api_user.id)
+
+
+async def _issue_code(db: AsyncSession, st: dict, api_user_id) -> Response:
+    """Mint the PKCE auth code for ``st`` (the decoded state) and send the
+    browser back to the registered redirect URI with it."""
     auth_code = secrets.token_urlsafe(32)
     db.add(McpOauthCode(
         code=auth_code,
         client_id=_as_uuid(st["client_id"]),
-        api_user_id=api_user.id,
+        api_user_id=api_user_id,
         redirect_uri=st["redirect_uri"],
         code_challenge=st["code_challenge"],
         code_challenge_method=st.get("code_challenge_method", "S256"),
@@ -410,7 +498,6 @@ async def google_callback(request: Request, db: AsyncSession) -> Response:
     ))
     await db.commit()
 
-    from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
     parts = urlsplit(st["redirect_uri"])
     query = dict(parse_qsl(parts.query))
     query["code"] = auth_code
@@ -420,8 +507,76 @@ async def google_callback(request: Request, db: AsyncSession) -> Response:
     # Log the row id, not the address: the server log is one more place an
     # email would otherwise accumulate.
     logger.info("MCP authorization code issued for api_user %s (client %s)",
-                api_user.id, st["client_id"])
+                api_user_id, st["client_id"])
     return RedirectResponse(url=dest)
+
+
+_STATE_KEYS = ("client_id", "client_name", "redirect_uri", "code_challenge",
+               "code_challenge_method", "client_state", "scope")
+
+
+def _consent_page(st: dict, api_user_id) -> HTMLResponse:
+    """The "allow this client?" page. Its form carries the flow's state, signed
+    again under its own audience and bound to the signed-in user, so the POST
+    can only come from the page this user was just shown (no cookie, no
+    session: a cross-site form cannot forge the signature)."""
+    ticket = jwt.encode({
+        **{k: st.get(k) for k in _STATE_KEYS},
+        "uid": str(api_user_id),
+        "aud": _CONSENT_AUDIENCE,
+        "exp": int(time.time()) + _CONSENT_TTL_SECONDS,
+    }, mcp_jwt_secret(), algorithm="HS256")
+    name = html.escape(st.get("client_name") or "לקוח ללא שם")
+    host = html.escape(urlsplit(st["redirect_uri"]).netloc or st["redirect_uri"])
+    btn = ("font:inherit;padding:10px 28px;margin:0 6px;border-radius:6px;"
+           "cursor:pointer;border:1px solid #888;")
+    body = (
+        "<!doctype html><html dir='rtl' lang='he'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>אישור חיבור לקוח MCP</title></head>"
+        "<body style=\"font-family:sans-serif;max-width:560px;margin:80px auto;"
+        "padding:0 20px;text-align:center;line-height:1.6\">"
+        "<h1>לאשר חיבור?</h1>"
+        f"<p>הלקוח <strong>{name}</strong> מבקש גישה לחשבון ה-MCP שלך ב-OVER.</p>"
+        f"<p>אם תאשר, קוד הגישה יישלח לכתובת <strong dir='ltr'>{host}</strong>.</p>"
+        "<p>אשר רק אם אתה מזהה את הלקוח ואת הכתובת, ורק אם אתה התחלת את החיבור.</p>"
+        f"<form method='post' action='{CONSENT_PATH}'>"
+        f"<input type='hidden' name='ticket' value='{html.escape(ticket)}'>"
+        f"<button type='submit' name='decision' value='allow' style='{btn}background:#1a7f37;color:#fff'>אישור</button>"
+        f"<button type='submit' name='decision' value='deny' style='{btn}background:#fff'>ביטול</button>"
+        "</form></body></html>"
+    )
+    return HTMLResponse(content=body, headers={
+        # Not inside someone else's frame: a click there is not a yes.
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": "frame-ancestors 'none'",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+    })
+
+
+async def consent(request: Request, db: AsyncSession) -> Response:
+    """POST from the consent page: issue the code on allow, stop on deny."""
+    try:
+        form = await request.form()
+    except Exception:
+        form = {}
+    ticket = form.get("ticket") or ""
+    try:
+        st = jwt.decode(ticket, mcp_jwt_secret(), algorithms=["HS256"],
+                        audience=_CONSENT_AUDIENCE)
+    except Exception:
+        return _err_html(400, "בקשה לא תקפה", "אישור החיבור פג תוקף או לא תקף. התחל את החיבור מחדש.")
+    if form.get("decision") != "allow":
+        return _err_html(200, "החיבור בוטל", "לא ניתנה גישה. אפשר לסגור את החלון.")
+    if not st.get("uid") or not _is_uuid(st["uid"]) or redirect_uri_problem(st.get("redirect_uri")):
+        return _err_html(400, "בקשה לא תקפה", "אישור החיבור לא תקף. התחל את החיבור מחדש.")
+    user = (await db.execute(
+        select(ApiUser).where(ApiUser.id == _as_uuid(st["uid"]), ApiUser.is_active.is_(True))
+    )).scalar_one_or_none()
+    if not user:
+        return _err_html(403, "חשבון מושבת", "החשבון שלך מושבת. פנה למנהל המערכת.")
+    return await _issue_code(db, st, user.id)
 
 
 # ── Token endpoint ─────────────────────────────────────────────────────────
