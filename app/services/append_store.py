@@ -2313,6 +2313,13 @@ async def helper_functions_note() -> str:
         "-- (תל אביב - יפו / תל אביב -יפו, נצרת עילית שהוחלף לנוף הגליל).",
     ]
     lines += [f"--   {s}" for s in sigs]
+    if any(s.startswith("over_stat_area_code(") for s in sigs):
+        lines += [
+            "-- אזור סטטיסטי (א\"ס): הסמל הוא סמל_יישוב*10000 + מספר האזור (50000721).",
+            "--   over_stat_area_code(col) מנרמל אותו; לחלוקת 2011 מחברים ל-",
+            "--   append_cbs_pub_file_afb48290_5fa5cab4 ON btrim(\"YISHUV_STAT11\") = over_stat_area_code(col)::text.",
+            "--   אזור סטטיסטי אינו יישוב: לא מעבירים אותו ב-over_settlement_code().",
+        ]
     return "\n".join(lines)
 
 

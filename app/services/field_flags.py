@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tracked_dataset import TrackedDataset
 from app.services import data_catalog
+from app.services.geo_columns import STAT_AREA_NAME_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,11 @@ FLAG_PATTERNS: dict[str, _Flag] = {
         r"רשות|מועצה|(^|[^a-z])(authority|municipal)|rashut",
         exclude=r"לרשות|ברשות|רשותם|pituach|nikuz|statusharashut|yachad",
     ),
+    # A statistical area (אזור סטטיסטי, א"ס): StatisticArea/StatisticAreaKod in
+    # the police crime tables, YISHUV_STAT11/YISHUV_STAT_2022 in the CBS layers.
+    # Its code is settlement_code*10000 + area, finer than a settlement — the
+    # pattern is shared with the profiler's stat_area entity (geo_columns).
+    "has_stat_area": _Flag(STAT_AREA_NAME_PATTERN),
     "has_ministry": _Flag(
         r"משרד|ministry|(^|[^a-z])office($|[^a-z])",
     ),

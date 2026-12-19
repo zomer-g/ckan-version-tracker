@@ -692,6 +692,11 @@ async def init_scheduler() -> None:
             _deals_query._cache.pop("settlements", None)
         except Exception:  # noqa: BLE001
             logger.exception("settlement aliases upsert failed")
+        try:
+            # over_stat_area_code(): otherwise created only by an index rebuild.
+            await _settlement_index.ensure_stat_area_function()
+        except Exception:  # noqa: BLE001
+            logger.exception("over_stat_area_code create failed")
 
     scheduler.add_job(
         settlement_aliases_job,
@@ -699,6 +704,28 @@ async def init_scheduler() -> None:
         id="settlement_aliases",
         replace_existing=True,
         misfire_grace_time=3600,
+    )
+
+    # Which tables each settlement spelling was found in (over_settlement_found).
+    # Was only an admin action, so it covered the tables of the day it last ran.
+    # Weekly, at night: one read-only GROUP BY per locality column, 60 s cap each.
+    async def settlement_provenance_job() -> None:
+        if not settings.append_database_url:
+            return
+        try:
+            from app.services import settlement_harvest
+            res = await settlement_harvest.harvest_provenance()
+            logger.info("settlement provenance: %s", res)
+        except Exception:  # noqa: BLE001
+            logger.exception("settlement provenance harvest failed")
+
+    scheduler.add_job(
+        settlement_provenance_job,
+        trigger=CronTrigger(day_of_week="sun", hour=3, minute=41, timezone="Asia/Jerusalem"),
+        id="settlement_provenance",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=6 * 3600,
     )
 
     from app.config import settings as _settings

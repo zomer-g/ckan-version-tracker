@@ -40,7 +40,7 @@ from datetime import date, datetime
 from typing import Any
 
 from app.config import settings
-from app.services import append_store
+from app.services import append_store, geo_columns
 from app.services.append_store import _qi  # SQL identifier quoting (Hebrew-safe)
 
 logger = logging.getLogger(__name__)
@@ -177,7 +177,36 @@ _CORP_RE = re.compile(r'בע["״׳\']?מ|\bבעמ\b|\bחברה\b|\bLtd\.?\b|\bIn
 _ID_NAME_RE = re.compile(r"מזה|מספר|קוד|ת\.?ז|id\b|code\b|_id\b|symbol|סמל", re.I)
 _AMOUNT_NAME_RE = re.compile(r"סכום|עלות|תקציב|מחיר|שכר|תשלום|amount|cost|budget|price|sum", re.I)
 _DATE_NAME_RE = re.compile(r"תארי|מועד|יום|date|time|שנה|חודש", re.I)
-_LOCALITY_NAME_RE = re.compile(r"יישוב|ישוב|עיר|רשות|locality|city|town|settlement", re.I)
+# Kept for callers that import it; the place rules live in geo_columns.
+_LOCALITY_NAME_RE = geo_columns.SETTLEMENT_NAME_RE
+
+
+def _code_entity(name: str, values: list[str], geo_refs: dict) -> dict | None:
+    """A number column as a settlement or authority CODE — only with a code-like
+    column name AND most distinct sampled values found in the code list. An id
+    column of small integers fails the name test or the rate test: small codes
+    exist (7, 10, 26 …) but far from 80% of 1..N do."""
+    if not geo_columns.is_code_name(name):
+        return None
+    s_codes = geo_refs.get("settlement_codes") or set()
+    a_codes = geo_refs.get("authority_codes") or set()
+    s_rate, n = geo_columns.code_match_rate(values, s_codes)
+    a_rate, _ = geo_columns.code_match_rate(values, a_codes)
+    if n < geo_columns.CODE_MIN_DISTINCT:
+        return None
+    ok_s = s_rate >= geo_columns.CODE_MIN_MATCH
+    ok_a = a_rate >= geo_columns.CODE_MIN_MATCH
+    if not (ok_s or ok_a):
+        return None
+    # City codes are both (Tel Aviv is settlement 5000 and authority 5000): the
+    # column name decides, then whichever list explains more of the values.
+    if ok_a and (geo_columns.is_authority_name(name) or not ok_s or a_rate > s_rate):
+        kind, rate = "authority_code", a_rate
+    else:
+        kind, rate = "settlement_code", s_rate
+    return {"guess": kind, "confidence": round(0.6 + rate * 0.35, 3),
+            "evidence": [f"{round(rate * n)}/{n} distinct sampled values are "
+                         f"{'authority' if kind == 'authority_code' else 'settlement'} codes"]}
 
 
 def classify_entity_heuristic(
@@ -188,28 +217,75 @@ def classify_entity_heuristic(
     top_values: list[str],
     distinct_ratio: float,
     locality_names: set[str] | None,
+    sample_values: list[str] | None = None,
+    geo_refs: dict | None = None,
 ) -> dict:
     """A conservative, pre-LLM guess of a column's SEMANTIC type.
 
     Combines value-shape (numeric? date? cardinality) with the column name and,
-    for localities, a lookup against the CBS gazetteer. Returns
-    ``{guess, confidence, evidence}``. The LLM step confirms/overrides this."""
+    for places, a lookup against the reference lists: settlement names (CBS
+    gazetteer, ``locality_names``), and from ``geo_refs`` the authority names
+    (+ aliases), settlement codes and authority codes. ``sample_values`` are the
+    sampled raw cells — the only values a number column has (top values are
+    computed for text columns only). Returns ``{guess, confidence, evidence}``.
+    The LLM step confirms/overrides this, except for the value-checked
+    geographic types (geo_columns.STRONG_HEURISTIC_TYPES)."""
     name = col or ""
     ev: list[str] = []
+    geo_refs = geo_refs or {}
+    s_codes = geo_refs.get("settlement_codes") or set()
 
     if date_fmt:
         return {"guess": "date", "confidence": 0.9,
                 "evidence": [f"format={date_fmt['python']} rate={date_fmt['match_rate']}"]}
 
-    # Locality: many top values are known place names.
-    if locality_names and top_values:
-        hits = sum(1 for v in top_values if _norm_place(v) in locality_names)
-        rate = hits / len(top_values)
-        if rate >= 0.5:
-            return {"guess": "locality", "confidence": round(0.5 + rate / 2, 3),
-                    "evidence": [f"{hits}/{len(top_values)} top values are gazetteer localities"]}
-        if rate > 0:
-            ev.append(f"{hits} top values match localities")
+    # Statistical area, before any place or number rule: by name (StatisticArea,
+    # StatisticAreaKod, YISHUV_STAT11, א"ס) or, for a number column with no name
+    # hint, by an unmistakable value shape.
+    if geo_columns.is_stat_area_name(name):
+        evs = ["stat-area-like name"]
+        conf = 0.75
+        if is_numeric and sample_values and s_codes:
+            rate, n = geo_columns.stat_area_shape_rate(sample_values, s_codes)
+            if n:
+                evs.append(f"{round(rate * n)}/{n} distinct values are settlement*10000+area")
+                if rate >= geo_columns.CODE_MIN_MATCH:
+                    conf = 0.9
+        return {"guess": "stat_area", "confidence": conf, "evidence": evs}
+    if is_numeric and sample_values and s_codes:
+        rate, n = geo_columns.stat_area_shape_rate(sample_values, s_codes, min_digits=7)
+        if rate >= geo_columns.STAT_SHAPE_MIN_MATCH and n >= geo_columns.STAT_SHAPE_MIN_DISTINCT:
+            return {"guess": "stat_area", "confidence": 0.7,
+                    "evidence": [f"{round(rate * n)}/{n} distinct 7-8 digit values are "
+                                 "settlement*10000+area"]}
+
+    # Settlement / authority codes, before the number/id decision.
+    if is_numeric and sample_values and geo_refs:
+        code = _code_entity(name, sample_values, geo_refs)
+        if code:
+            return code
+
+    # Settlement or authority NAMES: many non-filler top values are known names.
+    if top_values and not is_numeric:
+        auth_names = geo_refs.get("authority_names") or set()
+        loc_rate = auth_rate = 0.0
+        if locality_names:
+            loc_rate, loc_hits, den = geo_columns.name_match_rate(top_values, locality_names, _norm_place)
+        if auth_names:
+            from app.services.settlement_index import norm as _auth_norm
+            auth_rate, auth_hits, aden = geo_columns.name_match_rate(top_values, auth_names, _auth_norm)
+        auth_named = geo_columns.is_authority_name(name)
+        if auth_rate >= geo_columns.NAME_MIN_MATCH and (
+                auth_named or loc_rate < geo_columns.NAME_MIN_MATCH or auth_rate > loc_rate + 0.2):
+            return {"guess": "municipality", "confidence": round(0.5 + auth_rate / 2, 3),
+                    "evidence": [f"{auth_hits}/{aden} non-filler top values are local authorities"]}
+        if loc_rate >= geo_columns.NAME_MIN_MATCH:
+            return {"guess": "locality", "confidence": round(0.5 + loc_rate / 2, 3),
+                    "evidence": [f"{loc_hits}/{den} non-filler top values are gazetteer localities"]}
+        if loc_rate > 0:
+            ev.append(f"{loc_hits} top values match localities")
+        if auth_rate > 0:
+            ev.append(f"{auth_hits} top values match local authorities")
 
     if any(_CORP_RE.search(v) for v in top_values):
         return {"guess": "corporation", "confidence": 0.7,
@@ -224,7 +300,9 @@ def classify_entity_heuristic(
             return {"guess": "amount", "confidence": 0.6, "evidence": ev + ["numeric + amount-like name"]}
         return {"guess": "number", "confidence": 0.5, "evidence": ev + ["numeric values"]}
 
-    if _LOCALITY_NAME_RE.search(name):
+    if geo_columns.is_authority_name(name):
+        return {"guess": "municipality", "confidence": 0.4, "evidence": ev + ["authority-like name"]}
+    if geo_columns.is_settlement_name(name):
         return {"guess": "locality", "confidence": 0.4, "evidence": ev + ["locality-like name"]}
     if _DATE_NAME_RE.search(name):
         return {"guess": "date", "confidence": 0.35, "evidence": ev + ["date-like name (unparsed)"]}
@@ -651,10 +729,16 @@ async def _pg_stats_distinct(schema: str, table: str) -> dict[str, float]:
 async def profile_table(schema: str, table: str, *, columns: list[dict] | None = None,
                         est_rows: int | None = None,
                         locality_names: set[str] | None = None,
-                        title: str | None = None, kind: str | None = None) -> dict:
-    """Compute the full deterministic SQL profile for one table and persist it."""
+                        title: str | None = None, kind: str | None = None,
+                        geo_refs: dict | None = None) -> dict:
+    """Compute the full deterministic SQL profile for one table and persist it.
+
+    ``geo_refs`` (settlement/authority codes and authority names) is loaded and
+    cached here when the caller does not pass it."""
     if schema not in PROFILABLE_SCHEMAS:
         raise ValueError(f"schema not profilable: {schema!r}")
+    if geo_refs is None:
+        geo_refs = await load_geo_refs()
     if columns is None:
         by_table = await append_store.schema_table_columns(schema)
         columns = by_table.get(table, [])
@@ -714,7 +798,8 @@ async def profile_table(schema: str, table: str, *, columns: list[dict] | None =
         top_strings = [t["value"] for t in top_vals]
         entity = classify_entity_heuristic(
             c, is_numeric=cls.get("kind") == "numeric", date_fmt=cls.get("date_fmt"),
-            top_values=top_strings, distinct_ratio=distinct_ratio, locality_names=locality_names)
+            top_values=top_strings, distinct_ratio=distinct_ratio, locality_names=locality_names,
+            sample_values=samples.get(c), geo_refs=geo_refs)
         entry: dict = {
             "detected_kind": cls.get("kind"),
             "non_null": nn,
@@ -833,7 +918,7 @@ _ENRICH_PROMPT = """אתה מקטלג מאגרי מידע ממשלתיים בי�
   "columns": {
      "<שם עמודה>": {
         "description_he": "משפט מה השדה מייצג",
-        "semantic_type": "locality|municipality|person|corporation|date|amount|id|category|code|coordinate|free_text|other",
+        "semantic_type": "locality|municipality|stat_area|settlement_code|authority_code|person|corporation|date|amount|id|category|code|coordinate|free_text|other",
         "date_format_ok": true
      }
   },
@@ -841,7 +926,11 @@ _ENRICH_PROMPT = """אתה מקטלג מאגרי מידע ממשלתיים בי�
   "keywords": ["מילות מפתח בולטות"]
 }
 כללים: אל תמציא מספרים — טווחים/מונים מגיעים מהקלט בלבד. סווג semantic_type לכל עמודה. \
-אם עמודה נראית שם יישוב/רשות מקומית/אדם/תאגיד — סמן זאת. תמציתי."""
+אם עמודה נראית שם יישוב/רשות מקומית/אדם/תאגיד — סמן זאת. \
+locality = שם יישוב; municipality = שם רשות מקומית או מועצה אזורית; \
+stat_area = אזור סטטיסטי (א"ס) — שם או סמל, למשל StatisticArea או YISHUV_STAT11; \
+אזור סטטיסטי אינו יישוב. settlement_code = סמל יישוב של הלמ"ס (5000 = תל אביב-יפו); \
+authority_code = סמל רשות מקומית. סמל פנימי של המפרסם (מחוז משטרה, תחנה, קוד עבירה) הוא code. תמציתי."""
 
 
 def _parse_json(raw: str) -> dict:
@@ -959,6 +1048,44 @@ async def _load_locality_names(db) -> set[str]:
     return names
 
 
+_GEO_REFS_TTL_S = 3600
+_geo_refs_cache: dict = {"at": 0.0, "refs": None}
+
+
+async def load_geo_refs(*, refresh: bool = False) -> dict:
+    """Reference lists for the geographic entity rules, from the settlement
+    index in the append DB (settlement_index): ``settlement_codes`` (CBS
+    settlement codes), ``authority_codes`` and ``authority_names`` (authority
+    names + every alias variant, in settlement_index.norm form — the same keys
+    over_authority_code() matches on). Cached for an hour per process; an empty
+    dict when the index is not loaded (the rules then fall back to names)."""
+    import time
+    now = time.monotonic()
+    if (not refresh and _geo_refs_cache["refs"] is not None
+            and now - _geo_refs_cache["at"] < _GEO_REFS_TTL_S):
+        return _geo_refs_cache["refs"]
+    refs: dict = {}
+    try:
+        from app.services import settlement_index as si
+        pool = await append_store.get_pool()
+        async with pool.acquire() as conn:
+            refs["settlement_codes"] = {int(r["code"]) for r in await conn.fetch(
+                f"SELECT code FROM public.{_qi(si.SETTLEMENTS_TABLE)}")}
+            refs["authority_codes"] = {int(r["code"]) for r in await conn.fetch(
+                f"SELECT code FROM public.{_qi(si.AUTHORITIES_TABLE)}")}
+            names = {si.norm(r["name"]) for r in await conn.fetch(
+                f"SELECT name FROM public.{_qi(si.AUTHORITIES_TABLE)}")}
+            names |= {r["variant"] for r in await conn.fetch(
+                f"SELECT DISTINCT variant FROM public.{_qi(si.AUTH_ALIASES_TABLE)}")}
+            names.discard("")
+            refs["authority_names"] = names
+    except Exception:  # noqa: BLE001 — index not loaded yet / no append DB
+        logger.info("settlement index unavailable; geographic code rules run without it")
+        refs = {}
+    _geo_refs_cache.update(at=now, refs=refs)
+    return refs
+
+
 async def _run_over_records(db, records: list[dict], *, enrich: bool, force: bool,
                             use_public_budget: bool) -> dict:
     """Profile a list of catalog records (SQL always; LLM if ``enrich``). Shared
@@ -1016,6 +1143,61 @@ async def run_all(db, *, enrich: bool = True, force: bool = False) -> dict:
     catalog = await build_catalog(db, use_cache=False)
     res = await _run_over_records(db, catalog, enrich=enrich, force=force, use_public_budget=False)
     return {**res, "catalog_size": len(catalog)}
+
+
+_GEO_TYPES = ("locality", "municipality") + geo_columns.STRONG_HEURISTIC_TYPES
+
+
+def is_geo_candidate(prof: dict) -> bool:
+    """Would the geographic rules (stat area / authority / codes) possibly
+    classify a column of this stored profile differently? True when a column is
+    named like a settlement, authority or stat area, or was already typed as a
+    place by the heuristic or the LLM."""
+    cols = ((prof.get("sql_profile") or {}).get("columns") or {})
+    llm_cols = ((prof.get("llm_enrichment") or {}).get("columns") or {})
+    for name, c in cols.items():
+        if (geo_columns.is_stat_area_name(name) or geo_columns.is_authority_name(name)
+                or geo_columns.is_settlement_name(name)):
+            return True
+        if ((c or {}).get("entity_guess") or {}).get("guess") in _GEO_TYPES:
+            return True
+        if ((llm_cols.get(name) or {}).get("semantic_type")) in _GEO_TYPES:
+            return True
+    return False
+
+
+async def reprofile_geo(db, *, enrich: bool = False, limit: int | None = None) -> dict:
+    """Re-run the SQL profile (forced) on every profiled table that has a
+    geographic column — what the stat-area / authority / code rules change.
+    Trusted admin action, run in the background. ``enrich`` also re-runs the
+    LLM layer (off by default: the stronger heuristic types already override a
+    stale LLM label, see geo_columns.effective_entity)."""
+    from app.services.data_catalog import build_catalog
+    await ensure_profile_table()
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT schema_name, table_name, sql_profile, llm_enrichment "
+            f"FROM public.{_qi(PROFILE_TABLE)}")
+    wanted = set()
+    for r in rows:
+        prof = {"sql_profile": r["sql_profile"], "llm_enrichment": r["llm_enrichment"]}
+        for k in ("sql_profile", "llm_enrichment"):
+            if isinstance(prof[k], str):
+                try:
+                    prof[k] = json.loads(prof[k])
+                except ValueError:
+                    prof[k] = {}
+        if is_geo_candidate(prof):
+            wanted.add((r["schema_name"], r["table_name"]))
+    catalog = await build_catalog(db, use_cache=False)
+    records = [rec for rec in catalog
+               if (rec.get("schema", "public"), rec.get("table")) in wanted]
+    if limit:
+        records = records[:int(limit)]
+    await load_geo_refs(refresh=True)
+    res = await _run_over_records(db, records, enrich=enrich, force=True, use_public_budget=False)
+    return {**res, "candidates": len(wanted), "planned": len(records)}
 
 
 def plan_sweep(catalog: list[dict], existing: dict, limit: int) -> list[tuple[dict, bool]]:

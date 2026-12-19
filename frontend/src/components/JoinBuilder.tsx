@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { dataCatalog } from "../api/client";
 import type { CatalogTable, TableProfile } from "../api/client";
+import { placeNameKind } from "../utils/entityTypes";
 
 /**
  * "בונה הצלבה מתוקנת" — cross-reference two datasets by locality/authority
@@ -15,13 +16,11 @@ const tref = (schema: string | undefined, table: string) =>
   schema && schema !== "public" ? `${schema}.${table}` : table;
 
 // Which columns of a profile are a locality (יישוב) or municipality (רשות).
+// A statistical area (StatisticArea) is neither, whatever the LLM called it.
 function localityCols(p: TableProfile | null | undefined): string[] {
   if (!p) return [];
   const cols = p.sql_profile?.columns || {};
-  return Object.keys(cols).filter((c) => {
-    const t = p.llm_enrichment?.columns?.[c]?.semantic_type || cols[c].entity_guess?.guess;
-    return t === "locality" || t === "municipality";
-  });
+  return Object.keys(cols).filter((c) => placeNameKind(c, p) !== null);
 }
 
 const chip = (bg: string, fg: string): React.CSSProperties => ({

@@ -3353,7 +3353,7 @@ async def odata_import_job(
 
 # ── Table profiler (dataset profiling + enrichment) ───────────────────────────
 class ProfilerRunRequest(BaseModel):
-    scope: str = "pilot"          # "pilot" | "all" | "table"
+    scope: str = "pilot"          # "pilot" | "all" | "table" | "geo"
     n: int = 20                   # pilot size
     schema_name: str | None = None  # for scope="table"
     table_name: str | None = None
@@ -3370,6 +3370,10 @@ async def _run_profiler_bg(scope: str, n: int, enrich: bool, force: bool):
         try:
             if scope == "all":
                 res = await table_profiler.run_all(db, enrich=enrich, force=force)
+            elif scope == "geo":
+                # Tables with a settlement / authority / stat-area column, forced:
+                # what the geographic entity rules change. n=0 means all of them.
+                res = await table_profiler.reprofile_geo(db, enrich=enrich, limit=n or None)
             else:
                 res = await table_profiler.run_pilot(db, n=n, enrich=enrich, force=force)
             logger.info("profiler %s done: %s profiled, %s enriched, %s errors",
@@ -3392,7 +3396,10 @@ async def profiler_run(
     ``scope="pilot"`` (default) profiles ~n tables spanning every source type in
     the background (the full pass + LLM enrichment can exceed the HTTP timeout)
     and returns 'started'. ``scope="table"`` profiles ONE table synchronously and
-    returns its profile inline (handy for iterating on a single table)."""
+    returns its profile inline (handy for iterating on a single table).
+    ``scope="geo"`` force-re-profiles, in the background, every profiled table
+    with a settlement / authority / stat-area column (``n`` caps how many; 0 =
+    all) — the re-run after the geographic entity rules change."""
     from app.services import append_store as _as
     from app.services import table_profiler
     if not _as.is_configured():
@@ -3418,7 +3425,7 @@ async def profiler_run(
             logger.exception("profile_table failed for %s.%s", body.schema_name, body.table_name)
             raise HTTPException(status_code=500, detail=f"profiling failed: {e}")
 
-    scope = "all" if body.scope == "all" else "pilot"
+    scope = body.scope if body.scope in ("all", "geo") else "pilot"
     background_tasks.add_task(_run_profiler_bg, scope, body.n, body.enrich, body.force)
     logger.info("profiler %s (n=%s enrich=%s force=%s) started by %s",
                 scope, body.n, body.enrich, body.force, user.email)
