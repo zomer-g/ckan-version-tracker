@@ -211,8 +211,10 @@ def test_preview_refuses_a_source_with_no_previewer():
 def test_a_failing_preview_reports_the_sites_own_message(monkeypatch):
     """The person pasted a URL and is waiting; 'something went wrong' hides the
     one fact that would let them fix it."""
+    from app.services.error_text import PublicMessageError
+
     async def fake(url):
-        raise RuntimeError("לא נמצא עמוד פרסום בכתובת הזו")
+        raise PublicMessageError("לא נמצא עמוד פרסום בכתובת הזו")
 
     monkeypatch.setitem(sources_api.PREVIEWERS, "toypicker", lambda: fake)
     resp = _client(PICKER_MANIFEST).post("/api/sources/preview", json={"url": PAGE})

@@ -25,6 +25,13 @@ _SQL_BLOCK_RE = re.compile(
 _DETAIL_LINE_RE = re.compile(r"^\s*DETAIL:.*$", re.MULTILINE)
 
 
+class PublicMessageError(RuntimeError):
+    """An error whose message was written for the person who will read it
+    ("this is not a publication page", "the site did not answer in time").
+    Routes may show its message; any other exception's text is logged and
+    answered generically."""
+
+
 def _redact_url(m: re.Match) -> str:
     url = m.group(0)
     try:

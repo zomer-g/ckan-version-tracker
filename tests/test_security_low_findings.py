@@ -246,3 +246,11 @@ def test_hash_is_the_browsers_hash():
     html = f'<script>{body}</script><script src="/a.js"></script>' \
            '<script type="application/ld+json">{"a":1}</script>'
     assert inline_script_hashes(html) == [expected]
+
+
+def test_cbs_preview_errors_are_public_messages():
+    """The previewer's own messages are written for the visitor; they are the
+    one kind the preview route still shows."""
+    from app.services.cbs_pub_preview import CbsPreviewError
+    from app.services.error_text import PublicMessageError
+    assert issubclass(CbsPreviewError, PublicMessageError)
