@@ -595,32 +595,72 @@ def _sign_access(request: Request, api_user_id: str, client_id: str) -> str:
 
 
 def _sign_refresh(request: Request, api_user_id: str, client_id: str,
-                  jti: str | None = None, family: str | None = None) -> str:
+                  jti: str | None = None, family: str | None = None,
+                  exp: int | None = None) -> str:
     claims = {
         "sub": str(api_user_id), "cid": str(client_id), "typ": "refresh",
         "aud": MCP_JWT_AUDIENCE, "iss": mcp_url(request),
-        "exp": int(time.time()) + MCP_REFRESH_TOKEN_TTL_SECONDS,
+        "exp": exp if exp is not None else int(time.time()) + MCP_REFRESH_TOKEN_TTL_SECONDS,
     }
     if jti:
         claims["jti"], claims["fam"] = jti, family
     return jwt.encode(claims, mcp_jwt_secret(), algorithm="HS256")
 
 
+def _successor_jti(jti: str) -> str:
+    """The jti of the token that replaces ``jti``: derived from it, not drawn.
+
+    So a retry of the same refresh (a lost response, or two racing requests of
+    one client) is handed the SAME successor rather than a second one — a
+    second would be a parallel chain inside one family, each half of which
+    later reads as a reuse of the other."""
+    mac = hmac.new(mcp_jwt_secret().encode(), b"mcp-refresh-successor:" + jti.encode(),
+                   hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac[:24]).decode().rstrip("=")
+
+
 async def _issue_refresh(db: AsyncSession, request: Request, api_user_id, client_id,
-                         family: str | None = None) -> str:
-    """Record a new single-use refresh token (in ``family``, or a new one) and
-    return it signed. Expired rows are swept on the way."""
+                         family: str | None = None, jti: str | None = None) -> str:
+    """Record a single-use refresh token (in ``family``, or a new one) and
+    return it signed. Expired rows are swept on the way.
+
+    With ``jti`` given (the successor of a spent token) the call is
+    idempotent: if that row exists already, the same token is signed again —
+    same claims, same expiry, so the same string."""
+    from sqlalchemy.exc import IntegrityError
+
     now = datetime.now(timezone.utc)
-    jti = secrets.token_urlsafe(24)
     family = family or secrets.token_urlsafe(18)
+    if jti:
+        existing = await db.get(McpRefreshToken, jti)
+        if existing is not None:
+            return _sign_existing_refresh(request, existing)
+    jti = jti or secrets.token_urlsafe(24)
+    expires_at = now + timedelta(seconds=MCP_REFRESH_TOKEN_TTL_SECONDS)
     await db.execute(delete(McpRefreshToken).where(McpRefreshToken.expires_at < now))
-    db.add(McpRefreshToken(
+    row = McpRefreshToken(
         jti=jti, family=family, api_user_id=_as_uuid(api_user_id),
-        client_id=_as_uuid(client_id),
-        expires_at=now + timedelta(seconds=MCP_REFRESH_TOKEN_TTL_SECONDS),
-    ))
-    await db.commit()
-    return _sign_refresh(request, api_user_id, client_id, jti=jti, family=family)
+        client_id=_as_uuid(client_id), expires_at=expires_at,
+    )
+    db.add(row)
+    try:
+        await db.commit()
+    except IntegrityError:
+        # A concurrent request for the same refresh inserted the successor
+        # first: hand out that one.
+        await db.rollback()
+        existing = await db.get(McpRefreshToken, jti)
+        if existing is None:
+            raise
+        return _sign_existing_refresh(request, existing)
+    return _sign_refresh(request, api_user_id, client_id, jti=jti, family=family,
+                         exp=int(expires_at.timestamp()))
+
+
+def _sign_existing_refresh(request: Request, row: McpRefreshToken) -> str:
+    exp = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    return _sign_refresh(request, row.api_user_id, row.client_id, jti=row.jti,
+                         family=row.family, exp=int(exp.timestamp()))
 
 
 async def _spend_refresh(db: AsyncSession, payload: dict) -> tuple[str | None, str | None]:
@@ -629,7 +669,11 @@ async def _spend_refresh(db: AsyncSession, payload: dict) -> tuple[str | None, s
     family is the chain the next token joins (None: start a new one, for a
     token minted before rotation existed). error is set when it must be
     refused: unknown or revoked, or spent before — which revokes its family.
+    The successor is ``_successor_jti(payload["jti"])`` either way, so a
+    retry inside the grace window gets the token the first call issued.
     """
+    from sqlalchemy import update
+
     jti = payload.get("jti")
     if not jti:
         # Minted before single-use tokens: accepted once, then the chain is
@@ -639,20 +683,29 @@ async def _spend_refresh(db: AsyncSession, payload: dict) -> tuple[str | None, s
     if row is None or str(row.api_user_id) != str(payload.get("sub")):
         return None, "refresh token revoked or unknown"
     now = datetime.now(timezone.utc)
-    if row.used_at is not None:
-        used_at = row.used_at if row.used_at.tzinfo else row.used_at.replace(tzinfo=timezone.utc)
-        if now - used_at <= timedelta(seconds=REFRESH_REUSE_GRACE_SECONDS):
-            # A client retrying a refresh whose answer it lost, or two of its
-            # own requests racing. Not theft; hand out another link.
-            return row.family, None
-        await db.execute(delete(McpRefreshToken).where(McpRefreshToken.family == row.family))
+    if row.used_at is None:
+        # Spend atomically: of two racing requests only one flips used_at;
+        # the other falls through to the grace check below.
+        spent = await db.execute(
+            update(McpRefreshToken)
+            .where(McpRefreshToken.jti == jti, McpRefreshToken.used_at.is_(None))
+            .values(used_at=now)
+            .execution_options(synchronize_session=False)
+        )
         await db.commit()
-        logger.warning("MCP refresh token reused after it was spent: revoked family "
-                       "for api_user %s (client %s)", row.api_user_id, row.client_id)
-        return None, "refresh token already used; sign in again"
-    row.used_at = now
+        if spent.rowcount == 1:
+            return row.family, None
+        await db.refresh(row)
+    used_at = row.used_at if row.used_at.tzinfo else row.used_at.replace(tzinfo=timezone.utc)
+    if now - used_at <= timedelta(seconds=REFRESH_REUSE_GRACE_SECONDS):
+        # A client retrying a refresh whose answer it lost, or two of its
+        # own requests racing. Not theft: it gets the same successor again.
+        return row.family, None
+    await db.execute(delete(McpRefreshToken).where(McpRefreshToken.family == row.family))
     await db.commit()
-    return row.family, None
+    logger.warning("MCP refresh token reused after it was spent: revoked family "
+                   "for api_user %s (client %s)", row.api_user_id, row.client_id)
+    return None, "refresh token already used; sign in again"
 
 
 async def token(request: Request, db: AsyncSession) -> Response:
@@ -692,13 +745,20 @@ async def token(request: Request, db: AsyncSession) -> Response:
         code = body.get("code") or ""
         verifier = body.get("code_verifier") or ""
         redirect_uri = body.get("redirect_uri") or ""
-        row = (await db.execute(select(McpOauthCode).where(McpOauthCode.code == code))).scalar_one_or_none()
+        # Single-use, atomically: DELETE … RETURNING hands the row to exactly
+        # one caller, so two racing redemptions of one code cannot both pass
+        # (a SELECT then DELETE let both read it before either deleted it).
+        # Deleted regardless of the outcome of the checks below.
+        row = (await db.execute(
+            delete(McpOauthCode).where(McpOauthCode.code == code).returning(
+                McpOauthCode.client_id, McpOauthCode.api_user_id, McpOauthCode.redirect_uri,
+                McpOauthCode.code_challenge, McpOauthCode.scope, McpOauthCode.expires_at)
+        )).one_or_none()
+        await db.commit()
         if not row:
             return _oauth_error(400, "invalid_grant", "authorization code not found")
-        # single-use: delete regardless of outcome
-        await db.delete(row)
-        await db.commit()
-        if row.expires_at < datetime.now(timezone.utc):
+        expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+        if expires < datetime.now(timezone.utc):
             return _oauth_error(400, "invalid_grant", "authorization code expired")
         if str(row.client_id) != client_id:
             return _oauth_error(400, "invalid_grant", "code issued to a different client")
@@ -736,8 +796,9 @@ async def token(request: Request, db: AsyncSession) -> Response:
             "access_token": _sign_access(request, payload["sub"], client_id),
             "token_type": "Bearer",
             "expires_in": MCP_ACCESS_TOKEN_TTL_SECONDS,
-            "refresh_token": await _issue_refresh(db, request, payload["sub"], client_id,
-                                                  family=family),
+            "refresh_token": await _issue_refresh(
+                db, request, payload["sub"], client_id, family=family,
+                jti=_successor_jti(payload["jti"]) if payload.get("jti") else None),
             "scope": "mcp",
         })
 
