@@ -44,7 +44,7 @@ X-API-Key: over_...
 | `within` | `bbox: [w,s,e,n]` או `polygon: [[lng,lat], ...]` (3 עד 2,000 נקודות) | שורות שהגאומטריה שלהן נוגעת באזור. משתמש באינדקס המרחבי. |
 | `join_within` | `from`, `fields: [...]`, `prefix`?, `inside_only`? | **חיבור מרחבי:** לכל שורה, השטח (מהשכבה `from`) שהנקודה שלה (centroid) נמצאת בתוכו, והשדות שביקשו ממנו. שורה מחוץ לכל שטח מקבלת ריקים, או נשמטת עם `inside_only: true`. לפני `group` בלבד. |
 | `near` | `from`, `within` (מטרים), `mode`?, `where`?, `sum`?, `take`?, `as`?, `label`? | **קרבה:** לכל שורה, הפריטים של `from` בטווח `within` מטרים. `mode`: `count` (ברירת מחדל: שדה `near_n`, וגם `<as>_sum` עם `sum`), `nearest` (`near_m`: המרחק בשלמים לפריט הקרוב בטווח, אחרת ריק; `<as>_v` עם `take`), `none` / `any` (רק שורות בלי / עם פריט בטווח). `within` 1 עד 10,000, ב-`nearest` עד 50,000. בכל מקום אחרי `source`; שורת שטח (פוליגון) נמדדת מקו המתאר שלה; אחרי `group` מהנקודה הממוצעת של הקבוצה. |
-| `join` | `from`, `on: [שדה כאן, שדה שם]`, `fields`?, `prefix`? | חיבור לפי ערך (טקסט, בלי רווחים בקצוות). שורה ראשונה לכל ערך. |
+| `join` | `from`, `on: [שדה כאן, שדה שם]`, `fields`?, `prefix`?, `geometry`? | חיבור לפי ערך (טקסט, בלי רווחים בקצוות). שורה ראשונה לכל ערך. `geometry: true`: לשורות בלי מיקום (טבלה בלי גאומטריה, ראו בהמשך) נותן את הגאומטריה של השורה שחוברה, למשל את המתאר של האזור הסטטיסטי. |
 | `group` | `by: [...]` (עד 5), `agg: [{fn, field, as, label}]` | קיבוץ. `fn`: `count`, `sum`, `avg`, `median`, `min`, `max`, `distinct`. ברירת מחדל: `count`. לכל קבוצה הנקודה הממוצעת. |
 | `ratio` | `num`, `den`, `per`?, `as`, `label`? | `num * per / den`. |
 | `sort` | `by`, `dir` (`asc`/`desc`, ברירת מחדל `desc`), `order`? | מיון. מספרים ממוינים כמספרים. `order` הוא רשימת ערכים בסדר הרצוי. |
@@ -245,6 +245,84 @@ X-API-Key: over_...
   בשכבת פוליגונים ה-KNN מסדר לפי המרחק לקו המתאר, כך שפוליגון שמרכזו קרוב יותר אבל
   קו המתאר שלו רחוק יותר מ-8 אחרים עלול להיות מוחמץ.
 - הקרדיט והערת הרישיון (`licence_notes` ל-OSM) של `from` נוספים לתשובה.
+
+## טבלאות בלי גאומטריה (`kind: "table"`)
+
+רשימה קבועה של טבלאות שאין להן `geom` ובכל זאת אפשר לנתח
+(`app/services/analysis_sources.py`). הן מזהות מקום לפי קוד של הלמ"ס, ו-`join` לפי
+הקוד מביא את האוכלוסייה, השם או המתאר.
+
+| מזהה | מה | מפתחות (`keys`) |
+|---|---|---|
+| `append_crime_records_data_97dc679b` | תיקי פשיעה של משטרת ישראל, 2021 | `FictiveIDNumber`: case_id, `YeshuvKod`: settlement_code, `StatisticAreaKod`: stat_area |
+| `append_crime_records_data_5fe1a12f` | 2022 | כנ"ל |
+| `append_crime_records_data_daa38036` | 2023 | כנ"ל |
+| `append_crime_records_data_a7958e37` | 2024 | כנ"ל |
+| `append_crime_records_data_69a37f7d` | 2025 (כ-424 אלף שורות) | כנ"ל |
+| `over_settlements` | יישובי הלמ"ס: `code`, `name`, `population` | `code`: settlement_code, `local_authority_code`: authority_code |
+
+- **איפה רואים אותן:** `/api/tables/geo/layers?with_tables=true` (רק כשמבקשים; מפה
+  הייתה מבקשת מהן אריחים), עם `kind: "table"`, `geo: null`, `mz: null` ו-`keys`.
+  `/api/tables/<t>/geo-info` מחזיר `props`, `labels`, `kinds` ו-`keys`, עם `gt: null` ובלי
+  `tiles`. גם לשכבת האזורים הסטטיסטיים 2011 (`append_cbs_pub_file_afb48290_5fa5cab4`)
+  יש עכשיו `keys`: `YISHUV_STAT11` הוא stat_area ו-`SEMEL_YISHUV` הוא settlement_code.
+- **שורות בתוקף בלבד:** הטבלאות נקראות מהתצוגה `current.<table>`, בלי שורות עם
+  `last_seen`.
+- **שורה היא עבירה, לא תיק:** בתיק אחד יכולות להיות כמה עבירות. לספירת תיקים:
+  `{"fn": "distinct", "field": "FictiveIDNumber"}`.
+- **`municipalKod`** הוא מספר פנימי של המשטרה, לא סמל רשות. הוא מלא רק ביישובים של
+  מועצות אזוריות.
+- **אזורים סטטיסטיים:** `StatisticAreaKod` הוא סמל היישוב כפול 10,000 ועוד מספר האזור.
+  כל הקודים נמצאים בחלוקת **2011** (`YISHUV_STAT11`); רק כשני שלישים בחלוקת 2022. לשכבת
+  2011 אין אוכלוסייה.
+- **מה לא:** `within`, `near` ו-`join_within` על טבלה כזו (או אל טבלה כזו) נדחים ב-422
+  `bad_recipe`, עם הסבר בעברית איך לחבר ב-`join`. `"geometry": "shape"` בלי `join` עם
+  `geometry: true` חוזר עם `geometry_fallback: "no_geometry"`.
+- **שנה לכל טבלה, בלי איחוד:** חמש השנים יחד הן כ-1.67 מיליון שורות (כ-640 MB). מעבר
+  אחד על כולן לא הסתיים תוך 10 השניות של קונסולת ה-SQL (נמדד בייצור, 19.12.2026). כדי
+  להשוות שנים מריצים את אותו מתכון על כל טבלה.
+- **רישיון:** משטרת ישראל דרך data.gov.il והלמ"ס הם מקורות ממשלתיים: `lic: null`, רק
+  המקור והקרדיט.
+
+### דוגמה: גניבות רכב לכל 1,000 תושבים, לפי יישוב (2025)
+
+```json
+{"steps": [
+  {"op": "source", "from": "append_crime_records_data_69a37f7d"},
+  {"op": "filter", "where": [["StatisticTypeKod", "in", ["711"]]]},
+  {"op": "group", "by": ["YeshuvKod"],
+   "agg": [{"fn": "distinct", "field": "FictiveIDNumber", "as": "cases"}]},
+  {"op": "join", "from": "over_settlements", "on": ["YeshuvKod", "code"],
+   "fields": ["name", "population"]},
+  {"op": "filter", "where": [["population", ">=", 5000]]},
+  {"op": "ratio", "num": "cases", "den": "population", "per": 1000, "as": "per_1000"},
+  {"op": "sort", "by": "per_1000"},
+  {"op": "limit", "n": 20}
+]}
+```
+
+`711` הוא "גניבה שמוש רכב ללא רשות". הקודים הקרובים: `712` גניבה מתוך רכב, `723` גניבת
+חלקי רכב. המשפט שהמנוע בונה רץ בייצור ב-1.2 שניות. התוצאה הראשונה: ירוחם, 89 תיקים
+ל-11,989 תושבים (7.42 ל-1,000). אחריה גבעת שמואל (5.07), כפר סבא (4.96) ותל אביב-יפו
+(2,366 תיקים, 4.78).
+
+### דוגמה: אותה ספירה לפי אזור סטטיסטי, על המפה
+
+```json
+{"steps": [
+  {"op": "source", "from": "append_crime_records_data_69a37f7d"},
+  {"op": "filter", "where": [["StatisticTypeKod", "in", ["711"]]]},
+  {"op": "group", "by": ["StatisticAreaKod"],
+   "agg": [{"fn": "distinct", "field": "FictiveIDNumber", "as": "cases"}]},
+  {"op": "join", "from": "append_cbs_pub_file_afb48290_5fa5cab4",
+   "on": ["StatisticAreaKod", "YISHUV_STAT11"], "fields": ["SHEM_YISHUV"], "geometry": true},
+  {"op": "filter", "where": [["StatisticAreaKod", "not_empty"]]},
+  {"op": "sort", "by": "cases"}
+], "geometry": "shape"}
+```
+
+נמדד בייצור: 1,463 אזורים, כולם קיבלו מתאר, בפחות משנייה. תיקים בלי אזור סטטיסטי
+מתקבצים בשורה ריקה אחת (4,174 תיקים ב-2025), ולכן מסננים אותה.
 
 ## `GET /api/analysis/ops`
 

@@ -67,8 +67,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_admin_user
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
-from app.services import (analysis_engine, append_store, data_catalog, layer_licences,
-                          layer_styles, postgis_schema)
+from app.services import (analysis_engine, analysis_sources, append_store, data_catalog,
+                          layer_licences, layer_styles, postgis_schema)
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,9 @@ def min_zoom(rows: int | None) -> int:
 
 # ── the compact catalogue ───────────────────────────────────────────────────
 
-_list_cache: dict = {"t": 0.0, "gen": -1, "layers": None, "by_table": None, "by_id": None}
+_list_cache: dict = {"t": 0.0, "gen": -1, "layers": None, "by_table": None, "by_id": None,
+                     # analysis tables without geometry (services/analysis_sources)
+                     "tables": None, "table_rows": None}
 _list_lock = asyncio.Lock()
 
 
@@ -212,13 +214,21 @@ async def _rebuild(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
         await release_connection(db)
         geo = [r for r in catalog
                if any(c.get("name") == "geom" for c in (r.get("columns") or []))]
+        geo_ids = {r["table"] for r in geo}
+        tabs: dict[str, dict] = {}
+        for r in catalog:
+            # analysis sources without geometry (services/analysis_sources):
+            # listed only on request, never drawn
+            if (analysis_sources.is_source(r["table"]) and r.get("schema") == "public"
+                    and r["table"] not in geo_ids and r["table"] not in tabs):
+                tabs[r["table"]] = r
         try:
             est = await _row_estimates()
         except Exception:  # noqa: BLE001: sizes are a nicety; the list still works
             logger.exception("geo layers: row estimates failed")
             est = {}
         try:
-            lics = await layer_licences.resolve_all(geo)
+            lics = await layer_licences.resolve_all(geo + list(tabs.values()))
         except Exception:  # noqa: BLE001: a licence is metadata; the list still works
             logger.exception("geo layers: licences failed")
             lics = {}
@@ -226,12 +236,15 @@ async def _rebuild(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
         layers += await _parcelref_layers(catalog)
         layers.sort(key=lambda d: d["title"])
         by_table = {r["table"]: r for r in geo}
+        table_rows = sorted((analysis_sources.compact(r, est, lics.get(t), layer_licences.FIELDS)
+                             for t, r in tabs.items()), key=lambda d: d["title"])
         _list_cache.update(t=time.monotonic(), gen=gen, layers=layers, by_table=by_table,
-                           by_id={d["id"]: d for d in layers})
+                           by_id={d["id"]: d for d in layers + table_rows},
+                           tables=tabs, table_rows=table_rows)
         # A table that left the list takes its geo-info with it. The others
         # keep theirs: each entry carries the signature it was computed for
         # (_signature) and is recomputed only when that changed.
-        for t in [t for t in _info_cache if t not in by_table]:
+        for t in [t for t in _info_cache if t not in by_table and t not in tabs]:
             _info_cache.pop(t, None)
         _schedule_warm()
         return layers, by_table
@@ -289,6 +302,7 @@ async def geo_layers(
     request: Request,
     q: str | None = Query(None, max_length=100),
     limit: int = Query(0, ge=0, le=2000),
+    with_tables: bool = Query(False),
     db: AsyncSession = Depends(get_db),
 ):
     """Every map layer (table with a PostGIS ``geom``), compact: ``id`` (the
@@ -296,8 +310,15 @@ async def geo_layers(
     source), ``n`` (row estimate, may be null), ``mz`` (the minimum zoom its
     tiles are served at) and the licence: ``lic``, ``lic_url``, ``credit``,
     ``owner``, ``open_twin`` (see /api/tables/geo/licences for the codes).
-    With ``q``, only matching layers."""
+    With ``q``, only matching layers.
+
+    ``with_tables=true`` adds the analysis sources without geometry
+    (services/analysis_sources: the police crime years, the settlements
+    reference): ``kind: "table"``, ``geo: null``, ``mz: null``, ``keys``
+    {column: entity}. They have no tiles; /api/analysis/run reads them."""
     layers, _ = await _layers(db, stale_ok=True)
+    if with_tables:
+        layers = layers + (_list_cache.get("table_rows") or [])
     out = search(layers, q, limit or 2000) if q else (layers[:limit] if limit else layers)
     return Response(
         _dumps({"layers": out, "total": len(layers), "max_features_per_tile": MAX_FEATURES}),
@@ -362,7 +383,8 @@ async def set_table_licence(table: str, body: LicenceOverride,
 
 def clear_caches() -> None:
     """Forget the layer list, every geo-info and every cached tile."""
-    _list_cache.update(t=0.0, gen=-1, layers=None, by_table=None, by_id=None)
+    _list_cache.update(t=0.0, gen=-1, layers=None, by_table=None, by_id=None,
+                       tables=None, table_rows=None)
     _info_cache.clear()
     _tiles.clear()
 
@@ -448,6 +470,25 @@ async def _record(table: str, db: AsyncSession) -> tuple[dict, dict]:
     if rec is None:
         raise HTTPException(status_code=404, detail="Unknown table, or a table without geometry")
     return rec, _compact_of(rec)
+
+
+async def _table_record(table: str, db: AsyncSession) -> tuple[dict, dict]:
+    """(catalog record, compact row) of an analysis table without geometry
+    (services/analysis_sources), or 404. Like _record: a list older than the
+    catalog is rebuilt before the answer is no."""
+    if not analysis_sources.is_source(table):
+        raise HTTPException(status_code=404, detail="Unknown analysis table")
+    stale = not _list_fresh()
+    await _layers(db, stale_ok=True)
+    rec = (_list_cache.get("tables") or {}).get(table)
+    if rec is None and stale:
+        await _layers(db)
+        rec = (_list_cache.get("tables") or {}).get(table)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Unknown analysis table")
+    compact = (_list_cache.get("by_id") or {}).get(table) \
+        or analysis_sources.compact(rec, {}, None, layer_licences.FIELDS)
+    return rec, compact
 
 
 def _compact_of(rec: dict) -> dict:
@@ -605,13 +646,19 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
     from app.services import parcelref
     if parcelref.is_layer(table):
         return await _parcelref_info(table, db)
+    if analysis_sources.is_source(table):
+        return await _table_info(table, db)
     rec, compact = await _record(table, db)
     await release_connection(db)
     info = _cached_info(rec, compact) or await _compute_info(rec, compact)
+    keys = analysis_sources.keys(table)
     body = {
         **compact, **info,
         "props": _columns(rec),
         "labels": _labels(rec, _columns(rec)),
+        # join keys {column: entity} (settlement_code, stat_area, ...), for
+        # the few layers services/analysis_sources knows
+        **({"keys": keys} if keys else {}),
         # How the publisher colours the layer and the text behind its codes,
         # when the scrape shipped them (layer_styles): ``renderer`` as in the
         # source, ``domains`` {field: {code: name}}, ``legend`` {t, f, c}.
@@ -642,6 +689,31 @@ async def _parcelref_info(table: str, db: AsyncSession) -> Response:
     body = {**compact, **parcelref.info(meta),
             "tiles": f"/api/tables/{table}/tiles/{{z}}/{{x}}/{{y}}.mvt",
             "maxzoom": MAX_Z}
+    return Response(_dumps(body), media_type="application/json", headers=CACHE_HEADERS)
+
+
+async def _table_info(table: str, db: AsyncSession) -> Response:
+    """geo-info of an analysis table without geometry: what a recipe needs
+    (props, labels, kinds, keys), ``gt``/``bbox`` null, no tiles."""
+    rec, compact = await _table_record(table, db)
+    await release_connection(db)
+    info = _cached_info(rec, compact)
+    if info is None:
+        info = {"gt": None, "bbox": None}
+        try:
+            pool = await append_store.get_readonly_pool()
+            async with pool.acquire() as conn:
+                async with conn.transaction(readonly=True):
+                    await conn.execute(f"SET LOCAL statement_timeout = {TIMEOUT_MS}")
+                    info["kinds"] = await _kinds(conn, rec, compact.get("n"))
+            _info_cache[table] = (time.monotonic(), _signature(rec, compact), info)
+        except Exception:  # noqa: BLE001: a nicety; the answer works without it
+            logger.warning("geo-info: column kinds of %s failed", table)
+    body = {**compact, **info,
+            "props": _columns(rec),
+            "labels": _labels(rec, _columns(rec)),
+            "keys": analysis_sources.keys(table),
+            "analysis": "/api/analysis/run"}
     return Response(_dumps(body), media_type="application/json", headers=CACHE_HEADERS)
 
 

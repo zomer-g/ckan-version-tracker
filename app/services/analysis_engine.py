@@ -23,6 +23,14 @@ Each step becomes one CTE reading the previous one. A CTE referenced once is
 inlined by Postgres 12+, so a ``within`` right after ``source`` reaches the
 table's GiST index, and so does the lateral probe of ``join_within``.
 
+Tables without geometry (app/services/analysis_sources.py: the police crime
+years, the settlements reference) are sources too, ``Table.geo`` False: their
+rows have no location, so ``within``, ``near`` and ``join_within`` on them are
+refused with a Hebrew message (no_geo), while ``filter``, ``group`` (``distinct``
+counts cases), ``join`` by a code, ``ratio`` and ``sort`` work as on any layer.
+``join`` with ``"geometry": true`` gives location-less rows the geometry of the
+row they joined (a statistical area's outline), so the result can be drawn.
+
 Text columns: most OVER columns are text. Numeric work (sum, avg, >, ratio,
 numeric sort) reads a value as a number only when the whole value is one
 (``_num``: commas dropped, plain decimal or exponent); anything else is NULL,
@@ -104,6 +112,9 @@ class Table:
     # subdivided, indexed copy at this version (app/services/geo_subdivide.py)
     subdivided: str | None = None
     title: str = ""                     # the catalogue title (near's labels)
+    # False for a table without geometry (services/analysis_sources): no
+    # ``geom`` column; within / near / join_within refuse it
+    geo: bool = True
 
 
 @dataclass
@@ -124,6 +135,15 @@ class Plan:
     credits: list[str]
     shape: bool = False                 # the statement returns an outline column (shape)
     shape_fallback: str | None = None   # why "shape" was asked but cannot be given
+
+
+def no_geo(i: int, op: str, t: Table | None = None) -> str:
+    """The Hebrew refusal of a spatial step on rows (or a table) without a location."""
+    what = f"ל-{t.id} אין מיקום (geo: null)" if t is not None else "לשורות כאן אין מיקום"
+    return (f"שלב {i}: {op} צריך שכבה עם גאומטריה, ו{what}. טבלה כזו מחברים ב-join "
+            "לפי קוד (סמל יישוב מול code ב-over_settlements, או סמל אזור סטטיסטי מול "
+            "YISHUV_STAT11 בשכבת האזורים הסטטיסטיים 2011); join עם \"geometry\": true "
+            "נותן לשורות את הגאומטריה של מה שחוברו אליו")
 
 
 def _qi(name: str) -> str:
@@ -261,8 +281,9 @@ class _Compiler:
             a = self.alias()
             self.fields[name] = Field(name, a, typ, label or name)
             sel.append(f"t.{_qi(name)} AS {a}")
-        sel.append("t.geom AS g")
-        self.geo = "geom"
+        if t.geo:
+            sel.append("t.geom AS g")
+        self.geo = "geom" if t.geo else None
         self.src = t
         self.src_cols = [(name, self.fields[name].col) for name, _ in cols]
         self.add(f"SELECT {', '.join(sel)} FROM {t.relation} t")
@@ -329,7 +350,7 @@ class _Compiler:
 
     def within(self, st: dict, i: int) -> None:
         if self.geo is None:
-            raise RecipeError(f"שלב {i}: לטבלה הזו אין מיקום")
+            raise RecipeError(no_geo(i, "within"))
         if "bbox" in st:
             b = st["bbox"]
             if not (isinstance(b, list) and len(b) == 4 and all(_is_number(x) for x in b)):
@@ -455,22 +476,42 @@ class _Compiler:
         right = on[1]
         if not isinstance(right, str) or right not in other.columns:
             raise RecipeError(f"שלב {i}: אין שדה {str(right)[:60]!r} ב-{other.id}")
+        geometry = st.get("geometry", False)
+        if not isinstance(geometry, bool):
+            raise RecipeError(f"שלב {i}: geometry הוא true או false")
+        if geometry and not other.geo:
+            raise RecipeError(f"שלב {i}: geometry: true צריך שכבה עם גאומטריה, ול-{other.id} אין")
+        if geometry and self.geo is not None:
+            raise RecipeError(f"שלב {i}: geometry: true רק לשורות בלי מיקום (לשורות כאן יש)")
         take = self._take(st, i, other, {right})
         rk = _txt(f"o.{_qi(right)}")
         inner = ", ".join(f"o.{_qi(c)} AS {a}" for c, a, _ in take)
+        outer = [f"j.{a}" for _, a, _ in take]
+        inner_g = ""
+        if geometry:
+            # the joined row's geometry becomes the row's: an area's count drawn
+            # on the area. Rows that found no match keep no location.
+            inner_g, outer = ", o.geom AS g", outer + ["j.g AS g"]
         self.add(
-            f"SELECT p.*, {', '.join(f'j.{a}' for _, a, _ in take)} FROM {self.cur} p "
-            f"LEFT JOIN (SELECT DISTINCT ON ({rk}) {rk} AS k, {inner} FROM {other.relation} o "
+            f"SELECT p.*, {', '.join(outer)} FROM {self.cur} p "
+            f"LEFT JOIN (SELECT DISTINCT ON ({rk}) {rk} AS k, {inner}{inner_g} "
+            f"FROM {other.relation} o "
             f"WHERE o.{_qi(right)} IS NOT NULL ORDER BY {rk}) j ON j.k = {_txt('p.' + left.col)}")
         for _, a, f in take:
             f.col = a
             self.fields[f.id] = f
+        if geometry:
+            self.geo = "geom"
         self.credit(other)
 
     def join_within(self, st: dict, i: int) -> None:
+        other = self.table(st.get("from"))
+        if self.geo is None:
+            raise RecipeError(no_geo(i, "join_within"))
+        if not other.geo:
+            raise RecipeError(no_geo(i, "join_within", other))
         if self.geo != "geom":
             raise RecipeError(f"שלב {i}: join_within צריך שורות עם גאומטריה, לפני group")
-        other = self.table(st.get("from"))
         take = self._take(st, i, other, set())
         self.spatial_join = True
         pt = self.point("p.")
@@ -523,7 +564,7 @@ class _Compiler:
         before, a feature with the row's geometry and every source column equal
         to the row's is skipped (omap's rule)."""
         if self.geo is None:
-            raise RecipeError(f"שלב {i}: לטבלה הזו אין מיקום")
+            raise RecipeError(no_geo(i, "near"))
         mode = st.get("mode", "count")
         if mode not in NEAR_MODES:
             raise RecipeError(f"שלב {i}: mode הוא count, nearest, none או any")
@@ -532,6 +573,8 @@ class _Compiler:
             raise RecipeError(f"שלב {i}: within הוא מרחק במטרים, 1 עד {NEAR_MAX[mode]:,}")
         r = float(r)
         other = self.table(st.get("from"))
+        if not other.geo:
+            raise RecipeError(no_geo(i, "near", other))
         ofields = {name: Field(name, f"o.{_qi(name)}", typ, label or name)
                    for name, (typ, label) in other.columns.items()}
         conds = st.get("where") or []
