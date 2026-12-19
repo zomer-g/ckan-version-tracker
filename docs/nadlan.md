@@ -642,6 +642,53 @@ one's first rows.
   when `/registers` was slow. `/layers` probes GovMap's layers in space, and a map of
   blocks intersects every parcel of its block.
 
+### Map layers of the registers (`parcelref`)
+
+Every linked register is also a map layer, `parcelref_<id8>` (the API contract:
+[API.md](API.md#parcel-layers-parcelref_id8)). Built in `app/services/parcelref.py`
+right after the links, nightly and after a boot-time catch-up that linked
+something. Each table is built under `<name>__new` and swapped in with `RENAME`
+in one transaction, then granted to the console role (the tiles read through
+it):
+
+- `over_re_parcelref`: one row per (register, גוש, חלקה) it names (`helka` NULL:
+  rows that name only the block). `n` rows, `d` the latest date, `cls` / `x` from the
+  latest row for a register with a profile (`PROFILES`), and `pt`, the parcel's
+  point from `over_re_parcels` (the block's point when there is no חלקה).
+  A dataset with several linked tables (the same rows in two formats) is read
+  from the one with the most links. A register with more than 50,000 parcels
+  gets a partial GiST index of its own.
+- `over_re_ownership`: סוג בעלות בטאבו, one row per parcel of the cadastre
+  (`parcel_key` PK, `gush`, `helka`, `cls` smallint 1–5, `n` sub-parcels).
+  A parcel whose sub-parcels differ is מעורב (4). No polygon is copied: tiles
+  join it to the parcel shape by `parcel_key`.
+- `over_re_parcelref_gush`: per register and block, parcels, rows, the latest
+  date, the commonest class and a point (the centroid of its parcels' points). This is what the low
+  zooms draw.
+- `over_re_parcelref_meta`: per layer, the counts by placement, bbox and classes.
+
+**The supervisors' verdicts are drawn whatever their flag.**
+`nadlan_registers.ALWAYS` links `9628311a` even when the field-flags recompute
+does not mark it גוש/חלקה.
+
+**Measured on production (2026-12-19, single read-only queries):**
+
+| Tile | Result |
+|---|---|
+| verdicts, z9 over גוש דן (305/207), points | 63 KB |
+| verdicts, z15 (19554/13297), polygons | 14 parcels, every one with `url` and `summary` |
+| ownership-sized, z14, densest Tel Aviv tile (9774/6649) | 5,644 polygons, 250 KB; 3.2 s, 0.7 s with the pre-simplify (finding the rows: 0.11 s) |
+| ownership-sized, z13 (4887/3324), parcel points on the grid | 0.86 s, 68 KB |
+
+The "ownership-sized" rows were measured against a stand-in of the same cost
+(every parcel of `over_re_parcels` joined by `parcel_key`) before the tables
+existed. Tiles run inside the existing tile semaphore (4 at a time) and LRU.
+
+**Verdicts (2026-12-19):** 1,772 rows. 723 placed by parcel and 3 by block
+only; 57 name a parcel not in today's cadastre and 989 have no גוש
+(`Data.Block` "0"), so 1,046 are not on the map. Placing by address
+(`over_address_parcel`, `lvl: "address"`) is not built.
+
 ### The parcel card (`/api/nadlan/card`)
 
 `GET /api/nadlan/card?lat=&lon=` (or `?gush=&helka=[&suffix=]`) answers a map

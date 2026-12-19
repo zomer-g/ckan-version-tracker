@@ -223,6 +223,7 @@ async def _rebuild(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
             logger.exception("geo layers: licences failed")
             lics = {}
         layers = [_compact(r, est, lics.get(r["table"])) for r in geo]
+        layers += await _parcelref_layers(catalog)
         layers.sort(key=lambda d: d["title"])
         by_table = {r["table"]: r for r in geo}
         _list_cache.update(t=time.monotonic(), gen=gen, layers=layers, by_table=by_table,
@@ -234,6 +235,37 @@ async def _rebuild(db: AsyncSession) -> tuple[list[dict], dict[str, dict]]:
             _info_cache.pop(t, None)
         _schedule_warm()
         return layers, by_table
+
+
+async def _parcelref_layers(catalog: list[dict]) -> list[dict]:
+    """The registers drawn on the parcels (services/parcelref): one compact
+    row each, ``kind: "parcel_join"``, with the owner and licence fields of the
+    source dataset (a government source: the source only, no licence)."""
+    from app.services import parcelref
+    try:
+        metas = await parcelref.layers()
+    except Exception:  # noqa: BLE001: the table layers are the list; these are extra
+        logger.exception("geo layers: parcelref layers failed")
+        return []
+    if not metas:
+        return []
+    by_src = {f"{r.get('schema')}.{r.get('table')}": r for r in catalog}
+    by_ds: dict[str, dict] = {}
+    for r in catalog:
+        if r.get("dataset_id"):
+            by_ds.setdefault(r["dataset_id"], r)
+    recs = {m["dataset_id"]: by_src.get(m["tbl"]) or by_ds.get(m["dataset_id"]) for m in metas}
+    try:
+        lics = await layer_licences.resolve_all([r for r in recs.values() if r])
+    except Exception:  # noqa: BLE001: a licence is metadata
+        logger.exception("geo layers: parcelref licences failed")
+        lics = {}
+    out = []
+    for m in metas:
+        rec = recs.get(m["dataset_id"])
+        out.append(parcelref.compact(m, rec, lics.get(rec["table"]) if rec else None,
+                                     layer_licences.FIELDS))
+    return out
 
 
 def search(layers: list[dict], q: str, limit: int) -> list[dict]:
@@ -570,6 +602,9 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
     its style, ``renderer``, ``domains`` and ``legend`` (see layer_styles),
     and the licence fields the catalogue row carries (``lic``, ``lic_url``,
     ``credit``, ``owner``, ``open_twin``; see layer_licences)."""
+    from app.services import parcelref
+    if parcelref.is_layer(table):
+        return await _parcelref_info(table, db)
     rec, compact = await _record(table, db)
     await release_connection(db)
     info = _cached_info(rec, compact) or await _compute_info(rec, compact)
@@ -585,6 +620,28 @@ async def geo_info(table: str, request: Request, db: AsyncSession = Depends(get_
         "tiles": f"/api/tables/{table}/tiles/{{z}}/{{x}}/{{y}}.mvt",
         "maxzoom": MAX_Z,
     }
+    return Response(_dumps(body), media_type="application/json", headers=CACHE_HEADERS)
+
+
+async def _parcelref_layer(table: str, db: AsyncSession) -> tuple[dict, dict]:
+    """(meta, compact row) of a parcelref layer, or 404."""
+    from app.services import parcelref
+    meta = await parcelref.find(table)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Unknown parcel layer")
+    layers, _ = await _layers(db, stale_ok=True)
+    await release_connection(db)
+    compact = next((d for d in layers if d["id"] == table), None) \
+        or parcelref.compact(meta, None, None, layer_licences.FIELDS)
+    return meta, compact
+
+
+async def _parcelref_info(table: str, db: AsyncSession) -> Response:
+    from app.services import parcelref
+    meta, compact = await _parcelref_layer(table, db)
+    body = {**compact, **parcelref.info(meta),
+            "tiles": f"/api/tables/{table}/tiles/{{z}}/{{x}}/{{y}}.mvt",
+            "maxzoom": MAX_Z}
     return Response(_dumps(body), media_type="application/json", headers=CACHE_HEADERS)
 
 
@@ -694,11 +751,26 @@ async def geo_tile(
     below the layer's minimum zoom."""
     if x >= 2 ** z or y >= 2 ** z:
         raise HTTPException(status_code=422, detail="tile out of range")
-    rec, compact = await _record(table, db)
-    await release_connection(db)
+    from app.services import parcelref
+    if parcelref.is_layer(table):
+        meta, compact = await _parcelref_layer(table, db)
+        built = meta["built_at"].isoformat() if meta.get("built_at") else ""
+
+        def make_sql() -> str:
+            return parcelref.tile_sql(meta, z, postgis_schema.qschema())
+        cap = 0                # the SQL carries its own caps
+    else:
+        rec, compact = await _record(table, db)
+        await release_connection(db)
+        built = ""
+
+        def make_sql() -> str:
+            return tile_sql(_source(rec), _columns(rec), postgis_schema.qschema())
+        cap = MAX_FEATURES + 1
     if z < compact["mz"]:
         return Response(status_code=204, headers={**CACHE_HEADERS, "X-Min-Zoom": str(compact["mz"])})
-    key = f"{table}/{z}/{x}/{y}"
+    # a parcelref layer's tiles change with each nightly build
+    key = f"{table}/{built}/{z}/{x}/{y}" if built else f"{table}/{z}/{x}/{y}"
     body = _tiles.get(key)
     if body is None:
         try:
@@ -709,12 +781,13 @@ async def geo_tile(
         try:
             body = _tiles.get(key)
             if body is None:
-                sql = tile_sql(_source(rec), _columns(rec), postgis_schema.qschema())
+                sql = make_sql()
+                args = (z, x, y, cap) if cap else (z, x, y)
                 pool = await append_store.get_readonly_pool()
                 async with pool.acquire() as conn:
                     async with conn.transaction(readonly=True):
                         await conn.execute(f"SET LOCAL statement_timeout = {TIMEOUT_MS}")
-                        body = bytes(await conn.fetchval(sql, z, x, y, MAX_FEATURES + 1) or b"")
+                        body = bytes(await conn.fetchval(sql, *args) or b"")
                 _tiles.put(key, body)
         except HTTPException:
             raise
