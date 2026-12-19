@@ -323,6 +323,11 @@ def _auto_licence(rec: dict, *, manifest_licence: dict | None = None,
             owner = ("משרד הפנים; " + MAPI) if table.startswith("over_israel_boundary") else None
             out.update(lic=SOURCE_ONLY, owner=owner, credit=owner or GOVMAP,
                        basis="over:from-govmap")
+        elif table in ("over_settlements", "over_authorities"):
+            # The CBS settlements / authorities files, loaded by OVER (an
+            # analysis source: services/analysis_sources). A government
+            # source: the source only.
+            out.update(lic=SOURCE_ONLY, owner=CBS, credit=CBS, basis="over:from-cbs")
         return out
 
     if stype == "govmap" or host.endswith(("govmap.gov.il", "atlas.gov.il")):

@@ -32,7 +32,8 @@ from app.api import geo_layers
 from app.database import get_db, release_connection
 from app.rate_limit import limiter
 from app.services import analysis_engine as E
-from app.services import append_store, geo_subdivide, osm_layers, postgis_schema
+from app.services import (analysis_sources, append_store, geo_subdivide, osm_layers,
+                          postgis_schema)
 
 logger = logging.getLogger(__name__)
 
@@ -114,13 +115,22 @@ _cache = _Cache(CACHE_BYTES)
 async def resolve_tables(ids: list[str], db: AsyncSession) -> dict[str, E.Table]:
     """Each id looked up in the map-layer catalogue (geo_layers): the relation
     to read (the current view when there is one), its columns and captions,
-    the credit line, and the version the cache key follows."""
+    the credit line, and the version the cache key follows.
+
+    A table without geometry is found only when services/analysis_sources
+    lists it (``geo`` False: the crime years, the settlements reference)."""
     out = {}
     for tid in ids:
+        spatial = True
         try:
-            rec, compact = await geo_layers._record(tid, db)
+            if analysis_sources.is_source(tid):
+                rec, compact = await geo_layers._table_record(tid, db)
+                spatial = False
+            else:
+                rec, compact = await geo_layers._record(tid, db)
         except HTTPException:
-            raise E.RecipeError(f"אין שכבה {tid} בקטלוג /api/tables/geo/layers") from None
+            raise E.RecipeError(
+                f"אין שכבה {tid} בקטלוג /api/tables/geo/layers?with_tables=true") from None
         cols = {}
         for c in rec.get("columns") or []:
             name = c.get("name")
@@ -133,7 +143,7 @@ async def resolve_tables(ids: list[str], db: AsyncSession) -> dict[str, E.Table]
         version = json.dumps([rec.get("version_id"), list(geo_layers._signature(rec, compact))],
                              default=str)
         out[tid] = E.Table(id=tid, relation=geo_layers._source(rec), columns=cols,
-                           credit=credit, version=version, title=title)
+                           credit=credit, version=version, title=title, geo=spatial)
     return out
 
 
@@ -285,7 +295,10 @@ async def ops(_key=Depends(require_analysis_key)):
         "steps": list(E.STEP_OPS),
         "filter_ops": sorted(E.OPS),
         "aggs": sorted(E.AGGS),
-        "options": ["geometry:shape"],
+        "options": ["geometry:shape", "join:geometry"],
+        # tables without geometry the engine reads too (kind "table", geo null):
+        # list them with /api/tables/geo/layers?with_tables=true
+        "tables": sorted(analysis_sources.TABLES),
         "limits": {"steps": E.MAX_STEPS, "rows_out": E.MAX_OUT, "tables": E.MAX_TABLES,
                    "timeout_ms": TIMEOUT_MS, "heavy_runs": HEAVY_RUNS,
                    "polygon_points": E.MAX_RING, "list_values": E.MAX_LIST,
