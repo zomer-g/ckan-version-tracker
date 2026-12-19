@@ -206,6 +206,9 @@ def came_through_cloudflare(request: Request) -> bool:
 
 
 def client_ip_key(request: Request) -> str:
-    """``slowapi`` ``key_func`` — same derivation as everything else, so the
-    request rate limiter and the data budget bucket by an identical key."""
-    return get_client_ip(request)
+    """``slowapi`` ``key_func`` and every other per-IP counter key — same
+    derivation as everything else, so the rate limiter, the request ceiling,
+    the data budget and the SQL slots bucket by an identical key. An IPv6
+    client counts as its /64 (app/ip_key.py)."""
+    from app.ip_key import ip_bucket
+    return ip_bucket(get_client_ip(request))

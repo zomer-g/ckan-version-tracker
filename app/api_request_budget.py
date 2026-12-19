@@ -38,6 +38,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections import OrderedDict
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -72,8 +73,12 @@ _EXEMPT_PREFIXES = ("/api/worker/", "/api/auth/", "/api/health",
 _WINDOWS = ((60, "minute"), (3600, "hour"), (86400, "day"))
 _MAX_KEYS = 100_000
 
-# key -> [[window_start, count] per window]
-_counts: dict[str, list[list[float]]] = {}
+# key -> [[window_start, count] per window], least recently used first. At
+# _MAX_KEYS the least recently used keys are evicted, never the whole table:
+# clearing it let anyone with enough addresses (an IPv6 /64 holds 2^64) wipe
+# every caller's count, their own included. Keys are already /64 for IPv6
+# (app/ip_key.py), so a single subscriber cannot fill it anyway.
+_counts: OrderedDict[str, list[list[float]]] = OrderedDict()
 
 
 def is_map_route(path: str) -> bool:
@@ -105,6 +110,8 @@ def take(key: str, limits: tuple[int, int, int], now: float | None = None) -> tu
         if len(_counts) >= _MAX_KEYS:
             _prune(now)
         slots = _counts[key] = [[now, 0] for _ in _WINDOWS]
+    else:
+        _counts.move_to_end(key)
     for slot, (span, _) in zip(slots, _WINDOWS):
         if now - slot[0] >= span:
             slot[0], slot[1] = now, 0
@@ -117,11 +124,13 @@ def take(key: str, limits: tuple[int, int, int], now: float | None = None) -> tu
 
 
 def _prune(now: float) -> None:
+    """Make room for one new key: drop keys whose day window has run out, then,
+    if still full, the least recently used — a live counter survives."""
     day = _WINDOWS[-1][0]
     for k in [k for k, s in _counts.items() if now - s[-1][0] >= day]:
         del _counts[k]
-    if len(_counts) >= _MAX_KEYS:
-        _counts.clear()
+    while len(_counts) >= _MAX_KEYS:
+        _counts.popitem(last=False)
 
 
 def reset() -> None:
