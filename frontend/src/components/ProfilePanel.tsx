@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { dataCatalog } from "../api/client";
 import type { TableProfile, TableProfileColumn } from "../api/client";
+import { STRONG_HEURISTIC_TYPES, placeNameKind } from "../utils/entityTypes";
 
 // Hebrew labels for the two classification axes the profiler produces.
 const KIND_HE: Record<string, string> = {
@@ -13,6 +14,9 @@ const KIND_HE: Record<string, string> = {
 const ENTITY_HE: Record<string, string> = {
   locality: "יישוב",
   municipality: "רשות מקומית",
+  stat_area: "אזור סטטיסטי",
+  settlement_code: "סמל יישוב",
+  authority_code: "סמל רשות",
   person: "שם אדם",
   corporation: "תאגיד",
   date: "תאריך",
@@ -50,11 +54,14 @@ function rangeText(c: TableProfileColumn): string {
   return `${fmtNum(c.min)} – ${fmtNum(c.max)}`;
 }
 
-// The semantic type the LLM assigned (preferred) or the SQL heuristic guess.
+// The semantic type the LLM assigned (preferred) or the SQL heuristic guess —
+// except a value-checked geographic guess (stat area, settlement/authority
+// code), which wins over the LLM label.
 function entityLabel(col: string, profile: TableProfile): { he: string; llm: boolean } | null {
+  const guess = profile.sql_profile?.columns?.[col]?.entity_guess?.guess;
+  if (guess && STRONG_HEURISTIC_TYPES.includes(guess)) return { he: ENTITY_HE[guess] || guess, llm: false };
   const llm = profile.llm_enrichment?.columns?.[col]?.semantic_type;
   if (llm) return { he: ENTITY_HE[llm] || llm, llm: true };
-  const guess = profile.sql_profile?.columns?.[col]?.entity_guess?.guess;
   if (guess && guess !== "text" && guess !== "free_text") return { he: ENTITY_HE[guess] || guess, llm: false };
   return null;
 }
@@ -70,12 +77,9 @@ function tableRef(p: TableProfile): string {
   return p.schema_name && p.schema_name !== "public" ? `${p.schema_name}.${p.table_name}` : p.table_name;
 }
 // settlement (יישוב) vs authority (רשות); null = not a place column.
+// A statistical area is not one (placeNameKind).
 function localityKind(col: string, p: TableProfile): "settlement" | "authority" | null {
-  const t = p.llm_enrichment?.columns?.[col]?.semantic_type
-    || p.sql_profile?.columns?.[col]?.entity_guess?.guess;
-  if (t === "locality") return "settlement";
-  if (t === "municipality") return "authority";
-  return null;
+  return placeNameKind(col, p);
 }
 const SQL = {
   fixedCols(p: TableProfile, col: string): string {

@@ -23,7 +23,7 @@ import json
 import logging
 
 from app.config import settings
-from app.services import append_store, settlement_index
+from app.services import append_store, geo_columns, settlement_index
 from app.services.append_store import _qi
 from app.services.settlement_index import norm
 from app.services import table_profiler  # provider selection + JSON parse reuse
@@ -137,14 +137,28 @@ async def ensure_unresolved_table() -> None:
         )
 
 
+def is_locality_column(column: str, guess: str | None, llm_type: str | None) -> bool:
+    """A settlement/authority NAME column, by the profiler's call. A statistical
+    area is never one — not when the heuristic or the LLM said stat_area, and
+    not when the column is named like one (StatisticArea was labelled
+    "locality" by the LLM before stat_area existed, and its neighbourhood names
+    would flood the unresolved pile)."""
+    if guess == "stat_area" or llm_type == "stat_area" or geo_columns.is_stat_area_name(column):
+        return False
+    return geo_columns.effective_entity(guess, llm_type) in _LOCALITY_ENTITIES
+
+
 async def locality_columns() -> list[dict]:
     """Every (schema, table, column) the profiler classified as a locality or
-    municipality — from over_table_profiles (heuristic guess OR LLM semantic_type)."""
+    municipality — from over_table_profiles (heuristic guess OR LLM semantic_type),
+    stat-area columns left out (is_locality_column)."""
     pool = await append_store.get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             f"""
-            SELECT p.schema_name, p.table_name, c.col AS column_name
+            SELECT p.schema_name, p.table_name, c.col AS column_name,
+                   c.data->'entity_guess'->>'guess' AS guess,
+                   p.llm_enrichment->'columns'->c.col->>'semantic_type' AS llm_type
             FROM public.{_qi(table_profiler.PROFILE_TABLE)} p,
                  jsonb_each(p.sql_profile->'columns') AS c(col, data)
             WHERE (c.data->'entity_guess'->>'guess') = ANY($1)
@@ -153,7 +167,8 @@ async def locality_columns() -> list[dict]:
             list(_LOCALITY_ENTITIES),
         )
     return [{"schema": r["schema_name"], "table": r["table_name"], "column": r["column_name"]}
-            for r in rows]
+            for r in rows
+            if is_locality_column(r["column_name"], r["guess"], r["llm_type"])]
 
 
 # A column is only treated as a genuine locality column if at least this fraction

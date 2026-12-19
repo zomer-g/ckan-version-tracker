@@ -185,8 +185,12 @@ def _entity_from(rec: dict, profile: dict | None) -> dict | None:
         kind = _kind_of(c.get("type") or "", p.get("detected_kind"))
         ratio = float(p.get("distinct_ratio") or 0.0)
         distinct = int(p.get("distinct_est") or 0)
-        entity_type = (enrich_cols.get(name, {}) or {}).get("semantic_type") \
-            or (p.get("entity_guess") or {}).get("guess")
+        # The LLM label, unless the heuristic made a value-checked geographic
+        # call (stat area / settlement code / authority code) — a stat-area
+        # column the LLM called "locality" is not a join key.
+        from app.services.geo_columns import effective_entity
+        entity_type = effective_entity((p.get("entity_guess") or {}).get("guess"),
+                                       (enrich_cols.get(name, {}) or {}).get("semantic_type"))
         dimensions.append({
             "key": name,
             "kind": kind,

@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 CONTENT_FIELDS: dict[str, tuple[str, str]] = {
     "locality": ("has_locality", "יישוב"),
     "authority": ("has_authority", "רשות מקומית"),
+    "stat_area": ("has_stat_area", "אזור סטטיסטי"),
     "ministry": ("has_ministry", "משרד ממשלתי"),
     "date": ("has_date", "תאריך"),
     "geometry": ("has_geometry", "מידע מרחבי"),

@@ -422,7 +422,8 @@ async def list_datasets(
         None,
         description=(
             "Content-field filter: datasets whose table holds a field of this "
-            "kind — locality (יישוב), authority (רשות מקומית), ministry (משרד "
+            "kind — locality (יישוב), authority (רשות מקומית), stat_area (אזור "
+            "סטטיסטי), ministry (משרד "
             "ממשלתי), date (תאריך), geometry (מידע מרחבי), parcel (גוש/חלקה), address (כתובת). "
             "Classified from column names, as on the /data console. May be "
             "repeated or comma-separated; values AND-combine."

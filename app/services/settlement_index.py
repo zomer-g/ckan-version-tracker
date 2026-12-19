@@ -289,6 +289,45 @@ async def ensure_functions() -> None:
             $$;
             """
         )
+        await conn.execute(STAT_AREA_FUNCTION_SQL)
+
+
+# A statistical-area code (אזור סטטיסטי) is settlement_code * 10000 + the area
+# number, with no zero padding: Tel Aviv area 721 is 50000721, Ashdod area 122
+# is 700122. Publishers write it as text, sometimes as "50000721.0" or with
+# leading zeros. This returns the code as a number when its shape is right and
+# its settlement part is a real settlement — a lookup on over_settlements'
+# primary key, so it stays cheap on a 400k-row table. Existence in a specific
+# division (2011 / 2022) is a JOIN to that layer, which the planner hashes:
+#
+#   SELECT t.*, b.eshkol_madad2021
+#   FROM append_crime_records_data_69a37f7d t
+#   JOIN append_cbs_pub_file_afb48290_5fa5cab4 b       -- the 2011 division
+#     ON btrim(b."YISHUV_STAT11") = over_stat_area_code(t."StatisticAreaKod")::text
+#    AND b.last_seen IS NULL
+#
+# The 2011 layer's table is named in nadlan_index.STAT_AREA_SOCIO_SRC; it is
+# not baked into the function, so a re-published layer cannot break it.
+STAT_AREA_FUNCTION_SQL = r"""
+CREATE OR REPLACE FUNCTION public.over_stat_area_code(q text)
+RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT n.c
+  FROM (
+    SELECT CASE WHEN t ~ '^[0-9]{5,8}$' THEN t::bigint END AS c
+    FROM (SELECT ltrim(regexp_replace(btrim(coalesce(q, '')), '\.0+$', ''), '0') AS t) s
+  ) n
+  WHERE n.c IS NOT NULL
+    AND EXISTS (SELECT 1 FROM public.over_settlements st WHERE st.code = (n.c / 10000)::int)
+$$;
+"""
+
+
+async def ensure_stat_area_function() -> None:
+    """Create over_stat_area_code(). Idempotent; needs over_settlements, so it is
+    created after ensure_tables (by ensure_functions and once after boot)."""
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(STAT_AREA_FUNCTION_SQL)
 
 
 def _load_json(path: str) -> list[dict]:
