@@ -188,9 +188,9 @@ def _schedule_refresh() -> None:
 
 
 async def _refresh_in_background() -> None:
-    from app.database import async_session
+    from app.database import background_session
     try:
-        async with async_session() as db:
+        async with background_session() as db:
             await _rebuild(db)
     except Exception:  # noqa: BLE001: the old list keeps serving; next request retries
         logger.exception("geo layers: background rebuild failed")
