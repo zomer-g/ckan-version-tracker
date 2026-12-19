@@ -34,8 +34,12 @@ import re
 import time
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
 
 from app.rate_limit import limiter
 
@@ -479,3 +483,41 @@ async def _validate_group(url: str, group_id: str) -> ValidateResponse:
         group_id=group_id,
         layers=[GroupLayer(**layer) for layer in layers],
     )
+
+
+@router.get("/removed-layers")
+@limiter.limit("60/minute")
+async def removed_layers(request: Request, layer_id: str | None = None,
+                         db: AsyncSession = Depends(get_db)):
+    """Layers that left GovMap's catalog and are still out, newest first.
+
+    Each carries the layer OVER estimates carries it on (``successor_*``) and
+    what the estimate rests on (``successor_basis``, see
+    govmap_layer_index.estimate_successor). The estimate comes from names
+    alone: the site shows it as one. ``dataset_id`` / ``successor_dataset_id``
+    are the OVER datasets tracking either layer, where there is one."""
+    from app.models.tracked_dataset import TrackedDataset
+    from app.services import govmap_layer_index
+
+    if layer_id is not None and not layer_id.isdigit():
+        return {"layers": []}
+    try:
+        rows = await govmap_layer_index.removed_layers(layer_id)
+    except Exception as e:  # noqa: BLE001 — the archive DB being down is not a 500
+        logger.warning("removed-layers: index unreadable: %s", e)
+        return {"layers": [], "error": "unavailable"}
+
+    ids = {r["layer_id"] for r in rows} | {r["successor_id"] for r in rows if r["successor_id"]}
+    tracked: dict[str, str] = {}
+    if ids:
+        lay = TrackedDataset.scraper_config["layer_id"].as_string()
+        for did, lid in (await db.execute(
+            select(TrackedDataset.id, lay)
+            .where(TrackedDataset.source_type == "govmap", lay.in_(ids))
+            .order_by(TrackedDataset.created_at)
+        )).all():
+            tracked.setdefault(str(lid), str(did))
+    for r in rows:
+        r["dataset_id"] = tracked.get(r["layer_id"])
+        r["successor_dataset_id"] = tracked.get(r["successor_id"]) if r["successor_id"] else None
+    return {"layers": rows}

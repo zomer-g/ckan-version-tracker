@@ -13,6 +13,7 @@ import { useAuth } from "../auth/AuthContext";
 import { sourceBadgeFor } from "../utils/sourceBadge";
 import ArchiveChips from "../components/ArchiveChips";
 import SourceGoneNotice from "../components/SourceGoneNotice";
+import { GovmapLayerRemovedNotice, govmapLayerIdOf } from "../components/GovmapRemovedLayers";
 import ImportWarningNotice from "../components/ImportWarningNotice";
 import SourceChip from "../components/SourceChip";
 import TagChips from "../components/TagChips";
@@ -630,6 +631,13 @@ export default function VersionsPage() {
               not with the errors: it is not a malfunction on our side, it is
               the reason this archive is now the only copy. */}
           {dataset && <SourceGoneNotice goneAt={dataset.source_gone_at} />}
+          {/* A GovMap layer that left GovMap's catalog, and the layer that most
+              likely carries it on — shown as an estimate. */}
+          {dataset && (
+            <GovmapLayerRemovedNotice
+              layerId={govmapLayerIdOf(dataset.source_type, dataset.source_url)}
+            />
+          )}
           {/* Suspected faulty import. Separate from the "source removed" notice
               on purpose: that one says no NEW data is coming, this one says the
               data already here may be wrong. */}
