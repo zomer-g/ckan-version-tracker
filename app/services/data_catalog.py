@@ -344,6 +344,14 @@ _OVER_TITLES = {
 #: in the map layers themselves, not a dataset.
 _OVER_HIDDEN = {"over_re_geocode", "over_geo_names", "over_geo_name_layers"}
 
+#: Left out of the /data catalog, but NOT revoked from the console role
+#: (scripts/xhostd_db_grants.py revokes _OVER_HIDDEN): the four tables behind
+#: the parcelref_* map layers (app/services/parcelref.py), which the tiles read
+#: through that role. Rollups of the register links, rebuilt nightly by RENAME;
+#: the layers are what is published, not these tables.
+_OVER_UNLISTED = {"over_re_parcelref", "over_re_parcelref_gush", "over_re_parcelref_meta",
+                  "over_re_ownership"}
+
 
 async def _over_index_records() -> list[dict]:
     """Catalog rows for OVER's own PROCESSED index tables (public.over_*).
@@ -395,7 +403,7 @@ async def _over_index_records() -> list[dict]:
             continue
         if not columns or not (table.startswith("over_") or spec):
             continue
-        if table in _OVER_HIDDEN:
+        if table in _OVER_HIDDEN or table in _OVER_UNLISTED:
             continue
         if spec:
             captions = {c[0]: c[2] for c in prices_unified.COMMON + spec["columns"]}

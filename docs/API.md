@@ -39,6 +39,7 @@ If you find a bug or want a field added, open an issue on the
 | GET | `/api/append/{id}/rows?as_of=…` | Archived rows, optionally as they stood at a moment (see [Row archive](#row-archive-apiappendid-and-row-validity)) |
 | GET | `/api/append/{id}/history/files` | Parquet files of the closed rows on R2 (see [Closed history](#closed-history-as-parquet-apiappendidhistoryfiles)) |
 | GET | `/api/buildings/floors/{z}/{x}/{y}.geojson` | Cadastre parcels with a building floor count, one z 15 tile (see [Building floors](#building-floors-tiles-apibuildingsfloorszxygeojson)) |
+| GET | `/api/tables/parcelref_{id8}/geo-info`, `/tiles/{z}/{x}/{y}.mvt` | A גוש/חלקה register drawn on the parcels it names (see [Parcel layers](#parcel-layers-parcelref_id8)) |
 | POST | `/api/analysis/run` | A declarative analysis recipe (filter, group, spatial join...) run on the map layers. API key with the `analysis` scope only; see [analysis-api.md](analysis-api.md) |
 
 Every UUID returned by the API is a stable identifier you can store
@@ -616,6 +617,66 @@ the server cap) and `offset`.
   seconds). Never a 500 for a busy pool: until 2026-12-18 the optional
   `import_warning` lookup could wait on a full pool and answer 500, whatever
   `columns` was.
+
+## Parcel layers: `parcelref_{id8}`
+
+A register that names parcels by number (גוש / חלקה) rather than by location is
+drawn as a map layer: the parcels it names get their cadastre polygon. One layer
+per register that is linked (`ok`) and names at least one parcel; the id is
+`parcelref_` and the first eight hex digits of the dataset id (the register's
+cube is `reg_` and the same eight). Code: `app/services/parcelref.py`; how the
+layers are built: [nadlan.md](nadlan.md#map-layers-of-the-registers-parcelref).
+
+- **In `/api/tables/geo/layers`** with `kind: "parcel_join"`, `dataset_id` and
+  `source_table` on top of the usual fields. `n` is the number of parcels placed
+  on the map, `mz` the lowest zoom served. `owner`, `credit`, `open_twin` and
+  `lic` come from the source dataset, by the usual rules: a government source
+  (any `gov.il` host) has `lic` and `lic_url` null and records the source only.
+- **Not a table.** A layer is not in `/api/tables`, the SQL console or the MCP
+  table list, and `/features` and `/api/analysis/run` answer 404 for it. The
+  rollups behind it (`over_re_parcelref*`, `over_re_ownership`) are left out of
+  the catalogue too.
+- **`GET /api/tables/parcelref_{id8}/geo-info`**: `gt` `Polygon` (from
+  `polygon_z`, 14) and `gt_low` `Point` (below it); `bbox`; `mz`; `pz`, the zoom
+  from which points are single parcels (below it, one point per block); `props`
+  and their Hebrew `labels`; `domains.lvl`; `legend` (`{t: "uv", f: "cls", c:
+  [{v, l, c, n}]}`) for a register with a class; `counts` (`parcels`,
+  `parcels_placed`, `gushes`, `gushes_placed`, `rows`, `rows_by_parcel`,
+  `rows_by_gush`, `rows_unplaced`); `last_date`, `date_col`, `built_at`;
+  `tiles`, `maxzoom`.
+- **`mz` follows the parcels**: up to 20,000 parcels z8, up to 200,000 z9, more
+  z10. `pz` is `mz` up to 50,000 parcels, then z11, and z13 above 200,000. The
+  supervisors' verdicts (`parcelref_9628311a`, ~625 parcels) are z8 / z8; סוג
+  בעלות (`parcelref_c3432698`, ~1.08M parcels) is z10 / z13.
+- **Tiles**, source layer `f`, every property as text or a number:
+  - from z14, polygons: the parcel's polygon (`lvl: "parcel"`), and for rows
+    that name only the block, the block's polygon from גושים shape
+    (`lvl: "gush"`, drawn first, beneath). At most 6,000 features; a capped
+    tile carries the `_over` layer with `capped: 1`.
+  - below z14, points, merged on a 64 × 64 grid of the tile, so at most 4,356
+    features (with the buffer). A cell with one feature keeps it whole; a cell
+    with several is one point with `lvl: "cluster"`, `k` (parcels), `n` (rows,
+    summed), `d` (the latest) and `cls` (the commonest), without the per-row
+    fields. Below `pz` each block is one point (`lvl: "cluster"`, or `gush`
+    when the register names only the block there).
+  - per feature: `n` rows, `d` the latest date (`YYYY-MM-DD`, from the
+    register's date column, never in the future), `lvl`, `k`, `gush`, `helka`,
+    and `cls` where the register has a class.
+  - **`parcelref_c3432698`** (סוג בעלות בטאבו): `cls` is the parcel's
+    ownership: פרטית, מדינה, רשות מקומית, מעורב or אחר. A parcel whose
+    sub-parcels (תת חלקה) have different types is מעורב. `n` is the number of
+    sub-parcels.
+  - **`parcelref_9628311a`** (פסקי הדין של המפקחים על רישום המקרקעין): `cls`
+    is the latest decision's `Data.PsakDinType` (פסיקה / פסק דין / החלטה), and
+    from it `folder`, `office`, `url` (the decision's file; the first address
+    when `attachment_url` holds two), `summary` (300 characters),
+    `prosecutors`, `defendants`, `representatives`. These are state-published
+    records and are shown as published.
+- **Not placed**: rows that name no readable גוש, or a parcel that is not in
+  today's cadastre (renumbered, or a גוש שומה), and the unsettled parcels' polygons (they
+  are points below z14 only). `counts.rows_unplaced` has the number.
+- **Fresh** after each nightly build of the links (04:53); the tile cache key
+  carries `built_at`.
 
 ## Current rows of collection indexes (`idx`): `current.<table>`
 

@@ -108,6 +108,17 @@ DEDICATED: frozenset[str] = frozenset({
 })
 
 
+#: Registers linked even when the field-flags recompute does not mark them
+#: גוש/חלקה (by the first eight hex digits of the dataset id): the land-registry
+#: supervisors' verdicts are a map layer of מפה לעם (parcelref), and must not
+#: vanish from it because a flag flipped.
+ALWAYS: frozenset[str] = frozenset({"9628311a"})
+
+
+def _always(dataset_id: str) -> bool:
+    return dataset_id.replace("-", "")[:8].lower() in ALWAYS
+
+
 # ── which columns hold the numbers ──
 def _norm(col: str) -> str:
     """A column name compared for its meaning: lower-case, without the
@@ -458,7 +469,7 @@ def candidates(catalog: list[dict], covered: set[str] | None = None,
         ds = rec.get("dataset_id")
         if not ds or ds in covered:
             continue
-        if not (rec.get("field_flags") or {}).get("has_parcel"):
+        if not (rec.get("field_flags") or {}).get("has_parcel") and not _always(ds):
             continue
         schema, table = rec.get("schema"), rec.get("table")
         if schema not in ("public", "idx") or not table:
@@ -687,16 +698,35 @@ async def build(*, only_missing: bool = False) -> dict:
                             f"DELETE FROM public.{_qi(TABLES_TABLE)} "
                             f"WHERE dataset_id = $1 AND tbl = $2", ds, tbl)
         invalidate_cache()
+        layers = await _build_layers(bool(todo) or not only_missing)
         by = {}
         for r in results:
             by[r["status"]] = by.get(r["status"], 0) + 1
         stats = {"tables": len(todo), "by_status": by, "dropped": len(gone) if not only_missing else 0,
                  "links": sum(r.get("links") or 0 for r in results),
+                 "layers": layers,
                  "seconds": round(time.monotonic() - t0, 1)}
         logger.info("registers build%s: %s", " (missing only)" if only_missing else "", stats)
         return stats
     finally:
         _building = False
+
+
+async def _build_layers(changed: bool) -> dict | None:
+    """The map layers drawn from the links (parcelref), after a build that
+    changed links, or when they were never built. Never fails the build."""
+    from app.services import parcelref
+    try:
+        if not changed:
+            pool = await append_store.get_pool()
+            async with pool.acquire() as conn:
+                if await conn.fetchval("SELECT to_regclass($1) IS NOT NULL",
+                                       f"public.{parcelref.META_TABLE}"):
+                    return None
+        return await parcelref.build()
+    except Exception as e:  # noqa: BLE001
+        logger.exception("registers: parcel layers build failed")
+        return {"status": "failed", "error": f"{type(e).__name__}: {e}"[:300]}
 
 
 async def state() -> list[dict]:
