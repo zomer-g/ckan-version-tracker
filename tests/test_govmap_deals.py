@@ -94,3 +94,44 @@ def test_filters_are_parameters_and_unset_filters_are_absent():
 def test_a_parcel_or_house_without_its_parent_is_ignored():
     where, args = where_of({"helka": 157, "house": "9"})
     assert where == "true" and args == []
+
+
+def _points_sql(has_geom: bool):
+    """The SQL /points sends for a map box, with the table's state faked."""
+    import asyncio
+    from unittest import mock
+
+    from app.api import deals_govmap as api
+
+    sent = []
+
+    async def fake_fetch(sql, *args, timeout_ms=api._TIMEOUT_MS):
+        sent.append((sql, args))
+        if "pg_attribute" in sql:
+            return [{"ok": has_geom}]
+        return []
+
+    api._cache.clear()
+    req = mock.MagicMock()
+    with mock.patch.object(api, "_fetch", fake_fetch), \
+         mock.patch.object(api, "_require_ready",
+                           mock.AsyncMock(return_value={"version_number": 7})):
+        import inspect
+        asyncio.run(inspect.unwrap(api.govmap_points)(
+            req, filters=mock.MagicMock(values={}), bbox="34.83,32.12,34.84,32.13"))
+    return [s for s in sent if "GROUP BY lon, lat" in s[0]][0]
+
+
+def test_the_map_box_rides_the_spatial_index_in_xmin_ymin_xmax_ymax_order():
+    sql, args = _points_sql(True)
+    assert args == (34.83, 34.84, 32.12, 32.13)  # x0, x1, y0, y1
+    assert "ST_MakeEnvelope($1, $3, $2, $4, 4326)" in sql
+    assert "geom OPERATOR(" in sql and ".&&)" in sql
+    # The exact test stays, so the points are the same set.
+    assert "lon BETWEEN $1 AND $2 AND lat BETWEEN $3 AND $4" in sql
+
+
+def test_a_table_without_geom_keeps_the_lonlat_query():
+    sql, _ = _points_sql(False)
+    assert "ST_MakeEnvelope" not in sql
+    assert "lon BETWEEN $1 AND $2" in sql
