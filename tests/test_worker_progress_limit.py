@@ -37,6 +37,17 @@ class _Conn:
     async def execute(self, sql, timeout=None):
         self.executed.append(sql)
 
+    def transaction(self):
+        conn = self
+
+        class _Tx:
+            async def __aenter__(self):
+                return conn
+
+            async def __aexit__(self, *exc):
+                return False
+        return _Tx()
+
 
 def _run(conn):
     with mock.patch.object(nadlan_index, "find_deals_table",
@@ -48,10 +59,30 @@ def test_only_the_missing_deals_indexes_are_built():
     conn = _Conn({"append_deals_gush_chelka_idx"})
     res = _run(conn)
     assert res["made"] == ["append_deals_settlement_idx", "append_deals_date_idx",
-                           "append_deals_nature_idx", "append_deals_scode_idx",
-                           "append_deals_first_seen_idx"]
-    assert sum(s.startswith("CREATE INDEX") for s in conn.executed) == 5
+                           "append_deals_nature_cov", "append_deals_settle_cov",
+                           "append_deals_scode_idx", "append_deals_first_seen_idx"]
+    assert sum(s.startswith("CREATE INDEX") for s in conn.executed) == 6
+    assert any("INCLUDE (deal_date, deal_amount, asset_area, portion, settlement, gush, "
+               "chelka, row_hash)" in s for s in conn.executed)
     assert any(s.startswith("ANALYZE") for s in conn.executed)
+
+
+def test_the_replaced_nature_index_is_dropped_once_its_cover_exists():
+    names = {n for n, _ in nadlan_index._deals_index_specs("append_deals")}
+    conn = _Conn(names | {"append_deals_nature_idx"})
+    _run(conn)
+    assert any(s.startswith("DROP INDEX") and "append_deals_nature_idx" in s
+               for s in conn.executed)
+    # Not before the cover is there: when building it fails, the old one stays.
+    class _NoCover(_Conn):
+        async def execute(self, sql, timeout=None):
+            if "nature_cov" in sql:
+                raise RuntimeError("out of disk")
+            await super().execute(sql, timeout)
+
+    conn = _NoCover((names - {"append_deals_nature_cov"}) | {"append_deals_nature_idx"})
+    res = _run(conn)
+    assert res["failed"] and not any(s.startswith("DROP INDEX") for s in conn.executed)
 
 
 def test_nothing_is_built_or_analyzed_when_all_indexes_exist():

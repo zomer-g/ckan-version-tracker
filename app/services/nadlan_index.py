@@ -476,6 +476,16 @@ _SOURCE_INDEXES = [
 ]
 
 
+# What the medians (series, breakdown, compare) and the price/area sorts read.
+DEALS_COVER_COLS = "deal_date, deal_amount, asset_area, portion"
+
+
+def _deals_retired_indexes(d_table: str) -> list[tuple[str, str]]:
+    """(index, the index that replaced it): dropped once the replacement exists."""
+    stem = d_table[:46]
+    return [(f"{stem}_nature_idx", f"{stem}_nature_cov")]
+
+
 def _deals_index_specs(d_table: str) -> list[tuple[str, str]]:
     # The deals corpus is found rather than named (see find_deals_table), so
     # its indexes cannot live in the static list above. Without the first, a
@@ -496,7 +506,18 @@ def _deals_index_specs(d_table: str) -> list[tuple[str, str]]:
         # scans and ~149 GB read from disk in nine hours, 2026-12-20). Date
         # second, so the browse's ORDER BY date and the year ranges come off
         # the same index.
-        (f"{stem}_nature_idx", f"(deal_nature, ({DEAL_SORT_KEY}))"),
+        #
+        # Covering (INCLUDE) because these filters match tens of thousands of
+        # rows spread over the whole table: an index that only FINDS them still
+        # visits nearly every page, so Postgres rightly read all 595 MB instead
+        # (measured 2026-12-20 through pg_stat_all_tables: the series for
+        # Haifa flats since 2018 read 2.66 M rows in 5.8s, a deal type sorted by
+        # price 2.94 M rows). With every column the medians and the page keys
+        # read inside the index, the answer is an index-only scan of the range.
+        (f"{stem}_nature_cov", f"(deal_nature, ({DEAL_SORT_KEY})) INCLUDE "
+                               f"({DEALS_COVER_COLS}, settlement, gush, chelka, row_hash)"),
+        (f"{stem}_settle_cov", f"(settlement, deal_nature, ({DEAL_SORT_KEY})) INCLUDE "
+                               f"({DEALS_COVER_COLS})"),
         (f"{stem}_scode_idx", f"(settlement_code, ({DEAL_SORT_KEY}))"),
         # The incremental pull: an API consumer syncing nightly asks
         # ``WHERE first_seen > <last sync> ORDER BY first_seen`` through
@@ -537,6 +558,18 @@ async def _ensure_deals_indexes(conn, analyze: bool = False) -> dict:
         except Exception as e:  # noqa: BLE001
             failed.append(f"{idx}: {e}")
             logger.warning("nadlan: deals index %s failed: %s", idx, e)
+    have |= set(made)
+    for old_idx, replacement in _deals_retired_indexes(d_table):
+        if old_idx in have and replacement in have:
+            try:
+                # A short lock wait: a DROP queued behind a long read would
+                # block every query on the table behind it.
+                async with conn.transaction():
+                    await conn.execute("SET LOCAL lock_timeout = '5s'")
+                    await conn.execute(f"DROP INDEX IF EXISTS {_qi(d_schema)}.{_qi(old_idx)}")
+                logger.info("nadlan: dropped deals index %s (replaced by %s)", old_idx, replacement)
+            except Exception as e:  # noqa: BLE001 — next boot tries again
+                logger.warning("nadlan: drop of %s failed: %s", old_idx, e)
     if made or analyze:
         try:
             await conn.execute(

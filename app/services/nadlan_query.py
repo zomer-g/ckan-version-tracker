@@ -1190,11 +1190,23 @@ async def _stats_uncached() -> dict:
     return s
 
 
+_READY_TTL_S = 60.0
+_ready_at: list[float] = [0.0]
+
+
 async def is_ready() -> bool:
-    """True once the spine has rows — the API 503s until the build has run."""
+    """True once the spine has rows — the API 503s until the build has run.
+
+    Asked on every request and MCP call: uncached it was ~36 sequential scans a
+    minute on over_re_parcels (one row each). A True is kept for a minute; a
+    False is not kept, so a finished build is seen at once."""
+    if time.monotonic() - _ready_at[0] < _READY_TTL_S:
+        return True
     try:
         rows = await _fetch(
             f"SELECT 1 FROM public.{_qi(PARCELS_TABLE)} LIMIT 1")
-        return bool(rows)
     except Exception:  # noqa: BLE001 — table may not exist yet
         return False
+    if rows:
+        _ready_at[0] = time.monotonic()
+    return bool(rows)

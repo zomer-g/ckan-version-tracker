@@ -484,6 +484,44 @@ def _console_sql(src: tuple[str, str], f: dict, with_govmap: bool = True) -> str
 
 
 # ── browse ────────────────────────────────────────────────────────────────────
+_SEARCH_COLS = ("settlement_code", "settlement", "gush", "chelka", "sub_chelka", "deal_date",
+                "deal_amount", "declared_amount", "deal_nature", "portion", "year_built",
+                "asset_area", "room_num")
+
+
+def _search_sql(table: str, where: str, order: str, sort: str, limit: int, offset: int) -> str:
+    """The page of deals. A date sort rides an index straight to the page.
+
+    A price or area sort cannot: it has to see every row the filter matches
+    before it knows the first 200, and when those are tens of thousands of rows
+    spread over the table Postgres read all of it (a deal type sorted by price:
+    2.94 M rows, 3.9s, 2026-12-20). So the page is chosen first from the
+    covering index alone (nadlan_index ``_nature_cov`` carries the amount, the
+    area and the row's key), and only its rows are then fetched, through the
+    (gush, chelka) index. row_hash is the row's content hash, so the join cannot
+    pick a different deal."""
+    if sort.startswith("date"):
+        return f"""
+            SELECT {", ".join(_SEARCH_COLS)}
+            FROM {table}
+            WHERE {where}
+            ORDER BY {order}
+            LIMIT {limit} OFFSET {offset}
+        """
+    return f"""
+        WITH page AS MATERIALIZED (
+          SELECT gush, chelka, row_hash FROM {table}
+          WHERE {where}
+          ORDER BY {order}
+          LIMIT {limit} OFFSET {offset}
+        )
+        SELECT {", ".join("d." + c for c in _SEARCH_COLS)}
+        FROM page p
+        JOIN {table} d ON d.gush = p.gush AND d.chelka = p.chelka AND d.row_hash = p.row_hash
+        ORDER BY {order.replace("deal_amount", "d.deal_amount").replace("asset_area", "d.asset_area")}
+    """
+
+
 async def search(filters: dict, limit: int = 50, offset: int = 0,
                  sort: str = "date_desc") -> dict:
     limit = max(1, min(int(limit), MAX_LIMIT))
@@ -493,15 +531,7 @@ async def search(filters: dict, limit: int = 50, offset: int = 0,
     src = await _src()
 
     rows, counted = await asyncio.gather(
-        _fetch(f"""
-            SELECT settlement_code, settlement, gush, chelka, sub_chelka, deal_date,
-                   deal_amount, declared_amount, deal_nature, portion, year_built,
-                   asset_area, room_num
-            FROM {_t(src)}
-            WHERE {where}
-            ORDER BY {order}
-            LIMIT {limit} OFFSET {offset}
-        """, *args),
+        _fetch(_search_sql(_t(src), where, order, sort, limit, offset), *args),
         _fetch(f"""
             SELECT count(*) AS n FROM (
               SELECT 1 FROM {_t(src)} WHERE {where} LIMIT {COUNT_CAP + 1}
@@ -693,6 +723,7 @@ _locks: dict[str, asyncio.Lock] = {}
 
 def invalidate_cache() -> None:
     _cache.clear()
+    _ready_at[0] = 0.0
 
 
 async def _cached(key: str, producer):
@@ -810,9 +841,23 @@ async def natures() -> list[dict]:
     return await _cached("natures", produce)
 
 
+_READY_TTL_S = 60.0
+_ready_at: list[float] = [0.0]
+
+
 async def is_ready() -> bool:
-    """True once the register has rows; the API 503s until the scraper has run."""
+    """True once the register has rows; the API 503s until the scraper has run.
+
+    Asked before every MCP tool call: uncached it was ~47 sequential scans a
+    minute on the deals table (one row each, measured 2026-12-20). A register
+    that has rows does not empty within a minute, so a True is kept for one;
+    a False is not kept, so a fresh load is seen at once."""
+    if time.monotonic() - _ready_at[0] < _READY_TTL_S:
+        return True
     try:
-        return bool(await _fetch(f"SELECT 1 FROM {_t(await _src())} LIMIT 1"))
+        ok = bool(await _fetch(f"SELECT 1 FROM {_t(await _src())} LIMIT 1"))
     except Exception:  # noqa: BLE001 — untracked here, or not loaded yet
         return False
+    if ok:
+        _ready_at[0] = time.monotonic()
+    return ok
