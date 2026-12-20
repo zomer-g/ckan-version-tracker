@@ -8,6 +8,22 @@
               "scrape_tasks": {"seq": 1054, "seq_tup": 75562168, "idx": 76178, "heap_rd": 2092427},
               "version_index": {"seq": 231, "seq_tup": 11640881, "idx": 241140, "heap_rd": 1952983, "toast_rd": 931715},
               "over_re_addresses": {"seq": 374, "heap_rd": 4567785}, "over_re_geocode": {"seq": 84, "heap_rd": 7751465},
-              "over_re_govmap_parcels": {"seq": 0, "heap_rd": 4010553}}}
- ]
+              "over_re_govmap_parcels": {"seq": 0, "heap_rd": 4010553}}},
+  {"at": "2026-12-20T08:46:49Z", "blks_read": 179513550, "blks_hit": 2006805987, "tup_returned": 8897458126, "temp_bytes": 39141059063,
+   "tables": {"over_re_parcels": {"seq": 22521, "heap_rd": 32775744}, "append_taxes_nadlan_full_f41fb496_fd06f5ae": {"seq": 10486, "heap_rd": 29486895},
+              "tracked_datasets": {"seq": 2880, "toast_rd": 16946555}, "govmap_deals": {"seq": 1231, "heap_rd": 16515528},
+              "scrape_tasks": {"seq": 1054, "heap_rd": 2092432}, "version_index": {"seq": 245, "heap_rd": 2057690, "toast_rd": 939581}}},
+  {"at": "2026-12-20T09:18:22Z", "blks_read": 185236593, "blks_hit": 2051740375, "tup_returned": 9099133830, "temp_bytes": 39413000695,
+   "tables": {"over_re_parcels": {"seq": 23786, "seq_tup": 1640419693, "idx": 6542113, "heap_rd": 32829551},
+              "append_taxes_nadlan_full_f41fb496_fd06f5ae": {"seq": 11226, "seq_tup": 1289045776, "idx": 923073, "heap_rd": 30465692},
+              "tracked_datasets": {"seq": 3028, "heap_rd": 927914, "toast_rd": 17364472},
+              "govmap_deals": {"seq": 1284, "seq_tup": 475788973, "heap_rd": 17810977},
+              "scrape_tasks": {"seq": 1058, "heap_rd": 2104475},
+              "version_index": {"seq": 256, "heap_rd": 2127977, "toast_rd": 947955},
+              "over_re_addresses": {"seq": 415, "heap_rd": 5079355}, "over_re_geocode": {"seq": 88, "heap_rd": 8156449},
+              "over_re_govmap_parcels": {"seq": 2, "heap_rd": 4070074}}}
+ ],
+ "summary_per_minute": {"window_before": "06:50:10-07:58:31 (68.4 min)", "window_after": "08:19:54-09:18:22 (58.5 min)",
+   "disk_read_gb": [3.10, 1.90], "block_accesses_m": [3.78, 2.46], "tup_returned_m": [21.3, 9.5],
+   "http_503_per_10min": ["~150 (07:20-08:10)", "~10 (08:40-09:18)"]}
 }
