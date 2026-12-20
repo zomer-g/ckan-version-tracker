@@ -324,12 +324,16 @@ async def column_sizes(db) -> list[dict]:
                    ).mappings().all()
             keys = []
             if table == "tracked_datasets" and col == "scraper_config":
-                # Which keys make the config large: summed over every row.
+                # Which keys make the config large, over the rows under 4 MB.
                 keys = [dict(x) for x in (await db.execute(text("""
                     SELECT k.key, count(*) AS rows, sum(pg_column_size(k.value)) AS bytes
-                    FROM app.tracked_datasets t, jsonb_each(t.scraper_config) k
+                    FROM (SELECT scraper_config FROM app.tracked_datasets
+                          WHERE pg_column_size(scraper_config) <= 4194304 OFFSET 0) t,
+                         jsonb_each(t.scraper_config) k
                     WHERE jsonb_typeof(t.scraper_config) = 'object'
                     GROUP BY 1 ORDER BY 3 DESC LIMIT 10"""))).mappings().all()]
+                # Never opened here: decompressing one of these took Postgres
+                # down on 2026-12-20 (dataset_checkpoint.MOVE_MAX_BYTES).
             out.append({"table": table, "column": col, "rows": int(r["n"]),
                         "bytes": int(r["total"]), "mean": int(r["mean"]), "max": int(r["max"]),
                         "largest": [dict(x) for x in top], "keys": keys})

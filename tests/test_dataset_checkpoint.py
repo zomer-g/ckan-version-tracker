@@ -92,13 +92,20 @@ class _Session:
         w = self.w
         if q.startswith("SET LOCAL"):
             return None
-        if q.startswith("SELECT id FROM app.tracked_datasets"):
+        size = lambda i: w.get("size", {}).get(i, 100)  # noqa: E731
+        if q.startswith("SELECT id FROM ("):
+            assert "pg_column_size(scraper_config) <= :cap" in q and "OFFSET 0" in q
             return types.SimpleNamespace(all=lambda: [(i,) for i, c in w["cfg"].items()
-                                                      if "checkpoint" in c])
+                                                      if "checkpoint" in c and size(i) <= p["cap"]])
+        if q.startswith("SELECT id, pg_column_size"):
+            return types.SimpleNamespace(all=lambda: [(i, size(i)) for i in w["cfg"]
+                                                      if size(i) > p["cap"]])
         if "FOR UPDATE SKIP LOCKED" in q:
+            assert q.startswith("SELECT 1 "), "the value must not come back to the app"
+            assert "CASE WHEN pg_column_size(scraper_config) <= :cap" in q
             i = p["id"]
-            hit = i not in w["locked"] and "checkpoint" in w["cfg"][i]
-            return types.SimpleNamespace(first=lambda: (w["cfg"][i]["checkpoint"],) if hit else None)
+            hit = i not in w["locked"] and "checkpoint" in w["cfg"][i] and size(i) <= p["cap"]
+            return types.SimpleNamespace(first=lambda: (1,) if hit else None)
         if q.startswith("INSERT INTO app.dataset_checkpoints"):
             w["cp"][p["id"]] = w["cfg"][p["id"]]["checkpoint"]
             return None
@@ -125,7 +132,7 @@ def test_move_out_moves_each_checkpoint_skips_locked_rows_and_drops_orphans():
                      "c": {"kind": "x"}},
              "cp": {"gone": {"seen": [9]}}, "locked": {"b"}}
     res = asyncio.run(dc.move_out(lambda: _Session(world)))
-    assert res == {"moved": 1, "left": 1, "orphans": 1}
+    assert res == {"moved": 1, "left": 1, "orphans": 1, "large": []}
     assert world["cp"] == {"a": {"seen": [1]}}
     assert world["cfg"]["a"] == {"archive": True}
     assert "checkpoint" in world["cfg"]["b"], "a row a poll holds waits for the next run"
@@ -139,3 +146,14 @@ def test_the_migration_takes_no_lock_on_tracked_datasets():
     upgrade = src.split("def upgrade")[1].split("def downgrade")[0]
     assert "REFERENCES" not in upgrade and "tracked_datasets" not in upgrade
     assert "lock_timeout" in upgrade
+
+
+def test_a_config_over_the_cap_is_never_moved_by_the_job():
+    """The 196 MB checkpoint took Postgres down when the job moved it."""
+    world = {"cfg": {"big": {"checkpoint": {"seen": list(range(5))}},
+                     "small": {"checkpoint": {"seen": [1]}}},
+             "cp": {}, "locked": set(), "size": {"big": 196_000_000}}
+    res = asyncio.run(dc.move_out(lambda: _Session(world)))
+    assert res["moved"] == 1 and res["large"] == ["big"]
+    assert "checkpoint" in world["cfg"]["big"] and "big" not in world["cp"]
+    assert dc.MOVE_MAX_BYTES == 4 * 1024 * 1024
