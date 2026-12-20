@@ -24,6 +24,7 @@ APP_TABLES = frozenset({
     "cbs_index",
     "dataset_tags",
     "datastore_push_jobs",
+    "db_io_snapshots",
     "decision_analysis",
     "drive_export_jobs",
     "govmap_coverage",

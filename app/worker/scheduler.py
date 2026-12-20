@@ -452,6 +452,28 @@ async def init_scheduler() -> None:
         misfire_grace_time=120,
     )
 
+    # Hourly reading of Postgres's I/O counters (app/services/db_io.py): which
+    # tables and statements read the most from disk, kept so a day or a week
+    # can be compared (docs/db-hot-set-plan.md, stage 0). Reads only pg_stat*
+    # views, about a second a run.
+    async def db_io_snapshot_job() -> None:
+        try:
+            from app.services import db_io
+            async with background_session() as db:
+                await db_io.snapshot(db)
+        except Exception:  # noqa: BLE001
+            logger.exception("db_io snapshot failed")
+
+    scheduler.add_job(
+        db_io_snapshot_job,
+        trigger=IntervalTrigger(
+            minutes=60, start_date=datetime.now(timezone.utc) + timedelta(minutes=1)),
+        id="db_io_snapshot",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=600,
+    )
+
     # After a crash Postgres starts with every table's activity counters at
     # zero, and autovacuum, which reads them, then ignores tables already full
     # of dead rows. Once per boot, after the boot burst, re-sample the tables

@@ -863,3 +863,41 @@ async def history_rehydrate(dataset_id: str, user: User = Depends(get_admin_user
     asyncio.create_task(history_export.run_rehydrate(dataset_id,
                                                      actor=getattr(user, "email", None)))
     return {"started": True, "dataset_id": dataset_id}
+
+
+# ── Reads: where the database's I/O goes (app/services/db_io.py) ─────────────
+
+@router.get("/io")
+async def db_io_report(
+    hours: int = Query(24, ge=1, le=24 * 120),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_admin_user),
+):
+    """The tables and statements that read the most in the last ``hours``, a live
+    reading against the stored snapshot nearest to that far back."""
+    from app.services import db_io
+    try:
+        return await db_io.report(db, hours=hours)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("db_io report failed")
+        raise HTTPException(status_code=502, detail=f"קריאת מוני ה-I/O נכשלה: {e}")
+
+
+@router.post("/io/snapshot")
+async def db_io_snapshot_now(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_admin_user),
+):
+    from app.services import db_io
+    return await db_io.snapshot(db)
+
+
+@router.get("/io/columns")
+async def db_io_column_sizes(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_admin_user),
+):
+    """Stored bytes per JSONB column of tracked_datasets and version_index: which
+    column the TOAST is made of (docs/db-hot-set-plan.md, stage 3 item 5)."""
+    from app.services import db_io
+    return {"columns": await db_io.column_sizes(db)}

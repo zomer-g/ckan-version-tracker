@@ -497,7 +497,11 @@ async def spatial_cube(c: dict, parcel: dict) -> dict:
             logger.warning("nadlan layers: %s/%s failed: %s", c["id"], table, e)
             continue
         labels = aliases.get((schema, table), {})
-        console = (f'SELECT * FROM {_qi(schema)}.{_qi(table)} l WHERE {_X()}.ST_DWithin('
+        # The console copy keeps the && prefilter too: without it a visitor's
+        # run reads the whole layer (docs/db-hot-set-plan.md).
+        console = (f'SELECT * FROM {_qi(schema)}.{_qi(table)} l WHERE l.geom && ST_Expand('
+                   f'ST_SetSRID(ST_MakePoint({parcel["lon"]}, {parcel["lat"]}), 4326), '
+                   f'{_deg(max(radius, 1.0))}) AND {_X()}.ST_DWithin('
                    f'l.geom::{_X()}.geography, {_X()}.ST_SetSRID({_X()}.ST_MakePoint('
                    f'{parcel["lon"]}, {parcel["lat"]}), 4326)::{_X()}.geography, '
                    f'{max(radius, 1.0)}) LIMIT 200') if parcel.get("lat") is not None else \
