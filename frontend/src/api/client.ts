@@ -1891,8 +1891,34 @@ export interface DatasetIdCard {
   generated_at: string | null;
 }
 
+/** A layer out of GovMap's catalog, with the layer OVER estimates carries it
+ * on (app/services/govmap_layer_index.estimate_successor). The successor is
+ * an ESTIMATE from names alone — always show it as one. */
+export interface GovmapRemovedLayer {
+  layer_id: string;
+  caption: string | null;
+  category: string | null;
+  publisher: string | null;
+  first_seen_at: string | null;
+  removed_at: string | null;
+  layer_url: string;
+  dataset_id: string | null;
+  successor_id: string | null;
+  /** "republished:<match>" | "parallel:<match>", match = technical_name | wfs_name | caption */
+  successor_basis: string | null;
+  successor_caption: string | null;
+  successor_publisher: string | null;
+  successor_first_seen_at: string | null;
+  successor_url: string | null;
+  successor_dataset_id: string | null;
+}
+
 export const publicApi = {
   datasets: () => request<TrackedDataset[]>("/datasets"),
+  govmapRemovedLayers: (layerId?: string) =>
+    request<{ layers: GovmapRemovedLayer[]; error?: string }>(
+      `/govmap/removed-layers${layerId ? `?layer_id=${encodeURIComponent(layerId)}` : ""}`,
+    ),
   homeDatasets: (q: string, page: number, fields: string[] = [], formats: string[] = []) => {
     const p = new URLSearchParams();
     if (q) p.set("q", q);

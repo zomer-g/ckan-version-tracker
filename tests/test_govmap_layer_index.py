@@ -105,3 +105,61 @@ def test_metadata_change_names_the_field():
     old["414"]["description"] = "ישן"
     [c] = diff(old, rows, NOW, allow_removals=True)
     assert c[3:] == ("metadata", "description", "ישן", "אין מידע")
+
+
+# ── likely successors (real cases from the index, 2026-10 → 12) ──────────────
+from app.services.govmap_layer_index import caption_key, estimate_successor, estimate_successors
+
+D = lambda m, d: datetime(2026, m, d, tzinfo=timezone.utc)  # noqa: E731
+
+
+def _row(lid, caption, publisher=None, tech=None, wfs=None, first=D(10, 13), removed=None, in_cat=True):
+    return {"layer_id": lid, "caption": caption, "publisher": publisher, "technical_name": tech,
+            "wfs_name": wfs, "first_seen_at": first, "removed_at": removed, "in_catalog": in_cat}
+
+
+def test_caption_key_ignores_spelling_and_order():
+    assert caption_key("קווים כחולים של תוכניות היער") == caption_key("קווים כחולים של תכניות היער")
+    assert caption_key("מגדלי תצפית אש של קק\"ל") == caption_key("קק''ל- מגדלי תצפית אש")
+    assert caption_key("סטאטוס מסילות") == caption_key("סטטוס מסילות")
+    assert caption_key("מדד חוף נקי") != caption_key("מקטעי חוף נקי")
+
+
+def test_republished_by_technical_name_across_publishers():
+    gone = _row("380", "העתקים פעילים", "המכון הגיאולוגי", "faults", removed=D(12, 15), in_cat=False)
+    new = _row("263725", "העתקים פעילים", "המרכז למיפוי ישראל", "faults", first=D(12, 15))
+    assert estimate_successor(gone, [new]) == ("263725", "republished:technical_name")
+
+
+def test_caption_match_needs_same_publisher():
+    gone = _row("240427", "ייעודי קרקע", "עיריית חדרה", "Hadera_YK", removed=D(11, 17), in_cat=False)
+    other = _row("212150", "ייעודי קרקע", "מועצה מקומית בנימינה גבעת עדה", "layer_212150")
+    same = _row("249794", "ייעודי קרקע", "עיריית חדרה", "layer_249794", first=D(11, 24))
+    assert estimate_successor(gone, [other]) is None
+    assert estimate_successor(gone, [other, same]) == ("249794", "republished:caption")
+
+
+def test_parallel_layer_already_present():
+    gone = _row("248247", "מדד חוף נקי", "המשרד להגנת הסביבה", "layer_248247",
+                first=D(11, 8), removed=D(12, 7), in_cat=False)
+    old = _row("218356", "מדד חוף נקי", "המשרד להגנת הסביבה", "layer_218356")
+    assert estimate_successor(gone, [old]) == ("218356", "parallel:caption")
+
+
+def test_generic_technical_names_do_not_match():
+    gone = _row("239038", "יחידות ממשק אקולוגי", "קרן קיימת לישראל", "yehidotmimshak", wfs="0",
+                removed=D(12, 17), in_cat=False)
+    unrelated = _row("251505", "טיפות חלב", "משרד הבריאות", "layer_251505", wfs="0", first=D(12, 17))
+    assert estimate_successor(gone, [unrelated]) is None
+
+
+def test_successor_that_left_is_not_chosen():
+    rows = [
+        _row("243000", "קרקעות מזוהמות", "המשרד להגנת הסביבה", "cont_soils", removed=D(11, 27), in_cat=False),
+        _row("251456", "קרקעות מזוהמות", "המשרד להגנת הסביבה", "cont_soils",
+             first=D(11, 27), removed=D(11, 30), in_cat=False),
+        _row("251076", "קרקעות מזוהמות", "המשרד להגנת הסביבה", "cont_soils", first=D(11, 30)),
+    ]
+    est = estimate_successors(rows)
+    assert est == {"243000": ("251076", "republished:technical_name"),
+                   "251456": ("251076", "republished:technical_name")}

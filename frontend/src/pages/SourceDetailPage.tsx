@@ -11,6 +11,7 @@ import { sourceBadgeFor } from "../utils/sourceBadge";
 import TagChips from "../components/TagChips";
 import SourceChip from "../components/SourceChip";
 import SourceMethodology from "../components/SourceMethodology";
+import { GovmapRemovedLayersPanel } from "../components/GovmapRemovedLayers";
 import AdminDatasetActions from "../components/AdminDatasetActions";
 
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -89,6 +90,8 @@ export default function SourceDetailPage() {
       <div style={{ marginBottom: "1.25rem" }}>
         <SourceMethodology sourceId={sourceId} />
       </div>
+
+      {sourceId === "govmap" && <GovmapRemovedLayersPanel />}
 
       {mine.length === 0 ? (
         <div className="empty-state">{t("sources.no_datasets", "אין מאגרים למקור זה.")}</div>

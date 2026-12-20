@@ -12,6 +12,10 @@ layer that leaves the catalog keeps its row with ``removed_at`` set, and every
 difference between two reads goes to ``over_govmap_layer_changes`` (added,
 removed, returned, renamed, republished, metadata).
 
+A layer out of the catalog also carries ``successor_id`` / ``successor_basis``:
+the present layer that most likely carries it on, matched from names alone (see
+estimate_successor). The site shows it as an estimate, never as a fact.
+
 Built from the same catalog response ``populate_from_catalog`` already fetches
 daily (catalog_watch), so it costs no extra request.
 """
@@ -61,9 +65,18 @@ CREATE TABLE IF NOT EXISTS public.{_qi(LAYERS_TABLE)} (
     first_seen_at      timestamptz,
     last_seen_at       timestamptz,
     removed_at         timestamptz,
-    refreshed_at       timestamptz
+    refreshed_at       timestamptz,
+    successor_id       text,
+    successor_basis    text
 )
 """
+
+# Added after the table first shipped; CREATE TABLE IF NOT EXISTS does not add
+# columns to the live table.
+_LAYERS_MIGRATE = [
+    f"ALTER TABLE public.{_qi(LAYERS_TABLE)} ADD COLUMN IF NOT EXISTS successor_id text",
+    f"ALTER TABLE public.{_qi(LAYERS_TABLE)} ADD COLUMN IF NOT EXISTS successor_basis text",
+]
 
 _CHANGES_DDL = f"""
 CREATE TABLE IF NOT EXISTS public.{_qi(CHANGES_TABLE)} (
@@ -206,6 +219,165 @@ def diff(old: dict[str, dict], new: list[dict], now: datetime,
     return out
 
 
+# ── Likely successors ────────────────────────────────────────────────────────
+#
+# Most layers that leave the catalog do not disappear: GovMap publishes the same
+# layer again under a new id, and every link to the old id breaks. Measured on
+# the first 67 days of the index (2026-10-13 → 12-19), 25 of the 40 removals
+# were that. So for every layer out of the catalog we name the present layer
+# that most likely carries it on. It is an ESTIMATE from names alone, and the
+# site must say so wherever it is shown.
+#
+# successor_basis says what matched, and whether the match is a republication:
+#   republished  a layer that first appeared within REPUBLISH_WINDOW of the
+#                removal (the same layer, re-issued under a new id)
+#   parallel     a layer of the same name that was already in the catalog
+#                (the removed one was a duplicate; the other stays)
+# ``<basis>:<match>`` where match is technical_name, wfs_name or caption.
+
+REPUBLISH_WINDOW_DAYS = 30
+
+# Hebrew spells the same word with and without vowel letters (תוכניות /
+# תכניות, יריה / ירייה, סטאטוס / סטטוס), so captions are compared with them
+# dropped, as sets of words, ignoring the connective "של".
+_VOWEL_LETTERS = str.maketrans("", "", "אוי")
+_STOPWORDS = {"של"}
+
+
+def caption_key(caption: str | None) -> frozenset[str] | None:
+    """A caption reduced to what two spellings of it share."""
+    if not caption:
+        return None
+    clean = "".join(c if c.isalnum() else " " for c in caption.lower())
+    words = {w.translate(_VOWEL_LETTERS) for w in clean.split() if w not in _STOPWORDS}
+    words.discard("")
+    return frozenset(words) or None
+
+
+def _generic_tech(name: str | None, layer_id: str) -> bool:
+    """GovMap names many layers after their own id (``layer_244566``); such a
+    technical name says nothing about which layer replaced it."""
+    if not name:
+        return True
+    n = name.strip().lower()
+    return n in ("0", "") or n == f"layer_{layer_id}" or n == f"govmap:layer_{layer_id}"
+
+
+def _aware(dt):
+    if dt is None:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def estimate_successor(gone: dict, present: list[dict]) -> tuple[str, str] | None:
+    """(successor_id, basis) for one layer out of the catalog, or None.
+
+    ``present``: rows of layers in the catalog now. A technical or WFS name
+    match is taken whatever the publisher (GovMap moves layers between
+    publishers: "העתקים פעילים" went from the Geological Survey to the Survey
+    of Israel). A caption match needs the same publisher, since many
+    publishers have a layer called "ייעודי קרקע"."""
+    gid = gone["layer_id"]
+    removed = _aware(gone.get("removed_at"))
+    gkey = caption_key(gone.get("caption"))
+    gtech = None if _generic_tech(gone.get("technical_name"), gid) else gone["technical_name"].strip().lower()
+    gwfs = None if _generic_tech(gone.get("wfs_name"), gid) else gone["wfs_name"].strip().lower()
+
+    best = None
+    for p in present:
+        pid = p["layer_id"]
+        if pid == gid:
+            continue
+        match = None
+        if gtech and not _generic_tech(p.get("technical_name"), pid) \
+                and p["technical_name"].strip().lower() == gtech:
+            match = "technical_name"
+        elif gwfs and not _generic_tech(p.get("wfs_name"), pid) \
+                and p["wfs_name"].strip().lower() == gwfs:
+            match = "wfs_name"
+        elif gkey and caption_key(p.get("caption")) == gkey \
+                and (p.get("publisher") or None) == (gone.get("publisher") or None):
+            match = "caption"
+        if not match:
+            continue
+        first = _aware(p.get("first_seen_at"))
+        republished = bool(removed and first and abs((first - removed).days) <= REPUBLISH_WINDOW_DAYS)
+        # Prefer a republication, then a name match over a caption match, then
+        # the newest layer.
+        rank = (republished, match != "caption", first or datetime.min.replace(tzinfo=timezone.utc))
+        if best is None or rank > best[0]:
+            best = (rank, pid, f"{'republished' if republished else 'parallel'}:{match}")
+    return (best[1], best[2]) if best else None
+
+
+def estimate_successors(rows: list[dict]) -> dict[str, tuple[str | None, str | None]]:
+    """layer_id → (successor_id, basis) for every layer out of the catalog."""
+    present = [r for r in rows if r.get("in_catalog")]
+    out: dict[str, tuple[str | None, str | None]] = {}
+    for r in rows:
+        if r.get("in_catalog"):
+            continue
+        est = estimate_successor(r, present)
+        out[r["layer_id"]] = est if est else (None, None)
+    return out
+
+
+async def _update_successors(conn) -> int:
+    """Recompute every estimate; write the ones that changed. A successor can
+    itself leave the catalog, so earlier estimates are not kept."""
+    rows = [dict(r) for r in await conn.fetch(
+        f"SELECT layer_id, caption, publisher, technical_name, wfs_name, in_catalog, "
+        f"first_seen_at, removed_at, successor_id, successor_basis "
+        f"FROM public.{_qi(LAYERS_TABLE)}")]
+    est = estimate_successors(rows)
+    changed = []
+    for r in rows:
+        want = est.get(r["layer_id"], (None, None))
+        if (r.get("successor_id"), r.get("successor_basis")) != want:
+            changed.append((r["layer_id"], want[0], want[1]))
+    if changed:
+        await conn.executemany(
+            f"UPDATE public.{_qi(LAYERS_TABLE)} SET successor_id = $2, successor_basis = $3 "
+            f"WHERE layer_id = $1", changed)
+    return len(changed)
+
+
+async def removed_layers(layer_id: str | None = None) -> list[dict]:
+    """Layers out of the catalog now, newest removal first, each with its
+    estimated successor. ``layer_id`` narrows to one layer."""
+    if not append_store.is_configured():
+        return []
+    pool = await append_store.get_pool()
+    async with pool.acquire() as conn:
+        if not await conn.fetchval("SELECT to_regclass($1)", f"public.{LAYERS_TABLE}"):
+            return []
+        cols = {r["column_name"] for r in await conn.fetch(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = $1", LAYERS_TABLE)}
+        if "successor_id" not in cols:
+            return []
+        sql = (
+            f"SELECT g.layer_id, g.caption, g.category, g.publisher, g.first_seen_at, g.removed_at, "
+            f"g.successor_id, g.successor_basis, s.caption AS successor_caption, "
+            f"s.publisher AS successor_publisher, s.first_seen_at AS successor_first_seen_at "
+            f"FROM public.{_qi(LAYERS_TABLE)} g "
+            f"LEFT JOIN public.{_qi(LAYERS_TABLE)} s ON s.layer_id = g.successor_id "
+            f"WHERE g.in_catalog = false"
+        )
+        args: list = []
+        if layer_id is not None:
+            sql += " AND g.layer_id = $1"
+            args.append(str(layer_id))
+        sql += " ORDER BY g.removed_at DESC NULLS LAST, g.layer_id"
+        out = []
+        for r in await conn.fetch(sql, *args):
+            d = {k: (_text(v) if isinstance(v, datetime) else v) for k, v in dict(r).items()}
+            d["layer_url"] = LAYER_URL.format(id=d["layer_id"])
+            d["successor_url"] = LAYER_URL.format(id=d["successor_id"]) if d["successor_id"] else None
+            out.append(d)
+        return out
+
+
 async def refresh(catalog: dict) -> dict:
     """Merge one catalog read into the index. Never truncates."""
     if not append_store.is_configured():
@@ -218,6 +390,8 @@ async def refresh(catalog: dict) -> dict:
     pool = await append_store.get_pool()
     async with pool.acquire() as conn:
         await conn.execute(_LAYERS_DDL)
+        for stmt in _LAYERS_MIGRATE:
+            await conn.execute(stmt)
         await conn.execute(_CHANGES_DDL)
         from app.services.index_mirror import _readonly_role
         role = _readonly_role()
@@ -264,12 +438,18 @@ async def refresh(catalog: dict) -> dict:
                     columns=["changed_at", "layer_id", "caption", "change",
                              "field", "old_value", "new_value"],
                     records=changes)
+        try:
+            successors = await _update_successors(conn)
+        except Exception:  # noqa: BLE001 — an estimate must never fail the read
+            logger.exception("govmap_layer_index: successor estimate failed")
+            successors = None
         await conn.execute(f"ANALYZE public.{_qi(LAYERS_TABLE)}")
 
     if not old:
         # New tables ⇒ the /data catalog must not serve a stale list.
         data_catalog.invalidate_catalog_cache()
-    summary: dict = {"layers": len(rows), "changes": len(changes)}
+    summary: dict = {"layers": len(rows), "changes": len(changes),
+                     "successors_updated": successors}
     for c in changes:
         summary[c[3]] = summary.get(c[3], 0) + 1
     logger.info("govmap_layer_index: %s", summary)
