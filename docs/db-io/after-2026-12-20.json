@@ -1,0 +1,13 @@
+{"note": "readings after the db-io-reduction deploy (880dafa2, traffic switched 2026-12-20T08:15:48Z); same counters as baseline-2026-12-20.json, same Postgres lifetime",
+ "snapshots": [
+  {"at": "2026-12-20T08:19:54Z", "blks_read": 171652565, "blks_hit": 1921249000, "tup_returned": 8545121716, "temp_bytes": 35148261879,
+   "tables": {"over_re_parcels": {"seq": 21670, "seq_tup": 1635747768, "idx": 6494288, "heap_rd": 32645266, "idx_rd": 138724},
+              "append_taxes_nadlan_full_f41fb496_fd06f5ae": {"seq": 9899, "seq_tup": 1120002824, "idx": 909608, "heap_rd": 26442459, "idx_rd": 2332324},
+              "tracked_datasets": {"seq": 2716, "seq_tup": 14624973, "idx": 337606, "heap_rd": 879619, "toast_rd": 16567702},
+              "govmap_deals": {"seq": 1159, "seq_tup": 416596839, "idx": 2654, "heap_rd": 15347291},
+              "scrape_tasks": {"seq": 1054, "seq_tup": 75562168, "idx": 76178, "heap_rd": 2092427},
+              "version_index": {"seq": 231, "seq_tup": 11640881, "idx": 241140, "heap_rd": 1952983, "toast_rd": 931715},
+              "over_re_addresses": {"seq": 374, "heap_rd": 4567785}, "over_re_geocode": {"seq": 84, "heap_rd": 7751465},
+              "over_re_govmap_parcels": {"seq": 0, "heap_rd": 4010553}}}
+ ]
+}

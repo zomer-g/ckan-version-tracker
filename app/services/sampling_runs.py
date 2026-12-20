@@ -484,14 +484,15 @@ async def last_run_at(db: AsyncSession, dataset_id, mode: str, group=None):
     than waiting for the next one.
     """
     from app.models.scrape_task import ScrapeTask
+    from app.sql_literal import json_text
 
     q = select(ScrapeTask.created_at).where(
         ScrapeTask.tracked_dataset_id == dataset_id)
     if group:
-        q = q.where(ScrapeTask.params["run_group"].astext == str(group))
+        q = q.where(json_text(ScrapeTask.params, "run_group") == str(group))
     else:
-        q = q.where(ScrapeTask.params["run_mode"].astext == mode,
-                    ScrapeTask.params["run_group"].astext.is_(None))
+        q = q.where(json_text(ScrapeTask.params, "run_mode") == mode,
+                    json_text(ScrapeTask.params, "run_group").is_(None))
     return (await db.execute(
         q.order_by(ScrapeTask.created_at.desc()).limit(1)
     )).scalar_one_or_none()

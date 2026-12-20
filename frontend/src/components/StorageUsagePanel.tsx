@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatBytes } from "../api/client";
+import DbIoCard from "./DbIoCard";
 
 /** A size, isolated LTR so "13.88 GB" does not flip to "GB 13.88" in RTL. */
 function Bytes({ n }: { n: number | null | undefined }) {
@@ -885,6 +886,7 @@ export default function StorageUsagePanel() {
 
       {error && <div className="text-sm" style={{ color: "var(--danger)", marginBottom: "0.5rem" }}>{error}</div>}
 
+      <DbIoCard />
       <HashCompactionCard />
       <IndexMigrationCard />
       <ClosuresReopenCard />

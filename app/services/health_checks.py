@@ -209,6 +209,50 @@ async def check_app_db(ctx: Ctx) -> CheckResult:
     return CheckResult(status, msg, details)
 
 
+def io_verdict(rep: dict) -> CheckResult:
+    """The db.io verdict from a db_io.report(); pure, so it is tested alone."""
+    from app.services import db_io
+    if rep.get("empty"):
+        return CheckResult(SKIP, "אין עדיין צילומי I/O להשוואה")
+    hours = max(1.0, (rep.get("hours") or 24))
+    per_day = 24.0 / hours
+    read_gb = (rep.get("read_bytes") or 0) / 1e9 * per_day
+    hit = rep.get("hit_pct")
+    heavy = [s for s in rep.get("statements") or []
+             if s["read_bytes"] / 1e9 * per_day >= db_io.STATEMENT_WARN_GB_DAY]
+    status = OK
+    if hit is not None and hit < db_io.HIT_FAIL_PCT:
+        status = FAIL
+    elif (hit is not None and hit < db_io.HIT_WARN_PCT) or read_gb >= db_io.READ_WARN_GB_DAY or heavy:
+        status = WARN
+    msg = (f"{read_gb:,.0f} GB נקראו מהדיסק ביממה · פגיעה ב-cache "
+           f"{hit if hit is not None else '—'}%")
+    if rep.get("since_restart"):
+        msg += " · מאז ה-restart האחרון של Postgres"
+    items = [{"key": f"{t['schema']}.{t['table']}", "label": f"{t['schema']}.{t['table']}",
+              "status": OK,
+              "message": f"{t['read_bytes'] / 1e9:,.1f} GB · {t['seq_scan']:,} סריקות מלאות"}
+             for t in (rep.get("tables") or [])[:8]]
+    items += [{"key": f"q{s['queryid']}", "label": (s.get("query") or "")[:90],
+               "status": WARN,
+               "message": f"{s['read_bytes'] / 1e9:,.1f} GB · {s['calls']:,} קריאות · "
+                          f"ממוצע {s['mean_ms']:,.0f} ms"} for s in heavy[:5]]
+    return CheckResult(status, msg, {"read_gb_per_day": round(read_gb, 1), "hit_pct": hit,
+                                     "since_restart": rep.get("since_restart")}, items)
+
+
+@check("db.io", component="מסד נתונים", title="קריאות מהדיסק",
+       description="כמה המסד קרא מהדיסק ביממה האחרונה ושיעור הפגיעה ב-cache, מתוך הצילומים "
+                   "השעתיים (app/services/db_io.py). אזהרה מתחת ל-97% פגיעה, מעל 200 GB ביממה, "
+                   "או כששאילתה אחת קוראת מעל 10 GB ביממה; כשל מתחת ל-93%.")
+async def check_db_io(ctx: Ctx) -> CheckResult:
+    from app.services import db_io
+    async with _session(ctx) as db:
+        if db.bind.dialect.name != "postgresql":
+            return CheckResult(SKIP, "לא Postgres")
+        return io_verdict(await db_io.report(db, hours=24))
+
+
 @check("db.archive", component="מסד נתונים", title="ארכיון ה-SQL (טבלאות append)",
        description="חיבור למסד הארכיון (APPEND_DATABASE_URL) ולתפקיד הקריאה-בלבד של קונסולת ה-SQL הציבורית.")
 async def check_archive_db(ctx: Ctx) -> CheckResult:
