@@ -15,7 +15,8 @@ statements. Here the app role reads them itself and only admins see the result.
 
 Read-only towards the data: every query here reads ``pg_stat*`` / ``pg_class``
 views, never a table's rows. ``column_sizes`` reads stored sizes, which
-``pg_column_size`` takes from the TOAST pointer without fetching the value.
+``pg_column_size`` takes from the TOAST pointer without fetching the value, except
+the per-key breakdown of ``scraper_config``, which reads it (an admin's click).
 """
 from __future__ import annotations
 
@@ -301,6 +302,7 @@ _COLUMN_TABLES = {
     "tracked_datasets": ("scraper_config", "resource_probes", "new_resources_at_source",
                          "resource_ids", "field_flags", "file_formats", "file_names"),
     "version_index": ("resource_mappings",),
+    "dataset_checkpoints": ("checkpoint",),
 }
 
 
@@ -316,11 +318,20 @@ async def column_sizes(db) -> list[dict]:
                        coalesce(max(pg_column_size({col})), 0) AS max
                 FROM app.{table}"""))).mappings().one()
             top = (await db.execute(text(f"""
-                SELECT id::text AS id, pg_column_size({col}) AS bytes FROM app.{table}
+                SELECT {"dataset_id" if table == "dataset_checkpoints" else "id"}::text AS id,
+                       pg_column_size({col}) AS bytes FROM app.{table}
                 WHERE {col} IS NOT NULL ORDER BY pg_column_size({col}) DESC LIMIT 5"""))
                    ).mappings().all()
+            keys = []
+            if table == "tracked_datasets" and col == "scraper_config":
+                # Which keys make the config large: summed over every row.
+                keys = [dict(x) for x in (await db.execute(text("""
+                    SELECT k.key, count(*) AS rows, sum(pg_column_size(k.value)) AS bytes
+                    FROM app.tracked_datasets t, jsonb_each(t.scraper_config) k
+                    WHERE jsonb_typeof(t.scraper_config) = 'object'
+                    GROUP BY 1 ORDER BY 3 DESC LIMIT 10"""))).mappings().all()]
             out.append({"table": table, "column": col, "rows": int(r["n"]),
                         "bytes": int(r["total"]), "mean": int(r["mean"]), "max": int(r["max"]),
-                        "largest": [dict(x) for x in top]})
+                        "largest": [dict(x) for x in top], "keys": keys})
     out.sort(key=lambda x: -x["bytes"])
     return out

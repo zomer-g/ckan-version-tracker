@@ -51,10 +51,20 @@ def test_patch_merge_has_no_key_allowlist_in_the_source():
     import pathlib
     src = pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "worker.py"
     text = src.read_text(encoding="utf-8")
-    assert text.count("current.update(body.scraper_config_patch)") == 2, (
-        "both scraper_config_patch merge sites must remain an unfiltered "
-        "dict.update — see tests/test_mevaker_contract.py"
+    assert text.count("dataset_checkpoint.apply_patch(db, ds, body.scraper_config_patch)") == 2, (
+        "both scraper_config_patch merge sites must go through "
+        "dataset_checkpoint.apply_patch — see tests/test_mevaker_contract.py"
     )
+    # ...and that merge keeps every key but the checkpoint (which has its own
+    # table), with no allowlist.
+    import asyncio
+    import types
+    import uuid
+    from app.services import dataset_checkpoint as dc
+    ds = types.SimpleNamespace(id=uuid.uuid4(), scraper_config={"kind": "mevaker"})
+    patch = {"mevaker_enumeration": {"publications": 1825}, "anything_new": [1]}
+    asyncio.run(dc.apply_patch(None, ds, patch))
+    assert ds.scraper_config == {"kind": "mevaker", **patch}
 
 
 # ── 2. the shrink guard must be one-directional ─────────────────────────────

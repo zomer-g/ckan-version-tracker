@@ -37,7 +37,8 @@ def _migration_066():
 CREATED_IN_APP_LATER = {"api_access_log", "history_parts", "health_runs",  # 068, 072, 074
                         "llm_client_daily_usage",  # 078
                         "worker_engine_gaps",  # 082
-                        "db_io_snapshots"}  # 085
+                        "db_io_snapshots",  # 085
+                        "dataset_checkpoints"}  # 086
 
 
 def test_migration_moves_exactly_the_runtime_app_tables():
