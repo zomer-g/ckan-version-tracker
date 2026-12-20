@@ -104,3 +104,65 @@ async def with_checkpoint(db, ds, cfg: dict) -> dict:
 
 def _uuid(v):
     return v if isinstance(v, uuid.UUID) else uuid.UUID(str(v))
+
+
+async def move_out(session_factory, *, lock_timeout_s: int = 5) -> dict:
+    """Move every checkpoint still inside ``scraper_config`` to the table, one
+    dataset per transaction, and drop rows whose dataset is gone (the table has
+    no foreign key: declaring one locks tracked_datasets).
+
+    Idempotent and safe to stop: a dataset not yet moved is read from its
+    config (``with_checkpoint``), and one the worker reports on meanwhile moves
+    itself (``apply_patch``). A row locked by a running poll is skipped and
+    picked up on the next run."""
+    async with session_factory() as db:
+        ids = [r[0] for r in (await db.execute(text(
+            "SELECT id FROM app.tracked_datasets WHERE scraper_config ? 'checkpoint'"
+        ))).all()]
+    moved, skipped = 0, 0
+    for ds_id in ids:
+        try:
+            async with session_factory() as db:
+                await db.execute(text(f"SET LOCAL lock_timeout = '{int(lock_timeout_s)}s'"))
+                row = (await db.execute(text("""
+                    SELECT scraper_config -> 'checkpoint' FROM app.tracked_datasets
+                    WHERE id = :id AND scraper_config ? 'checkpoint'
+                    FOR UPDATE SKIP LOCKED"""), {"id": ds_id})).first()
+                if row is None:
+                    skipped += 1
+                    await db.rollback()
+                    continue
+                # The config's copy is the newer one: apply_patch takes it out
+                # whenever the worker reports, so it can only be there unmoved.
+                if row[0] is not None:
+                    await db.execute(text(f"""
+                        INSERT INTO {TABLE} (dataset_id, checkpoint, updated_at)
+                        SELECT :id, scraper_config -> 'checkpoint', now()
+                        FROM app.tracked_datasets WHERE id = :id
+                          AND jsonb_typeof(scraper_config -> 'checkpoint') <> 'null'
+                        ON CONFLICT (dataset_id) DO UPDATE
+                          SET checkpoint = EXCLUDED.checkpoint, updated_at = now()
+                    """), {"id": ds_id})
+                await db.execute(text("""
+                    UPDATE app.tracked_datasets
+                    SET scraper_config = scraper_config - 'checkpoint'
+                    WHERE id = :id"""), {"id": ds_id})
+                await db.commit()
+                moved += 1
+        except Exception as e:  # noqa: BLE001 — the next run tries again
+            skipped += 1
+            logger.warning("checkpoint move: %s not moved yet: %s", ds_id, e)
+    orphans = 0
+    try:
+        async with session_factory() as db:
+            res = await db.execute(text(f"""
+                DELETE FROM {TABLE} c WHERE NOT EXISTS (
+                  SELECT 1 FROM app.tracked_datasets t WHERE t.id = c.dataset_id)"""))
+            orphans = res.rowcount or 0
+            await db.commit()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("checkpoint move: orphan cleanup failed: %s", e)
+    if moved or skipped or orphans:
+        logger.warning("checkpoint move: moved %d, left %d, orphans removed %d",
+                       moved, skipped, orphans)
+    return {"moved": moved, "left": skipped, "orphans": orphans}

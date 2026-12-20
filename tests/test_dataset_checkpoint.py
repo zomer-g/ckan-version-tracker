@@ -73,3 +73,69 @@ def test_the_worker_routes_both_patch_sites_and_the_task_through_it():
     assert src.count("dataset_checkpoint.apply_patch(db, ds, body.scraper_config_patch)") == 2
     assert "current.update(body.scraper_config_patch)" not in src
     assert "dataset_checkpoint.with_checkpoint(" in src
+
+
+class _Session:
+    """One transaction of move_out against an in-memory pair of tables."""
+
+    def __init__(self, world):
+        self.w = world
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def execute(self, sql, params=None):
+        q, p = " ".join(str(sql).split()), params or {}
+        w = self.w
+        if q.startswith("SET LOCAL"):
+            return None
+        if q.startswith("SELECT id FROM app.tracked_datasets"):
+            return types.SimpleNamespace(all=lambda: [(i,) for i, c in w["cfg"].items()
+                                                      if "checkpoint" in c])
+        if "FOR UPDATE SKIP LOCKED" in q:
+            i = p["id"]
+            hit = i not in w["locked"] and "checkpoint" in w["cfg"][i]
+            return types.SimpleNamespace(first=lambda: (w["cfg"][i]["checkpoint"],) if hit else None)
+        if q.startswith("INSERT INTO app.dataset_checkpoints"):
+            w["cp"][p["id"]] = w["cfg"][p["id"]]["checkpoint"]
+            return None
+        if q.startswith("UPDATE app.tracked_datasets"):
+            w["cfg"][p["id"]].pop("checkpoint", None)
+            return None
+        if q.startswith("DELETE FROM app.dataset_checkpoints"):
+            gone = [k for k in w["cp"] if k not in w["cfg"]]
+            for k in gone:
+                del w["cp"][k]
+            return types.SimpleNamespace(rowcount=len(gone))
+        raise AssertionError(q)
+
+    async def commit(self):
+        pass
+
+    async def rollback(self):
+        pass
+
+
+def test_move_out_moves_each_checkpoint_skips_locked_rows_and_drops_orphans():
+    world = {"cfg": {"a": {"archive": True, "checkpoint": {"seen": [1]}},
+                     "b": {"checkpoint": {"seen": [2]}},
+                     "c": {"kind": "x"}},
+             "cp": {"gone": {"seen": [9]}}, "locked": {"b"}}
+    res = asyncio.run(dc.move_out(lambda: _Session(world)))
+    assert res == {"moved": 1, "left": 1, "orphans": 1}
+    assert world["cp"] == {"a": {"seen": [1]}}
+    assert world["cfg"]["a"] == {"archive": True}
+    assert "checkpoint" in world["cfg"]["b"], "a row a poll holds waits for the next run"
+    world["locked"] = set()
+    assert asyncio.run(dc.move_out(lambda: _Session(world)))["moved"] == 1
+    assert world["cp"]["b"] == {"seen": [2]}
+
+
+def test_the_migration_takes_no_lock_on_tracked_datasets():
+    src = open("alembic/versions/086_dataset_checkpoints.py", encoding="utf-8").read()
+    upgrade = src.split("def upgrade")[1].split("def downgrade")[0]
+    assert "REFERENCES" not in upgrade and "tracked_datasets" not in upgrade
+    assert "lock_timeout" in upgrade
