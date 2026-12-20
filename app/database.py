@@ -25,6 +25,7 @@ APP_TABLES = frozenset({
     "dataset_tags",
     "datastore_push_jobs",
     "db_io_snapshots",
+    "dataset_checkpoints",
     "decision_analysis",
     "drive_export_jobs",
     "govmap_coverage",

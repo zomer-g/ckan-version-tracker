@@ -30,6 +30,7 @@ from app.models.version_index import VersionIndex
 from app.rate_limit import limiter
 from app.services import (append_store, blocked_resources, sampling_runs,
                           source_registry)
+from app.services import dataset_checkpoint
 from app.services.archive_state import ROW_ARCHIVE_KEYS
 from app.services.source_load import known_source_keys, saturated_sources, source_filter
 from app.services.worker_fleet import touch_worker
@@ -795,7 +796,8 @@ async def poll_for_task(
         "task_id": str(task.id),
         "tracked_dataset_id": str(ds.id),
         "source_url": ds.source_url,
-        "scraper_config": _poll_scraper_config(ds, task),
+        "scraper_config": await dataset_checkpoint.with_checkpoint(
+            db, ds, _poll_scraper_config(ds, task)),
         "callback_url": "/api/worker/push-version",
         "prev_total_rows": prev_total_rows,
         # What the dataset is called. A GovMap layer that left every catalog has
@@ -1857,9 +1859,7 @@ async def push_version(
     # creating a version (avoids re-uploading the full CSV when nothing changed).
     if body.skip_version:
         if body.scraper_config_patch:
-            current = dict(ds.scraper_config or {})
-            current.update(body.scraper_config_patch)
-            ds.scraper_config = current
+            await dataset_checkpoint.apply_patch(db, ds, body.scraper_config_patch)
             _reschedule_if_hour_changed(ds, body.scraper_config_patch)
         ds.last_polled_at = datetime.now(timezone.utc)
         task_result = await db.execute(
@@ -3008,9 +3008,7 @@ async def push_version(
     # Done after task commit so a failure here doesn't block version creation.
     if body.scraper_config_patch:
         try:
-            current = dict(ds.scraper_config or {})
-            current.update(body.scraper_config_patch)
-            ds.scraper_config = current
+            await dataset_checkpoint.apply_patch(db, ds, body.scraper_config_patch)
             await db.commit()
             _reschedule_if_hour_changed(ds, body.scraper_config_patch)
         except Exception as e:
