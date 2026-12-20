@@ -41,7 +41,22 @@ def test_view_ref_is_schema_qualified():
 
 
 def test_latest_mappings_only_reads_versions_that_name_tables():
-    pred = C._has_table_mapping().compile(dialect=postgresql.dialect())
+    pred = C._has_table_mapping().compile(
+        dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True})
     text = str(pred)
     assert text.count("?") == 2 and " OR " in text
-    assert set(pred.params.values()) == {"append_table", "_append_tables"}
+    # Keys inline, so migration 084's partial index can be proven to apply.
+    assert "'append_table'" in text and "'_append_tables'" in text
+
+
+def test_table_mapping_predicate_matches_the_partial_index():
+    """The query's WHERE and migration 084's index WHERE must be the same text,
+    or Postgres cannot use the index and reads every version's JSONB again."""
+    import importlib.util
+    path = os.path.join(_ROOT, "alembic", "versions", "084_io_indexes.py")
+    spec = importlib.util.spec_from_file_location("m084", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    text = str(C._has_table_mapping().compile(
+        dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True}))
+    assert text.replace("version_index.", "") == m.TABLE_MAPPING_WHERE

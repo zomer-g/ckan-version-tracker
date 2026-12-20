@@ -21,6 +21,7 @@ from app.database import get_db
 from app.models.organization import Organization
 from app.models.tag import Tag, dataset_tags
 from app.models.tracked_dataset import TrackedDataset
+from app.sql_literal import json_text
 from app.models.version_index import VersionIndex
 from app.rate_limit import limiter
 from app.services import dataset_facets
@@ -511,7 +512,7 @@ async def list_datasets(
         base = base.where(or_(
             TrackedDataset.ckan_id == v,
             TrackedDataset.ckan_name == v,
-            TrackedDataset.scraper_config["ckan_dataset_uuid"].astext == v,
+            json_text(TrackedDataset.scraper_config, "ckan_dataset_uuid") == v,
             TrackedDataset.resource_ids.contains([v]),
         ))
 

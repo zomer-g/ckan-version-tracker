@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.database import async_session
 from app.models.tracked_dataset import TrackedDataset
+from app.sql_literal import json_text
 from app.models.version_index import VersionIndex
 from app.services.ckan_client import ckan_client
 from app.services.version_detector import (
@@ -193,9 +194,12 @@ async def resume_interrupted_appends() -> None:
                     #  - seed_offset  → single-resource delta archive
                     #  - neon_multi   → multi-resource NEON archive (per-resource
                     #    table + combined {done,cur,offset} checkpoint)
+                    # Keys inline (app/sql_literal.py), so this matches the
+                    # partial index of migration 084 instead of detoasting
+                    # every dataset's scraper_config on each tick.
                     or_(
-                        TrackedDataset.scraper_config["seed_offset"].astext.isnot(None),
-                        TrackedDataset.scraper_config["neon_multi"].astext.isnot(None),
+                        json_text(TrackedDataset.scraper_config, "seed_offset").isnot(None),
+                        json_text(TrackedDataset.scraper_config, "neon_multi").isnot(None),
                     ),
                 )
                 .order_by(TrackedDataset.id)

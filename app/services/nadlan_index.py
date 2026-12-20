@@ -114,6 +114,29 @@ STAT_AREA_SOCIO_SRC = ("public", "append_cbs_pub_file_afb48290_5fa5cab4")
 from app.services import postgis_schema  # noqa: E402
 from app.services.index_mirror import GEOM_SRID, ITM_SRID  # noqa: E402
 
+
+# Metres per degree that is never more than a real degree anywhere in Israel
+# (latitude 29.5-33.4): a degree of latitude is ~110.9 km and a degree of
+# longitude at 33.4 N is ~93.0 km. Dividing a radius by it gives a box that
+# always contains the circle.
+NEAR_DEG_M = 90_000.0
+
+
+def near_prefilter(col: str, lon: str, lat: str, radius_m: str) -> str:
+    """``col && box`` around a point, for the GiST index on ``col`` to answer.
+
+    ``ST_DWithin(col::geography, ...)`` alone cannot use a GiST index built on
+    the geometry: the cast makes a new value per row, so Postgres scanned all
+    1.1M parcel centroids on every call (measured 2026-12-20: 19,586 full scans
+    of over_re_parcels and ~227 GB read from disk in nine hours). Put this in
+    front of the exact geography test; the test still decides, the box only
+    keeps it from running on the whole table. ``lon``, ``lat`` and ``radius_m``
+    are SQL expressions (columns, parameters or literals)."""
+    x = postgis_schema.qschema()
+    return (f"{col} OPERATOR({x}.&&) {x}.ST_Expand("
+            f"{x}.ST_SetSRID({x}.ST_MakePoint({lon}, {lat}), {GEOM_SRID}), "
+            f"({radius_m})::double precision / {NEAR_DEG_M})")
+
 PARCELS_TABLE = "over_re_parcels"
 GAZ_TABLE = "over_re_parcel_gazetteer"
 STREETS_TABLE = "over_re_streets"
@@ -467,6 +490,14 @@ def _deals_index_specs(d_table: str) -> list[tuple[str, str]]:
         # carry an empty settlement_code, and only 2,171 carry an empty name.
         (f"{stem}_settlement_idx", f"(settlement, ({DEAL_SORT_KEY}))"),
         (f"{stem}_date_idx", f"(({DEAL_SORT_KEY}))"),
+        # A deal type with no settlement ("every flat in 2024", the MCP's
+        # compare_settlements with a nature) and a settlement asked for by its
+        # CBS code had no index: each read all 595 MB of the table (7,880 full
+        # scans and ~149 GB read from disk in nine hours, 2026-12-20). Date
+        # second, so the browse's ORDER BY date and the year ranges come off
+        # the same index.
+        (f"{stem}_nature_idx", f"(deal_nature, ({DEAL_SORT_KEY}))"),
+        (f"{stem}_scode_idx", f"(settlement_code, ({DEAL_SORT_KEY}))"),
         # The incremental pull: an API consumer syncing nightly asks
         # ``WHERE first_seen > <last sync> ORDER BY first_seen`` through
         # datastore_search_sql, and without this each page scans all 3.84 M
@@ -707,7 +738,8 @@ async def ensure_functions() -> None:
                 p_lat double precision, p_lon double precision, p_radius_m double precision)
             RETURNS SETOF public.{_qi(PARCELS_TABLE)} LANGUAGE sql STABLE AS $$
               SELECT p.* FROM public.{_qi(PARCELS_TABLE)} p
-              WHERE {postgis_schema.qschema()}.ST_DWithin(
+              WHERE {near_prefilter("p.centroid", "p_lon", "p_lat", "p_radius_m")}
+                AND {postgis_schema.qschema()}.ST_DWithin(
                       p.centroid::{postgis_schema.qschema()}.geography,
                       {postgis_schema.qschema()}.ST_SetSRID(
                         {postgis_schema.qschema()}.ST_MakePoint(p_lon, p_lat),

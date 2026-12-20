@@ -693,7 +693,7 @@ async def merge_into_addresses() -> dict:
     await ensure_tables()
     pool = await append_store.get_pool()
     from app.services import postgis_schema
-    from app.services.nadlan_index import GEOM_SRID, PARCELS_TABLE
+    from app.services.nadlan_index import GEOM_SRID, PARCELS_TABLE, near_prefilter
     x = postgis_schema.qschema()
     point = (f"{x}.ST_SetSRID({x}.ST_MakePoint(c.lon, c.lat), {GEOM_SRID})"
              f"::{x}.geography")
@@ -715,6 +715,7 @@ async def merge_into_addresses() -> dict:
                          AS checkable,
                        EXISTS (SELECT 1 FROM public.{_qi(PARCELS_TABLE)} p
                                 WHERE p.settlement_code = c.settlement_code
+                                  AND {near_prefilter("p.centroid", "c.lon", "c.lat", "3000")}
                                   AND {x}.ST_DWithin(
                                         p.centroid::{x}.geography, {point}, 3000))
                          AS near

@@ -626,14 +626,25 @@ async def compare_settlements(year_from: int, year_to: int, *, nature: str | Non
     order_sql = orders.get(order, orders["change_desc"])
     src = await _src()
 
-    where = [f"{DEAL_SORT_KEY} >= $1 || '0101'", f"{DEAL_SORT_KEY} <= $2 || '1231'",
+    # The two years as two index ranges, not one range from the first to the
+    # last: 2015 against 2025 used to read eleven years of deals to keep two.
+    where = [f"(({DEAL_SORT_KEY} BETWEEN $1 || '0101' AND $1 || '1231') OR "
+             f"({DEAL_SORT_KEY} BETWEEN $2 || '0101' AND $2 || '1231'))",
              "btrim(settlement) <> ''"]
-    args: list = [y1, y2] if y1 <= y2 else [y2, y1]
+    args: list = [y1, y2]
     if nature:
         args.append(nature)
         where.append(f"deal_nature = ${len(args)}")
 
-    rows = await _fetch(f"""
+    # One pass over a whole year pair is the same for every caller until the
+    # next sampling, so it is cached for an hour like the other whole-table
+    # aggregates, with the same bound as series() on how many it keeps.
+    key = f"compare:{y1}:{y2}:{nature}:{floor}:{cap}:{order_sql}"
+    if key not in _cache and sum(k.startswith("compare:") for k in _cache) >= 200:
+        for k in [k for k in _cache if k.startswith("compare:")]:
+            _cache.pop(k, None)
+            _locks.pop(k, None)
+    rows = await _cached(key, lambda: _fetch(f"""
         WITH f AS (
           SELECT btrim(settlement) AS settlement,
                  substr(deal_date, 7, 4) AS yr,
@@ -664,7 +675,7 @@ async def compare_settlements(year_from: int, year_to: int, *, nature: str | Non
         WHERE deals_from >= {floor} AND deals_to >= {floor}
         ORDER BY {order_sql}
         LIMIT {cap}
-    """, *args)
+    """, *args, timeout_ms=_AGGREGATE_TIMEOUT_MS))
     return [dict(r) | {"ppsqm_from": _int(r["ppsqm_from"]), "ppsqm_to": _int(r["ppsqm_to"]),
                        "ppsqm_change_pct": _num(r["ppsqm_change_pct"]),
                        "change_pct": _num(r["change_pct"]),

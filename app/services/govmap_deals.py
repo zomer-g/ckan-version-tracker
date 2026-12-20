@@ -260,6 +260,7 @@ async def load(parquet_value: str, version_number: int) -> dict:
                 ("objectid", "objectid"), ("settlement", "settlement"),
                 ("gush_parcel", "gush, parcel"), ("deal_date", "deal_date"),
                 ("polygon", "polygon_id"), ("street", "settlement, street"),
+                ("settlement_id", "settlement_id"),
             ):
                 await conn.execute(f"CREATE INDEX {STAGING}_{name} ON public.{STAGING} ({expr})")
             if gis:
@@ -272,7 +273,7 @@ async def load(parquet_value: str, version_number: int) -> dict:
                 await conn.execute(f"DROP TABLE IF EXISTS public.{TABLE}")
                 await conn.execute(f"ALTER TABLE public.{STAGING} RENAME TO {TABLE}")
                 for name in ("objectid", "settlement", "gush_parcel", "deal_date",
-                             "polygon", "street", "geom", "lonlat"):
+                             "polygon", "street", "settlement_id", "geom", "lonlat"):
                     await conn.execute(f"ALTER INDEX IF EXISTS public.{STAGING}_{name} "
                                        f"RENAME TO {TABLE}_{name}")
                 await _ensure_state(conn)
@@ -313,9 +314,29 @@ async def ensure_current(force: bool = False) -> dict:
         if not value:
             continue
         if not force and await loaded_version() == number:
+            await _ensure_late_indexes()
             return {"version": number, "skipped": "already loaded"}
         return await load(value, number)
     return {"skipped": "no version with a Parquet file"}
+
+
+async def _ensure_late_indexes() -> None:
+    """Indexes added after a table was loaded; a new load builds them itself.
+
+    ``settlement_id``: the neighbourhood pickers and filters of /projects/deals
+    (deals_query.areas, _hood_pairs_sql) ask by the CBS code, and the only
+    settlement index was on the name, so each read all 707 MB of the table
+    (724 full scans in nine hours, 2026-12-20)."""
+    try:
+        pool = await append_store.get_pool()
+        async with pool.acquire() as conn:
+            if await conn.fetchval(f"SELECT to_regclass('public.{TABLE}') IS NULL"):
+                return
+            await conn.execute(
+                f"CREATE INDEX IF NOT EXISTS {TABLE}_settlement_id "
+                f"ON public.{TABLE} (settlement_id)", timeout=600)
+    except Exception:  # noqa: BLE001 — an index, not the load
+        logger.warning("govmap deals: settlement_id index failed", exc_info=True)
 
 
 _task: asyncio.Task | None = None

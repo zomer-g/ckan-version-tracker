@@ -52,6 +52,7 @@ from app.mcp.auth import McpUser
 from app.mcp.config import base_url
 from app.mcp.usage import log_usage
 from app.models.tracked_dataset import TrackedDataset
+from app.sql_literal import json_text
 from app.services import append_store, data_catalog
 
 SERVER_NAME = "over-elections-mcp"
@@ -176,7 +177,7 @@ async def _tables(db: AsyncSession) -> list[dict]:
     """
     rows = (await db.execute(
         select(TrackedDataset).where(
-            TrackedDataset.scraper_config["kind"].astext == SCRAPER_KIND
+            json_text(TrackedDataset.scraper_config, "kind") == SCRAPER_KIND
         )
     )).scalars().all()
     if not rows:

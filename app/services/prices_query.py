@@ -43,6 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tracked_dataset import TrackedDataset
+from app.sql_literal import json_text
 from app.services import append_store
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,7 @@ async def chains(db: AsyncSession, *, refresh: bool = False) -> list[dict]:
         return _cache["chains"]
     rows = (await db.execute(
         select(TrackedDataset).where(
-            TrackedDataset.scraper_config["kind"].astext == SCRAPER_KIND)
+            json_text(TrackedDataset.scraper_config, "kind") == SCRAPER_KIND)
     )).scalars().all()
     candidates: list[tuple] = []
     for ds in rows:

@@ -32,7 +32,7 @@ from app.services import nadlan_index
 from app.services.nadlan_index import (
     ADDRESSES_TABLE, DEAL_SORT_KEY, GAZ_TABLE, PARCELS_SRC,
     PARCELS_TABLE, STAT_AREA_POP_SRC, STAT_AREA_SOCIO_SRC, STAT_AREA_SRC,
-    STREETS_TABLE, ZIP5_TABLE, GAZTIR_SRC, POSTAL_SRC, ADDR_SRC, _t,
+    STREETS_TABLE, ZIP5_TABLE, GAZTIR_SRC, POSTAL_SRC, ADDR_SRC, _t, near_prefilter,
 )
 
 logger = logging.getLogger(__name__)
@@ -118,7 +118,8 @@ async def by_point(lat: float, lon: float, radius_m: float = 0.0,
                        {postgis_schema.qschema()}.ST_MakePoint($2, $1),
                        {GEOM_SRID})::{postgis_schema.qschema()}.geography) AS distance_m
             FROM public.{_qi(PARCELS_TABLE)} p
-            WHERE {postgis_schema.qschema()}.ST_DWithin(
+            WHERE {near_prefilter("p.centroid", "$2", "$1", "$3")}
+              AND {postgis_schema.qschema()}.ST_DWithin(
                     p.centroid::{postgis_schema.qschema()}.geography,
                     {postgis_schema.qschema()}.ST_SetSRID(
                       {postgis_schema.qschema()}.ST_MakePoint($2, $1),
@@ -300,6 +301,7 @@ async def locate_register_only_street(settlement_code: int, settlement_name: str
                    {GEOM_SRID})::{postgis_schema.qschema()}.geography)::numeric, 0) AS distance_m
         FROM public.{_qi(PARCELS_TABLE)} p
         WHERE p.settlement_code = $3
+          AND {near_prefilter("p.centroid", "$2", "$1", "$4")}
           AND {postgis_schema.qschema()}.ST_DWithin(
                 p.centroid::{postgis_schema.qschema()}.geography,
                 {postgis_schema.qschema()}.ST_SetSRID(
