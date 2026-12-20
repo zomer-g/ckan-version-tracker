@@ -474,6 +474,25 @@ async def init_scheduler() -> None:
         misfire_grace_time=600,
     )
 
+    # Archive checkpoints out of scraper_config, after the boot burst and then
+    # daily for any a running poll held (app/services/dataset_checkpoint.py).
+    async def checkpoint_move_job() -> None:
+        try:
+            from app.services import dataset_checkpoint
+            await dataset_checkpoint.move_out(background_session)
+        except Exception:  # noqa: BLE001
+            logger.exception("checkpoint move failed")
+
+    scheduler.add_job(
+        checkpoint_move_job,
+        trigger=IntervalTrigger(
+            hours=24, start_date=datetime.now(timezone.utc) + timedelta(minutes=6)),
+        id="checkpoint_move",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=3600,
+    )
+
     # After a crash Postgres starts with every table's activity counters at
     # zero, and autovacuum, which reads them, then ignores tables already full
     # of dead rows. Once per boot, after the boot burst, re-sample the tables

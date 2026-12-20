@@ -3,8 +3,15 @@
 Four datasets carried 276 MB of checkpoint inside ``tracked_datasets.scraper_config``
 (one 196 MB), read through TOAST by every query that loads a dataset and
 rewritten on every poll (docs/db-hot-set-plan.md, stage 3.5;
-app/services/dataset_checkpoint.py). This moves each one to its own row and
-takes the key out of the config. The worker still receives it in the task.
+app/services/dataset_checkpoint.py).
+
+This only creates the table. The first version also moved the data and declared
+a foreign key to tracked_datasets, and the deploy of 2026-12-20 12:04 failed on
+it: both take locks on tracked_datasets, which the container still serving
+keeps busy, and rewriting 276 MB does not fit the 120-second boot window. The
+transaction rolled back. The rows now move after boot, one dataset per short
+transaction (``dataset_checkpoint.move_out``), and until a row has moved its
+checkpoint is still read from the config, so nothing waits on the move.
 
 Revision ID: 086
 Revises: 085
@@ -19,26 +26,13 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.execute("""
         CREATE TABLE IF NOT EXISTS app.dataset_checkpoints (
-            dataset_id  uuid PRIMARY KEY
-                        REFERENCES app.tracked_datasets (id) ON DELETE CASCADE,
+            dataset_id  uuid PRIMARY KEY,
             checkpoint  jsonb NOT NULL,
             updated_at  timestamptz NOT NULL DEFAULT now()
         )
-    """)
-    op.execute("""
-        INSERT INTO app.dataset_checkpoints (dataset_id, checkpoint)
-        SELECT id, scraper_config -> 'checkpoint'
-        FROM app.tracked_datasets
-        WHERE scraper_config ? 'checkpoint'
-          AND jsonb_typeof(scraper_config -> 'checkpoint') <> 'null'
-        ON CONFLICT (dataset_id) DO UPDATE SET checkpoint = EXCLUDED.checkpoint
-    """)
-    op.execute("""
-        UPDATE app.tracked_datasets
-        SET scraper_config = scraper_config - 'checkpoint'
-        WHERE scraper_config ? 'checkpoint'
     """)
 
 
