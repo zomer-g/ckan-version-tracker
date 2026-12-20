@@ -106,7 +106,17 @@ def _uuid(v):
     return v if isinstance(v, uuid.UUID) else uuid.UUID(str(v))
 
 
-async def move_out(session_factory, *, lock_timeout_s: int = 5) -> dict:
+# The largest config (stored, compressed size) move_out touches. The first run,
+# on 2026-12-20 at 13:05, took the 196 MB checkpoint of a Telegram channel
+# (428530c0) apart in SQL and fetched it into the app: the account's memory was
+# at its 8.6 GB ceiling, a Postgres backend was killed at 13:09:24 and the whole
+# server went through crash recovery. A config this large moves when the worker
+# next reports its checkpoint (apply_patch), the same write a poll already made.
+MOVE_MAX_BYTES = 4 * 1024 * 1024
+
+
+async def move_out(session_factory, *, lock_timeout_s: int = 5,
+                   max_bytes: int = MOVE_MAX_BYTES) -> dict:
     """Move every checkpoint still inside ``scraper_config`` to the table, one
     dataset per transaction, and drop rows whose dataset is gone (the table has
     no foreign key: declaring one locks tracked_datasets).
@@ -115,27 +125,41 @@ async def move_out(session_factory, *, lock_timeout_s: int = 5) -> dict:
     config (``with_checkpoint``), and one the worker reports on meanwhile moves
     itself (``apply_patch``). A row locked by a running poll is skipped and
     picked up on the next run."""
+    # pg_column_size reads the stored size from the TOAST pointer: the value
+    # itself is never decompressed to choose. The `?` test does decompress, so
+    # it sits behind a CASE: SQL does not promise the order of an AND.
     async with session_factory() as db:
-        ids = [r[0] for r in (await db.execute(text(
-            "SELECT id FROM app.tracked_datasets WHERE scraper_config ? 'checkpoint'"
-        ))).all()]
+        ids = [r[0] for r in (await db.execute(text("""
+            SELECT id FROM (
+              SELECT id, scraper_config FROM app.tracked_datasets
+              WHERE pg_column_size(scraper_config) <= :cap
+              OFFSET 0
+            ) s WHERE CASE WHEN pg_column_size(scraper_config) <= :cap
+                           THEN scraper_config ? 'checkpoint' ELSE false END
+        """), {"cap": int(max_bytes)})).all()]
+        large = [(r[0], int(r[1])) for r in (await db.execute(text("""
+            SELECT id, pg_column_size(scraper_config) FROM app.tracked_datasets
+            WHERE pg_column_size(scraper_config) > :cap ORDER BY 2 DESC
+        """), {"cap": int(max_bytes)})).all()]
     moved, skipped = 0, 0
     for ds_id in ids:
         try:
             async with session_factory() as db:
                 await db.execute(text(f"SET LOCAL lock_timeout = '{int(lock_timeout_s)}s'"))
+                # Only a flag comes back: the value stays in Postgres.
                 row = (await db.execute(text("""
-                    SELECT scraper_config -> 'checkpoint' FROM app.tracked_datasets
-                    WHERE id = :id AND scraper_config ? 'checkpoint'
-                    FOR UPDATE SKIP LOCKED"""), {"id": ds_id})).first()
+                    SELECT 1 FROM app.tracked_datasets
+                    WHERE id = :id
+                      AND CASE WHEN pg_column_size(scraper_config) <= :cap
+                               THEN scraper_config ? 'checkpoint' ELSE false END
+                    FOR UPDATE SKIP LOCKED"""), {"id": ds_id, "cap": int(max_bytes)})).first()
                 if row is None:
                     skipped += 1
                     await db.rollback()
                     continue
                 # The config's copy is the newer one: apply_patch takes it out
                 # whenever the worker reports, so it can only be there unmoved.
-                if row[0] is not None:
-                    await db.execute(text(f"""
+                await db.execute(text(f"""
                         INSERT INTO {TABLE} (dataset_id, checkpoint, updated_at)
                         SELECT :id, scraper_config -> 'checkpoint', now()
                         FROM app.tracked_datasets WHERE id = :id
@@ -162,7 +186,10 @@ async def move_out(session_factory, *, lock_timeout_s: int = 5) -> dict:
             await db.commit()
     except Exception as e:  # noqa: BLE001
         logger.warning("checkpoint move: orphan cleanup failed: %s", e)
-    if moved or skipped or orphans:
-        logger.warning("checkpoint move: moved %d, left %d, orphans removed %d",
-                       moved, skipped, orphans)
-    return {"moved": moved, "left": skipped, "orphans": orphans}
+    if moved or skipped or orphans or large:
+        logger.warning("checkpoint move: moved %d, left %d, orphans removed %d, "
+                       "left for the worker's next report (over %d bytes): %s",
+                       moved, skipped, orphans, max_bytes,
+                       ", ".join(f"{i} ({b})" for i, b in large) or "none")
+    return {"moved": moved, "left": skipped, "orphans": orphans,
+            "large": [str(i) for i, _ in large]}
