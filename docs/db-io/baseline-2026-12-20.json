@@ -1,0 +1,25 @@
+{"note": "pg_stat counters since Postgres start 2026-12-19T21:10:27Z, read through the public SQL console before the db-io-reduction deploy",
+ "snapshots": [
+  {"at": "2026-12-20T06:50:10Z", "blks_read": 141069484, "blks_hit": 1572360601, "tup_returned": 6797511893, "temp_bytes_gb": 25,
+   "tables": {"over_re_parcels": {"seq": 19583, "heap_rd": 29743270}, "append_taxes_nadlan_full_f41fb496_fd06f5ae": {"seq": 7877, "heap_rd": 19512299},
+              "tracked_datasets": {"seq": 2328, "toast_rd": 13900068}, "govmap_deals": {"seq": 724, "heap_rd": 9128051},
+              "scrape_tasks": {"seq": 662, "heap_rd": 1485297}, "version_index": {"seq": 196, "heap_rd": 1683124, "toast_rd": 763827}}},
+  {"at": "2026-12-20T07:58:31Z", "blks_read": 166959689, "blks_hit": 1804707517, "tup_returned": 8251485054, "temp_bytes": 33880148471,
+   "tables": {"over_re_parcels": {"seq": 21315, "seq_tup": 1631141302, "idx": 6479213, "heap_rd": 32525961},
+              "append_taxes_nadlan_full_f41fb496_fd06f5ae": {"seq": 9480, "seq_tup": 1093244833, "heap_rd": 25775626, "idx_rd": 2209989},
+              "tracked_datasets": {"seq": 2583, "heap_rd": 859914, "toast_rd": 16013081},
+              "govmap_deals": {"seq": 1092, "seq_tup": 401365460, "heap_rd": 14576628},
+              "scrape_tasks": {"seq": 921, "seq_tup": 67716940, "heap_rd": 1978597},
+              "version_index": {"seq": 225, "heap_rd": 1904164, "toast_rd": 909762},
+              "over_re_addresses": {"seq": 358, "heap_rd": 4428662}, "over_re_geocode": {"seq": 82, "heap_rd": 7481706},
+              "over_re_govmap_parcels": {"seq": 0, "heap_rd": 4010553}}}
+ ],
+ "health_top_statements_2026-12-20T06:4x": [
+  {"q": "SELECT tracked_datasets.* (full row)", "calls": 335, "mean_ms": 24820},
+  {"q": "govmap parcels merge/report (over_street_key per row)", "calls": 9, "mean_ms": 1300000},
+  {"q": "tracked_datasets checkpoint (seed_offset/neon_multi)", "calls": 186, "mean_ms": 25224},
+  {"q": "version_index DISTINCT ON + resource_mappings ?", "calls": 83, "mean_ms": 42628}
+ ],
+ "latency_24h": {"p50_ms": 1000, "slow_request_pct": 37.38, "requests": 373984},
+ "cache_hit_pct": 91.79
+}

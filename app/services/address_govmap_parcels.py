@@ -538,19 +538,37 @@ def _keyed_cte(*, project_resolution: bool = False) -> str:
               else "g.parcel_key")
     join = ("LEFT JOIN _proj r ON r.parcel_object_id = g.parcel_object_id"
             if project_resolution else "")
+    # The street key is resolved once per distinct (settlement, street), not
+    # once per address row. over_street_key() is a scalar SQL function with an
+    # ORDER BY/LIMIT, which Postgres does not inline, so the old per-row call
+    # ran two normalisations and two index probes for each of the ingest's
+    # hundreds of thousands of rows: 22-24 minutes a statement, measured
+    # 2026-12-20 (and often cut off by the timeout, the work thrown away). A
+    # street has the same key on every row, so the answer is identical.
+    filters = """g.settlement_code IS NOT NULL
+          AND g.house_num IS NOT NULL
+          AND g.lat IS NOT NULL AND g.lon IS NOT NULL"""
     return f"""
+        WITH streets AS MATERIALIZED (
+          SELECT DISTINCT g.settlement_code AS sc, g.street_name
+          FROM public.{_qi(TABLE)} g
+          WHERE {filters} AND g.street_name IS NOT NULL
+        ), street_keys AS MATERIALIZED (
+          SELECT sc, street_name, over_street_key(sc, street_name) AS street_key
+          FROM streets
+        )
         SELECT g.settlement_code                                     AS sc,
-               over_street_key(g.settlement_code, g.street_name)     AS street_key,
+               sk.street_key                                         AS street_key,
                g.street_name                                         AS street_raw,
                g.house_num                                           AS house_num,
                g.lat, g.lon, {parcel}                                AS parcel_key,
                g.exact_lat                                           AS xlat,
                g.exact_lon                                           AS xlon
         FROM public.{_qi(TABLE)} g
+        LEFT JOIN street_keys sk
+          ON sk.sc = g.settlement_code AND sk.street_name = g.street_name
         {join}
-        WHERE g.settlement_code IS NOT NULL
-          AND g.house_num IS NOT NULL
-          AND g.lat IS NOT NULL AND g.lon IS NOT NULL
+        WHERE {filters}
     """
 
 
@@ -645,8 +663,17 @@ async def merge(*, dry_run: bool = False) -> dict:
     pool = await append_store.get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
+            # The doorways once, for all four writes below. They read only the
+            # ingest table, which nothing in this transaction changes, so each
+            # write sees exactly what it computed for itself before, without
+            # re-keying the whole ingest four times.
+            await conn.execute(f"""
+                CREATE TEMP TABLE _gp_doorways ON COMMIT DROP AS
+                WITH k AS ({_keyed_cte()}) {_distinct_cte()}
+            """, timeout=1800)
+            await conn.execute("ANALYZE _gp_doorways")
             tag = await conn.execute(f"""
-                WITH k AS ({_keyed_cte()}), d AS ({_distinct_cte()})
+                WITH d AS (SELECT * FROM _gp_doorways)
                 UPDATE public.{_qi(ADDRESSES_TABLE)} o
                    SET parcel_key = d.parcel_key,
                        parcel_match = '{POINT_SOURCE}'
@@ -660,7 +687,7 @@ async def merge(*, dry_run: bool = False) -> dict:
             parcels_filled = int(str(tag).rsplit(" ", 1)[-1] or 0)
 
             tag = await conn.execute(f"""
-                WITH k AS ({_keyed_cte()}), d AS ({_distinct_cte()})
+                WITH d AS (SELECT * FROM _gp_doorways)
                 UPDATE public.{_qi(ADDRESSES_TABLE)} o
                    SET lat = coalesce(d.xlat, d.lat),
                        lon = coalesce(d.xlon, d.lon),
@@ -682,7 +709,7 @@ async def merge(*, dry_run: bool = False) -> dict:
             # own point is known. ONLY our own centroids: a point from the
             # register, the geocoder or a municipal layer is never touched.
             tag = await conn.execute(f"""
-                WITH k AS ({_keyed_cte()}), d AS ({_distinct_cte()})
+                WITH d AS (SELECT * FROM _gp_doorways)
                 UPDATE public.{_qi(ADDRESSES_TABLE)} o
                    SET lat = d.xlat, lon = d.xlon,
                        point = {postgis_schema.qschema()}.ST_SetSRID(
@@ -703,7 +730,7 @@ async def merge(*, dry_run: bool = False) -> dict:
             postal_points = int(str(tag).rsplit(" ", 1)[-1] or 0)
 
             tag = await conn.execute(f"""
-                WITH k AS ({_keyed_cte()}), d AS ({_distinct_cte()})
+                WITH d AS (SELECT * FROM _gp_doorways)
                 INSERT INTO public.{_qi(ADDRESSES_TABLE)}
                     (address_key, settlement_code, settlement_name, street_key,
                      street_name, house_num, lat, lon, point, point_source,

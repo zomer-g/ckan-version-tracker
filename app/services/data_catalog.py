@@ -28,6 +28,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.tracked_dataset import TrackedDataset
 from app.models.version_index import VersionIndex
+from app.sql_literal import json_has
 from app.services import append_store, column_aliases, current_views
 from app.services.storage_client import dataset_archives_neon
 
@@ -108,8 +109,12 @@ def _dataset_is_neon(ds: TrackedDataset) -> bool:
 
 def _has_table_mapping():
     """SQL predicate: this version names the SQL table(s) its rows went to."""
+    # Keys inline (app/sql_literal.py): this exact predicate is the WHERE of
+    # migration 084's partial index, which Postgres can use only when it sees
+    # the keys as constants. Without it every version's resource_mappings was
+    # detoasted to test the key (42 s a call, measured 2026-12-20).
     rm = VersionIndex.resource_mappings
-    return or_(rm.has_key("append_table"), rm.has_key("_append_tables"))
+    return or_(json_has(rm, "append_table"), json_has(rm, "_append_tables"))
 
 
 async def _latest_mappings(db: AsyncSession, dataset_ids: list) -> dict:
@@ -663,6 +668,8 @@ async def schema_text_all(db: AsyncSession, *, schema: str | None = None) -> str
         "--   geom && ST_MakeEnvelope(34.7,31.9,35.0,32.2,4326) לסינון לפי מלבן.",
         "--   ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(34.78,32.08),4326)::geography, 500)",
         "--   למרחק במטרים (בלי ::geography המרחק יוצא במעלות וחסר משמעות).",
+        "--   הוסיפו לפניו geom && ST_Expand(ST_SetSRID(ST_MakePoint(34.78,32.08),4326), 500/90000.0)",
+        "--   כדי שהאינדקס המרחבי יעבוד; בלעדיו נסרקת כל הטבלה.",
         "-- היסטוריה: טבלת מאגר (append_…) שומרת כל מצב שהמקור היה בו. שורה שהוסרה",
         "--   מהמקור או שאחד מערכיה השתנה נשארת, עם last_seen (מתי נעלמה); שורה",
         "--   שבתוקף עכשיו היא עם last_seen ריק. לנתונים כפי שהם עכשיו, בלי היסטוריה:",

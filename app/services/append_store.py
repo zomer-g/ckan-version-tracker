@@ -2270,6 +2270,8 @@ GEOM_NOTES = (
     "--   בחירת geom מחזירה WKT (המרה אוטומטית; ST_AsText(geom) עובד באותה מידה).\n"
     "--   ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(lon,lat),4326)::geography, 500)\n"
     "--   למרחק במטרים; בלי ::geography המרחק יוצא במעלות וחסר משמעות.\n"
+    "--   הוסיפו לפניו geom && ST_Expand(ST_SetSRID(ST_MakePoint(lon,lat),4326), 500/90000.0)\n"
+    "--   כדי שהאינדקס המרחבי יעבוד; בלעדיו נסרקת כל הטבלה.\n"
     "-- שכבות ממ\"ג מפרסמות שמות שדה של המקור (shem_yishuv, pop_total) ולא את\n"
     "--   הכיתוב בעברית — הכיתוב מופיע כהערה ליד כל עמודה כאן."
 )

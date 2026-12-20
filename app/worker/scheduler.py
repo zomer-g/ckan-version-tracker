@@ -452,6 +452,20 @@ async def init_scheduler() -> None:
         misfire_grace_time=120,
     )
 
+    # After a crash Postgres starts with every table's activity counters at
+    # zero, and autovacuum, which reads them, then ignores tables already full
+    # of dead rows. Once per boot, after the boot burst, re-sample the tables
+    # that lost them and are in use (app/services/stats_recovery.py). A normal
+    # restart keeps the counters, and then this finds nothing to do.
+    from app.services import stats_recovery
+    scheduler.add_job(
+        stats_recovery.run,
+        trigger="date",
+        run_date=datetime.now(timezone.utc) + timedelta(minutes=30),
+        id="stats_recovery",
+        replace_existing=True,
+    )
+
     # GovMap's deals table (app/services/govmap_deals.py): load the latest
     # layer-16 version once after boot if the table is behind it — which is how
     # the first load happens, and how a load cut short by a restart recovers.
