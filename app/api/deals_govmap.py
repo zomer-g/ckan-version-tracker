@@ -19,7 +19,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.rate_limit import DEALS_PER_HOUR, limiter
-from app.services import append_store, govmap_deals
+from app.services import append_store, govmap_deals, postgis_schema
 
 router = APIRouter(prefix="/api/deals/govmap", tags=["deals"])
 
@@ -239,6 +239,36 @@ async def govmap_search(
             "processed": False, "caveats": CAVEATS}
 
 
+async def _bbox_index_clause(n: int) -> str:
+    """What lets the map box use the table's spatial index.
+
+    ``lon BETWEEN … AND lat BETWEEN …`` alone matches no index, so every map
+    pan read the whole table: 2,546,650 rows for the 1,303 deals of one view of
+    Tel Aviv (measured 2026-12-20), about 24 GB an hour from disk with the
+    searches beside it. The load builds a GiST index on ``geom`` (the same point,
+    generated from lon/lat) for exactly this; ``&&`` on the box's envelope uses
+    it, and the BETWEEN stays as the exact test, so the result is the same set
+    (same md5 over all 372 points). A load without PostGIS has no ``geom`` and
+    builds a (lon, lat) index instead, which the BETWEEN already uses."""
+    async def produce():
+        rows = await _fetch(f"""
+            SELECT EXISTS (SELECT 1 FROM pg_attribute
+                           WHERE attrelid = to_regclass('{T}') AND attname = 'geom'
+                             AND NOT attisdropped) AS ok""")
+        return bool(rows and rows[0]["ok"])
+
+    try:
+        state = await _require_ready()
+        has_geom = await _cached(f"has_geom:{state['version_number']}", produce)
+    except Exception:  # noqa: BLE001 — without it the query is slower, not wrong
+        return ""
+    if not has_geom:
+        return ""
+    pg = postgis_schema.qschema()
+    return (f" AND geom OPERATOR({pg}.&&) "
+            f"{pg}.ST_MakeEnvelope(${n-3}, ${n-1}, ${n-2}, ${n}, 4326)")
+
+
 @router.get("/points")
 @limiter.limit("60/minute")
 @limiter.shared_limit(DEALS_PER_HOUR, scope="deals")
@@ -264,6 +294,7 @@ async def govmap_points(
         args += [x0, x1, y0, y1]
         n = len(args)
         where += f" AND lon BETWEEN ${n-3} AND ${n-2} AND lat BETWEEN ${n-1} AND ${n}"
+        where += await _bbox_index_clause(n)
     elif not f:
         raise HTTPException(status_code=422, detail="יש לסנן או לתחום אזור במפה.")
     rows = await _fetch(f"""
