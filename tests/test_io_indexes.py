@@ -93,3 +93,28 @@ def test_govmap_street_keys_are_resolved_per_street():
     assert "FROM streets" in sql and "LEFT JOIN street_keys sk" in sql
     merge = inspect.getsource(gp.merge)
     assert merge.count("_keyed_cte()") == 1     # built once, into _gp_doorways
+
+
+def test_price_sorted_page_is_picked_from_the_index_then_fetched():
+    from app.services import deals_query as q
+    one = q._search_sql("t", "deal_nature = $1", q.SORT_MODES["date_desc"], "date_desc", 50, 0)
+    assert "page AS" not in one and "LIMIT 50 OFFSET 0" in one
+    two = q._search_sql("t", "deal_nature = $1", q.SORT_MODES["amount_desc"], "amount_desc", 200, 800)
+    page, outer = two.split(")\n", 1)[0], two.split(")\n", 1)[1]
+    # The page reads only what the covering index carries...
+    assert "SELECT gush, chelka, row_hash FROM t" in page and "LIMIT 200 OFFSET 800" in page
+    # ...and the outer query fetches those rows by key, with no column left ambiguous.
+    assert "d.gush = p.gush AND d.chelka = p.chelka AND d.row_hash = p.row_hash" in two
+    assert "nullif(d.deal_amount, '')::bigint DESC" in outer
+    assert " gush," not in outer.split("FROM page")[0].replace("d.gush,", "")
+
+
+def test_the_cover_carries_what_the_page_and_the_medians_read():
+    from app.services import nadlan_index as n
+    specs = dict(n._deals_index_specs("append_deals"))
+    nature = specs["append_deals_nature_cov"]
+    for col in ("deal_amount", "asset_area", "portion", "deal_date", "settlement",
+                "gush", "chelka", "row_hash"):
+        assert col in nature
+    assert specs["append_deals_settle_cov"].startswith("(settlement, deal_nature,")
+    assert "append_deals_nature_idx" not in specs
