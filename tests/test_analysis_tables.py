@@ -329,3 +329,43 @@ def test_crime_and_settlements_are_source_only_government_sources():
                                       "source_type": "over",
                                       "source_url": "https://www.over.org.il/data"})
     assert st["lic"] == layer_licences.SOURCE_ONLY and st["owner"] == layer_licences.CBS
+
+
+# ── the CBS 2011 -> 2022 statistical-area crosswalk ─────────────────────────
+
+XWALK = E.Table(id=S.STAT_AREA_CROSSWALK, relation=f'"public"."{S.STAT_AREA_CROSSWALK}"',
+                columns={c: ("text", c) for c in (
+                    "order", "LocalityCode2011", "YISHUV_STAT11", "LocalityCode2022",
+                    "YESHUV_STAT_2022", "TypeChangeCode", "TypeChangeHeb")},
+                credit="הלמ\"ס", version="v4", geo=False)
+AREAS22 = E.Table(id=S.STAT_AREAS_2022, relation=f"current.{S.STAT_AREAS_2022}",
+                  columns={"YISHUV_STAT22": ("text", "YISHUV_STAT22"),
+                           "SHEM_YISHUV": ("text", "SHEM_YISHUV"),
+                           "Pop_Total": ("number", "Pop_Total")},
+                  credit="הלמ\"ס", version="v5")
+
+
+def test_the_crosswalk_is_a_listed_source_with_both_divisions_as_keys():
+    assert S.is_source(S.STAT_AREA_CROSSWALK)
+    k = S.keys(S.STAT_AREA_CROSSWALK)
+    assert k["YISHUV_STAT11"] == "stat_area"
+    assert k["YESHUV_STAT_2022"] == "stat_area_2022"
+    assert k["LocalityCode2011"] == k["LocalityCode2022"] == "settlement_code"
+    assert not S.is_source(S.STAT_AREAS_2022)         # a layer: keys only
+    assert S.keys(S.STAT_AREAS_2022)["YISHUV_STAT22"] == "stat_area_2022"
+
+
+def test_2024_population_per_2011_area_through_the_crosswalk():
+    tables = {t.id: t for t in (CRIME, SETTLEMENTS, AREAS11, XWALK, AREAS22)}
+    recipe = {"steps": [
+        {"op": "source", "from": S.STAT_AREAS_2022},
+        {"op": "join", "from": S.STAT_AREA_CROSSWALK, "on": ["YISHUV_STAT22", "YESHUV_STAT_2022"],
+         "fields": ["YISHUV_STAT11"]},
+        {"op": "group", "by": ["YISHUV_STAT11"],
+         "agg": [{"fn": "sum", "field": "Pop_Total", "as": "pop"}]},
+        {"op": "join", "from": S.STAT_AREAS_2011, "on": ["YISHUV_STAT11", "YISHUV_STAT11"],
+         "fields": ["SHEM_YISHUV"]},
+    ]}
+    plan = E.compile_recipe(recipe, tables, EXT)
+    assert [f.id for f in plan.fields] == ["YISHUV_STAT11", "pop", "SHEM_YISHUV"]
+    assert f'FROM "public"."{S.STAT_AREA_CROSSWALK}" o' in plan.sql

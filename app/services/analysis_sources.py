@@ -24,7 +24,9 @@ A listed table:
 * carries ``keys``: {column: entity}, the profiler's entity types (PR #168,
   geo_columns): ``settlement_code`` (CBS settlement code, over_settlements.code),
   ``stat_area`` (settlement_code * 10000 + area, the CBS 2011 division:
-  YISHUV_STAT11 of the stat-area layer below), ``authority_code``, and
+  YISHUV_STAT11 of the stat-area layer below), ``stat_area_2022`` (the same
+  form in the CBS 2022 division: YISHUV_STAT22 / YESHUV_STAT_2022),
+  ``authority_code``, and
   ``case_id`` for a column that identifies a case (count it with ``distinct``).
 
 Only tables listed here, never one a request names: a listed table is a known,
@@ -62,6 +64,18 @@ SETTLEMENTS = "over_settlements"
 #: StatisticAreaKod of the crime tables is one of its YISHUV_STAT11 codes; only
 #: about two thirds are in the 2022 division. It has no population.
 STAT_AREAS_2011 = "append_cbs_pub_file_afb48290_5fa5cab4"
+#: The CBS 2022 statistical areas with their 2024 population (a map layer,
+#: ``Pop_Total``). 3,858 areas; every 2022 code of the crosswalk below is one.
+STAT_AREAS_2022 = "append_cbs_pub_file_a74ad779_a13c151c"
+#: The CBS crosswalk from the 2011 to the 2022 division (dataset 467188e7, the
+#: CBS publication "מפתח מעבר א"ס 2011 לא"ס 2022"): one row per pair of a 2011
+#: area and a 2022 area that share ground, ~2.9k rows. Every StatisticAreaKod of
+#: the 2025 crime table is one of its 2011 codes (21.12.2026). A 2011 area can
+#: map to several 2022 areas (1,945 -> 2,615), so a count moved through it is
+#: an attribution, not a split: ``TypeChangeHeb`` says how the area changed.
+#: Its first data row is the Hebrew header of the CBS sheet (``order`` is not
+#: a number there); its codes match nothing, so a join drops it.
+STAT_AREA_CROSSWALK = "append_cbs_pub_file_9d5efea1_467188e7_74c626c4"
 
 TABLES: dict[str, dict] = {
     **{t: {"keys": CRIME_KEYS, "year": y, "group": "crime"} for t, y in CRIME_YEARS.items()},
@@ -69,12 +83,18 @@ TABLES: dict[str, dict] = {
     # code-keyed table joins to for its population.
     SETTLEMENTS: {"keys": {"code": "settlement_code",
                            "local_authority_code": "authority_code"}},
+    STAT_AREA_CROSSWALK: {"keys": {"YISHUV_STAT11": "stat_area",
+                                   "YESHUV_STAT_2022": "stat_area_2022",
+                                   "LocalityCode2011": "settlement_code",
+                                   "LocalityCode2022": "settlement_code"},
+                          "group": "stat_areas"},
 }
 
 #: Join keys of map layers (they are analysed as layers already; only their
 #: geo-info gains ``keys``).
 LAYER_KEYS: dict[str, dict[str, str]] = {
     STAT_AREAS_2011: {"YISHUV_STAT11": "stat_area", "SEMEL_YISHUV": "settlement_code"},
+    STAT_AREAS_2022: {"YISHUV_STAT22": "stat_area_2022", "SEMEL_YISHUV": "settlement_code"},
 }
 
 
