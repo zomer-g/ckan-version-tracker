@@ -39,13 +39,16 @@ them — so every response carries ``processed: true`` and the coverage caveats
 travel with it rather than being left for the UI to remember.
 """
 import asyncio
+import logging
 
 import asyncpg
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 
 from app.rate_limit import NADLAN_PER_HOUR, limiter
 from app.services import (nadlan_layers, nadlan_query, nadlan_search, nadlan_sources,
                           nadlan_text)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/nadlan", tags=["nadlan"])
 
@@ -379,6 +382,67 @@ async def nadlan_layer_features(
             "exceededTransferLimit": res["more"], "numberReturned": len(res["features"]),
             "labels": {**(st.get("labels") or {}), "area_m2": 'שטח (מ"ר)'},
             "processed": True}
+
+
+@router.get("/layer/{cube_id}/tiles/{z}/{x}/{y}.mvt")
+@limiter.limit("300/minute")
+async def nadlan_layer_tile(
+    request: Request,
+    cube_id: str = Path(..., max_length=40, pattern=r"^[a-z0-9_]+$"),
+    z: int = Path(..., ge=0, le=16),
+    x: int = Path(..., ge=0),
+    y: int = Path(..., ge=0),
+):
+    """One Mapbox Vector Tile of a crosswalk layer (today ``taba_plots``): source
+    layer ``f``, properties as text (kvuz_yeud, migrash, kvuz_trg, ...). Empty
+    (204) below zoom 12. Outlines under one pixel are dropped, the rest simplified;
+    a tile with more than 4000 keeps the largest and adds the point layer
+    ``_over`` with ``capped=1``. Same cache and concurrency bounds as
+    /api/tables/{t}/tiles."""
+    from app.api import geo_layers
+    from app.services import nadlan_layer_links as links
+    if x >= 2 ** z or y >= 2 ** z:
+        raise HTTPException(status_code=422, detail="tile out of range")
+    if cube_id not in links.TILE_PROPS:
+        raise HTTPException(status_code=404, detail="לשכבה הזו אין אריחים")
+    if z < links.TILE_MIN_ZOOM:
+        return Response(status_code=204, headers={**geo_layers.CACHE_HEADERS,
+                                                  "X-Min-Zoom": str(links.TILE_MIN_ZOOM)})
+    await _require_ready()
+    c = nadlan_layers.cube(cube_id)
+    gens = await links.current_generations()
+    ds = next((d for d in (c or {}).get("datasets") or [] if d in gens), None)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="לשכבה הזו אין טבלת קישורים")
+    st = gens[ds]
+    key = f"nadlan/{cube_id}/{st.get('generation')}/{z}/{x}/{y}"
+    body = geo_layers._tiles.get(key)
+    if body is None:
+        try:
+            await asyncio.wait_for(geo_layers._slots.acquire(), geo_layers.WAIT_S)
+        except asyncio.TimeoutError:
+            raise HTTPException(status_code=503, headers={"Retry-After": "10"},
+                                detail="busy, try again shortly")
+        try:
+            body = geo_layers._tiles.get(key)
+            if body is None:
+                body = await links.tile_mvt(cube_id, ds, z, x, y, timeout_ms=geo_layers.TIMEOUT_MS)
+                if body is None:
+                    raise HTTPException(status_code=503, headers={"Retry-After": "3600"},
+                                        detail="הגאומטריה של השכבה עוד נבנית; נסו שוב בעוד שעה")
+                geo_layers._tiles.put(key, body)
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.warning("nadlan tile %s failed: %s", key, e)
+            raise HTTPException(status_code=503, headers={"Retry-After": "30"},
+                                detail="tile failed") from e
+        finally:
+            geo_layers._slots.release()
+    if not body:
+        return Response(status_code=204, headers=geo_layers.CACHE_HEADERS)
+    return Response(body, media_type="application/vnd.mapbox-vector-tile",
+                    headers=geo_layers.CACHE_HEADERS)
 
 
 @router.get("/point")

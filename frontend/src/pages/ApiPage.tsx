@@ -272,6 +272,12 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
         example: "/api/tables/govmap_228168_adf3b7b0_02438e4e/tiles/10/612/413.mvt",
       },
       {
+        path: "/api/nadlan/layer/{cube_id}/tiles/{z}/{x}/{y}.mvt",
+        description:
+          'אריחי MVT של שכבת רמ"י מטבלת הקישורים (כרגע taba_plots), לשימוש כ-vector source. שכבת המקור f, ערכים כטקסט: kvuz_yeud, kodyeud, targumyeud, kvuz_trg, migrash, tochnit, mig_id, kodishuv. מזום 12 ומעלה (מתחת — 204). מגרש קטן מפיקסל נושר והצורות מפושטות לפי הזום; אריח עם יותר מ-4,000 מגרשים שומר את הגדולים ומוסיף שכבה _over עם capped=1. נשמר במטמון 6 שעות.',
+        example: "/api/nadlan/layer/taba_plots/tiles/13/4887/3324.mvt",
+      },
+      {
         path: "/api/tables/sql",
         method: "POST",
         description:

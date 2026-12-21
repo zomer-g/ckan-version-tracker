@@ -64,6 +64,7 @@ MAP_PER_DAY = 50_000
 # address's 600/hour on them alone. Each keeps its own per-minute limit.
 _MAP_ROUTE = re.compile(
     r"^/api/(?:tables/(?:[^/]+/tiles/\d+/\d+/\d+\.mvt|[^/]+/geo-info|geo/layers|geo/licences)"
+    r"|nadlan/layer/[a-z0-9_]+/tiles/\d+/\d+/\d+\.mvt"
     r"|buildings/floors/\d+/\d+/\d+\.geojson"
     r"|deals/price-map/[a-z]+/\d+/\d+/\d+\.geojson)$")
 
