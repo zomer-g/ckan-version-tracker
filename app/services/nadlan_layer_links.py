@@ -764,3 +764,71 @@ async def features_in_bbox(dataset_id: str, box: tuple[float, float, float, floa
                       "geometry": json.loads(r["g"]) if r["g"] else None,
                       "properties": props})
     return {"features": feats, "with_geom": True, "more": more, "state": st}
+
+
+# ── vector tiles ────────────────────────────────────────────────────────────
+
+#: Tiles are served from this zoom up. A z11 tile over Gush Dan holds >100,000
+#: outlines; ordering them by size would read every one. Lower zooms need a
+#: stored area column and a partial index first.
+TILE_MIN_ZOOM = 12
+#: Most outlines one tile carries; the largest are kept, and a tile that hit the
+#: cap also carries the one-point layer ``_over`` with ``capped=1``.
+TILE_MAX_FEATURES = 4000
+TILE_PROP_CHARS = 120
+#: Attribute keys a tile carries, per cube. Only layers listed here have tiles.
+TILE_PROPS: dict[str, tuple[str, ...]] = {
+    "taba_plots": ("kvuz_yeud", "kodyeud", "targumyeud", "kvuz_trg", "migrash",
+                   "tochnit", "mig_id", "kodishuv"),
+}
+
+
+def tile_params(z: int) -> tuple[float, float]:
+    """(min outline area in deg², simplify tolerance in deg) for zoom ``z``.
+
+    An outline smaller than one pixel of a 256 px tile is invisible, so it is
+    dropped; the rest is simplified to a quarter of a 1024 px-tile pixel."""
+    tile_deg = 360.0 / (2 ** z)
+    return (tile_deg / 256) ** 2, tile_deg / 4096
+
+
+def tile_sql(props: tuple[str, ...]) -> str:
+    """One tile as MVT. $1 dataset, $2 generation, $3 z, $4 x, $5 y, $6 cap,
+    $7 min area (deg²), $8 simplify tolerance (deg). The ``&&`` probe uses the
+    GiST index in 4326; ST_AsMVTGeom then clips and snaps in 3857."""
+    x = _X()
+    cols = "".join(f", left(s.attrs->>'{p}', {TILE_PROP_CHARS}) AS {_qi(p)}" for p in props)
+    return (
+        f"WITH b AS (SELECT {x}.ST_TileEnvelope($3, $4, $5) AS e), "
+        f"cand AS (SELECT f.geom, f.attrs, {x}.ST_Area(f.geom) AS a "
+        f"FROM public.{_qi(FEATURES_TABLE)} f, b "
+        f"WHERE f.dataset_id = $1 AND f.generation = $2 "
+        f"AND f.geom OPERATOR({x}.&&) {x}.ST_Transform(b.e, {GEOM_SRID})), "
+        f"sel AS (SELECT * FROM cand WHERE a >= $7 ORDER BY a DESC LIMIT $6), "
+        f"n AS (SELECT count(*) AS c FROM sel), "
+        f"q AS (SELECT {x}.ST_AsMVTGeom({x}.ST_Transform({x}.ST_Simplify(s.geom, $8, true), 3857), "
+        f"b.e, 4096, 64, true) AS g{cols} FROM sel s, b), "
+        f"m AS (SELECT {x}.ST_AsMVTGeom({x}.ST_Centroid(b.e), b.e) AS g, 1 AS capped "
+        f"FROM b, n WHERE n.c >= $6) "
+        f"SELECT (SELECT coalesce({x}.ST_AsMVT(q.*, 'f', 4096, 'g'), ''::bytea) FROM q "
+        f"WHERE q.g IS NOT NULL) || "
+        f"(SELECT coalesce({x}.ST_AsMVT(m.*, '_over', 4096, 'g'), ''::bytea) FROM m)"
+    )
+
+
+async def tile_mvt(cube_id: str, dataset_id: str, z: int, x: int, y: int,
+                   *, timeout_ms: int = 8000) -> bytes | None:
+    """The tile as MVT bytes (empty when nothing falls in it); None when the
+    layer has no completed generation with outlines."""
+    props = TILE_PROPS[cube_id]
+    st = (await current_generations()).get(dataset_id)
+    if not st or not st.get("with_geom"):
+        return None
+    min_area, tol = tile_params(z)
+    pool = await append_store.get_readonly_pool()
+    async with pool.acquire() as conn:
+        async with conn.transaction(readonly=True):
+            await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+            body = await conn.fetchval(tile_sql(props), dataset_id, int(st["generation"]),
+                                       z, x, y, TILE_MAX_FEATURES, min_area, tol)
+    return bytes(body or b"")

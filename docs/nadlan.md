@@ -877,6 +877,7 @@ GET /api/nadlan/parcel/{g}/{h}/layer/{id}    one cube (?year= for crime)
 
 ```
 GET /api/nadlan/layer/{cube_id}/features?bbox=minLon,minLat,maxLon,maxLat&limit=2000&offset=0
+GET /api/nadlan/layer/{cube_id}/tiles/{z}/{x}/{y}.mvt   MVT, source layer f; taba_plots only, z>=12, <=4000 largest per tile
 ```
 
 A GeoJSON FeatureCollection in WGS84 (lon, lat) for the national layers too big
