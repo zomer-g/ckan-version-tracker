@@ -290,6 +290,15 @@ _STAT_POP_T = _t(nadlan_index.STAT_AREA_POP_SRC)
 _HOOD_NORM_SQL = r"btrim(regexp_replace(btrim({col}), '^שכונת\s+', ''))"
 
 
+# The settlement code as a parameter, typed. Left bare, asyncpg types $1 from
+# its first use, and in a statement that also compares it with a ::numeric
+# column (the statistical areas) $1 became numeric: then ``settlement_id = $1``
+# is integer = numeric, the index on settlement_id cannot answer it, and
+# govmap_deals was read whole — /api/deals/areas for one small village ran
+# past 25s and was asked again (190 full reads an hour, 2026-12-21).
+_CODE_ARG = "$1::int"
+
+
 def _pg() -> str:
     return nadlan_index.postgis_schema.qschema()
 
@@ -350,11 +359,11 @@ async def areas(settlement: str) -> dict:
         hood_src = (f"SELECT {_HOOD_NORM_SQL.format(col='a.neighbourhood')} AS hood, "
                     f"p.gush::text AS g, p.parcel::text AS h\n"
                     f"  FROM {_ADDR_T} a JOIN {_PARCEL_T} p ON p.parcel_key = a.parcel_key\n"
-                    f"  WHERE a.settlement_code = $1 AND nullif(btrim(a.neighbourhood), '') IS NOT NULL")
+                    f"  WHERE a.settlement_code = $1::int AND nullif(btrim(a.neighbourhood), '') IS NOT NULL")
         if govmap:
             hood_src = (f"SELECT btrim(neighborhood) AS hood, gush::text AS g, parcel::text AS h\n"
                         f"  FROM {_GOVMAP_DEALS_T}\n"
-                        f"  WHERE settlement_id = $1 AND nullif(btrim(neighborhood), '') IS NOT NULL\n"
+                        f"  WHERE settlement_id = $1::int AND nullif(btrim(neighborhood), '') IS NOT NULL\n"
                         f"    AND gush IS NOT NULL AND parcel IS NOT NULL\n"
                         f"UNION\n{hood_src}")
         pg = _pg()
@@ -372,7 +381,7 @@ async def areas(settlement: str) -> dict:
                          nullif(btrim(a."TAT_ROVA"), '')::numeric::int AS tat_rova,
                          btrim(a."YISHUV_STAT_2022") AS ys, a.geom
                   FROM {_STAT_T} a
-                  WHERE nullif(btrim(a."SEMEL_YISHUV"), '')::numeric = $1
+                  WHERE nullif(btrim(a."SEMEL_YISHUV"), '')::numeric = $1::int
                 ),
                 pa AS (
                   SELECT a.area, p.gush::text AS g, p.parcel::text AS h
@@ -415,7 +424,7 @@ async def areas(settlement: str) -> dict:
                 "main_function": r.get("main_function"), "neighbourhood": r.get("hood"),
             } for r in stats],
         }
-    return await _cached(f"areas:{settlement}", produce)
+    return await _cached(f"areas:{settlement}", produce, back_off=True)
 
 
 async def resolve_area(settlement: str, neighbourhood: str | None,
@@ -433,10 +442,10 @@ async def resolve_area(settlement: str, neighbourhood: str | None,
         parts, args = [], [code]
         if neighbourhood:
             args.append(neighbourhood.strip())
-            parts.append(_hood_pairs_sql("$1", f"${len(args)}", await _has_govmap_deals()))
+            parts.append(_hood_pairs_sql(_CODE_ARG, f"${len(args)}", await _has_govmap_deals()))
         if stat_area is not None:
             args.append(int(stat_area))
-            parts.append(_stat_area_pairs_sql("$1", f"${len(args)}"))
+            parts.append(_stat_area_pairs_sql(_CODE_ARG, f"${len(args)}"))
         body = "\nINTERSECT\n".join(f"({p})" for p in parts)
         rows = await _fetch(f"SELECT g, h FROM ({body}) x ORDER BY g, h "
                             f"LIMIT {MAX_AREA_PARCELS}", *args)
@@ -730,7 +739,7 @@ _RETRY_AFTER_S = 600.0
 _failed_at: dict[str, float] = {}
 
 
-class AggregateUnavailable(RuntimeError):
+class AggregateUnavailable(append_store.PublicReadBusy):
     """A whole-table aggregate failed a moment ago and is not retried yet."""
 
 
