@@ -7,6 +7,7 @@ usage logging is observability, never load-bearing.
 from __future__ import annotations
 
 import contextvars
+import json
 import logging
 import uuid
 
@@ -36,6 +37,27 @@ def server_from_path(path: str) -> str:
     return (head.rsplit("/", 1)[-1] or "over")[:40]
 
 
+# A tool call this slow is worth a line in the runtime log, beside the request
+# line that only says "POST /deals/mcp": which tool, with what, for how long.
+# The usage table holds the same in the app database, which the log tools and
+# the /data console cannot reach, so attributing database load to a connector
+# meant guessing (2026-12-21: 2,113 deals calls in three hours, tools unknown).
+SLOW_TOOL_MS = 2000
+
+
+def _log_if_slow(tool_name: str, params: dict | None, latency_ms: int, status: str) -> None:
+    if latency_ms < SLOW_TOOL_MS:
+        return
+    try:
+        shown = json.dumps(params or {}, ensure_ascii=False, default=str)
+    except Exception:  # noqa: BLE001
+        shown = "?"
+    if len(shown) > 300:
+        shown = shown[:300] + "…"
+    logger.info("mcp slow tool: server=%s tool=%s ms=%d status=%s params=%s",
+                current_server.get() or "?", tool_name, latency_ms, status, shown)
+
+
 async def log_usage(
     *,
     api_user_id: uuid.UUID,
@@ -49,6 +71,7 @@ async def log_usage(
     status: str,
     error_message: str | None,
 ) -> None:
+    _log_if_slow(tool_name, request_params, latency_ms, status)
     try:
         async with async_session() as s:
             s.add(McpUsageEvent(

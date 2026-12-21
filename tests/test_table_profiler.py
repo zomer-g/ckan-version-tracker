@@ -247,3 +247,66 @@ def test_worker_push_version_refreshes_the_profile():
     import inspect
     from app.api import worker
     assert "table_profiler.kick_profile_after_poll" in inspect.getsource(worker)
+
+
+# ── a profile is signed with the number the next check uses ───────────────────
+def test_signature_rows_prefer_what_the_sweep_checked_with():
+    import asyncio
+    assert asyncio.run(p._signature_rows("public", "t", 1_305_619, 1_305_358)) == 1_305_358
+    assert asyncio.run(p._signature_rows("public", "t", 500)) == 500
+
+
+def test_signature_rows_without_an_estimate_ask_the_planner(monkeypatch):
+    import asyncio
+
+    async def est(table, *, schema="public"):
+        return -1 if table == "fresh" else 42
+
+    monkeypatch.setattr(p.append_store, "table_count_estimate", est)
+    assert asyncio.run(p._signature_rows("public", "t", None)) == 42
+    assert asyncio.run(p._signature_rows("public", "fresh", None)) == 0  # catalog clamps -1 too
+
+
+def test_a_profiled_table_is_not_planned_again(monkeypatch):
+    """The sweep re-profiled the same 100 tables every 30 minutes: the profile
+    was signed with the exact count (1,305,619), the check with the estimate
+    (1,305,358), and the two never met."""
+    import asyncio
+    stored = {}
+    cols = _cols("name", "city")
+
+    async def sample(schema, table, names, est):
+        return {c: ["x"] for c in names}
+
+    async def aggregate(schema, table, names, classes, *, est_rows=None, date_ranges=True):
+        return {"total": 1_305_619, "approx": False, "columns": {c: {"non_null": 1} for c in names}}
+
+    async def top(schema, table, c, est):
+        return []
+
+    async def ndist(schema, table):
+        return {}
+
+    async def upsert(rec):
+        stored[(rec["schema_name"], rec["table_name"])] = rec
+
+    monkeypatch.setattr(p, "_sample_column_values", sample)
+    monkeypatch.setattr(p, "_aggregate", aggregate)
+    monkeypatch.setattr(p, "_top_values", top)
+    monkeypatch.setattr(p, "_pg_stats_distinct", ndist)
+    monkeypatch.setattr(p, "upsert_profile", upsert)
+    rec = {**_rec("append_big", est_rows=1_305_358), "columns": cols}
+    asyncio.run(p.profile_table("public", "append_big", columns=cols, est_rows=rec["est_rows"],
+                                locality_names=set(), geo_refs={},
+                                signature_rows=int(rec["est_rows"] or 0)))
+    prof = stored[("public", "append_big")]
+    assert prof["row_count"] == 1_305_619                       # the count shown stays exact
+    existing = {("public", "append_big"): {"signature": prof["signature"],
+                                           "columns": set(prof["sql_profile"]["columns"])}}
+    assert p.plan_sweep([rec], existing, 10) == []
+
+
+def test_the_sweep_and_the_backfill_pass_the_number_they_checked_with():
+    import inspect
+    src = inspect.getsource(p)
+    assert src.count('signature_rows=int(rec.get("est_rows") or 0)') == 2

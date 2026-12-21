@@ -726,11 +726,38 @@ async def _pg_stats_distinct(schema: str, table: str) -> dict[str, float]:
     return {r["attname"]: float(r["n_distinct"]) for r in rows}
 
 
+async def _signature_rows(schema: str, table: str, est_rows: int | None,
+                          signature_rows: int | None = None) -> int:
+    """The row count a profile's signature is built from.
+
+    It must be the SAME number the next check is made with, and every check
+    (plan_sweep, _run_over_records) builds its signature from the catalog's
+    ``est_rows``: the planner estimate (``pg_class.reltuples``, clamped at 0)
+    or the source's own metadata. The profile used to be signed with the exact
+    count the aggregate had just scanned instead, and an exact count is almost
+    never equal to an estimate (1,305,619 against 1,305,358). So no profile
+    ever matched: every 30-minute sweep found the same 100 tables "changed" and
+    profiled them again, whole-table aggregates and all, every time.
+
+    The sweep passes the very number it checked with as ``signature_rows``. A
+    caller that passes no estimate at all (the per-push hook, the admin button)
+    gets the planner's, which is what the catalog will hold for that table."""
+    if signature_rows is not None:
+        return int(signature_rows)
+    if est_rows is not None:
+        return int(est_rows)
+    try:
+        return max(0, await append_store.table_count_estimate(table, schema=schema))
+    except Exception:  # noqa: BLE001 — a signature is never worth failing a profile for
+        return 0
+
+
 async def profile_table(schema: str, table: str, *, columns: list[dict] | None = None,
                         est_rows: int | None = None,
                         locality_names: set[str] | None = None,
                         title: str | None = None, kind: str | None = None,
-                        geo_refs: dict | None = None) -> dict:
+                        geo_refs: dict | None = None,
+                        signature_rows: int | None = None) -> dict:
     """Compute the full deterministic SQL profile for one table and persist it.
 
     ``geo_refs`` (settlement/authority codes and authority names) is loaded and
@@ -751,9 +778,11 @@ async def profile_table(schema: str, table: str, *, columns: list[dict] | None =
                  and c.get("type") != "geometry" and str(c["name"]).lower() not in _BULK]
     geom_cols = [c["name"] for c in columns
                  if c.get("type") == "geometry" and is_encodable(c.get("name"))]
+    sig_rows = await _signature_rows(schema, table, est_rows, signature_rows)
     if not col_names:
         rec = {"schema_name": schema, "table_name": table, "title": title, "kind": kind,
-               "row_count": 0, "column_count": len(columns), "signature": table_signature(0, columns),
+               "row_count": 0, "column_count": len(columns),
+               "signature": table_signature(sig_rows, columns),
                "sql_profile": {"columns": {}, "geometry_columns": geom_cols, "note": "no scalar columns"},
                "date_parse_specs": {}, "status": "sql_done"}
         await upsert_profile(rec)
@@ -850,7 +879,7 @@ async def profile_table(schema: str, table: str, *, columns: list[dict] | None =
     rec = {
         "schema_name": schema, "table_name": table, "title": title, "kind": kind,
         "row_count": total, "column_count": len(col_names),
-        "signature": table_signature(total, columns),
+        "signature": table_signature(sig_rows, columns),
         "sql_profile": sql_profile, "date_parse_specs": date_specs, "status": "sql_done",
     }
     await upsert_profile(rec)
@@ -1110,7 +1139,8 @@ async def _run_over_records(db, records: list[dict], *, enrich: bool, force: boo
                     continue
             await profile_table(
                 schema, table, columns=rec.get("columns"), est_rows=rec.get("est_rows"),
-                locality_names=localities, title=rec.get("title"), kind=rec.get("kind"))
+                locality_names=localities, title=rec.get("title"), kind=rec.get("kind"),
+                signature_rows=int(rec.get("est_rows") or 0))
             done.append(f"{schema}.{table}")
             if enrich and llm_available():
                 sample = await append_store.sample_rows(table, schema=schema, limit=5)
@@ -1260,7 +1290,8 @@ async def sweep(db, *, limit: int = 100) -> dict:
         schema, table = rec.get("schema", "public"), rec["table"]
         try:
             await profile_table(schema, table, columns=rec.get("columns"), est_rows=rec.get("est_rows"),
-                                locality_names=localities, title=rec.get("title"), kind=rec.get("kind"))
+                                locality_names=localities, title=rec.get("title"), kind=rec.get("kind"),
+                                signature_rows=int(rec.get("est_rows") or 0))
             profiled += 1
             if enrich and can_enrich:
                 sample = await append_store.sample_rows(table, schema=schema, limit=5)

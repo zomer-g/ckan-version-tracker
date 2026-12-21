@@ -585,7 +585,9 @@ async def series(filters: dict) -> list[dict]:
             for k in [k for k in _cache if k.startswith("series:")]:
                 _cache.pop(k, None)
                 _locks.pop(k, None)
-        return await _cached(key, lambda: _series(filters, _AGGREGATE_TIMEOUT_MS))
+                _marks.pop(k, None)
+        return await _cached(key, lambda: _series(filters, _AGGREGATE_TIMEOUT_MS),
+                             until_changed=True)
     return await _series(filters, _TIMEOUT_MS)
 
 
@@ -683,6 +685,7 @@ async def compare_settlements(year_from: int, year_to: int, *, nature: str | Non
         for k in [k for k in _cache if k.startswith("compare:")]:
             _cache.pop(k, None)
             _locks.pop(k, None)
+            _marks.pop(k, None)
     rows = await _cached(key, lambda: _fetch(f"""
         WITH f AS (
           SELECT btrim(settlement) AS settlement,
@@ -714,7 +717,7 @@ async def compare_settlements(year_from: int, year_to: int, *, nature: str | Non
         WHERE deals_from >= {floor} AND deals_to >= {floor}
         ORDER BY {order_sql}
         LIMIT {cap}
-    """, *args, timeout_ms=_AGGREGATE_TIMEOUT_MS))
+    """, *args, timeout_ms=_AGGREGATE_TIMEOUT_MS), until_changed=True)
     return [dict(r) | {"ppsqm_from": _int(r["ppsqm_from"]), "ppsqm_to": _int(r["ppsqm_to"]),
                        "ppsqm_change_pct": _num(r["ppsqm_change_pct"]),
                        "change_pct": _num(r["change_pct"]),
@@ -743,13 +746,55 @@ class AggregateUnavailable(append_store.PublicReadBusy):
     """A whole-table aggregate failed a moment ago and is not retried yet."""
 
 
+# ── recompute only when the register changed ──────────────────────────────────
+# The whole-table aggregates above used to be recomputed every hour whether or
+# not a single row had arrived, and each recompute is several full reads of the
+# register (stats() alone is four). Measured 2026-12-21: the register was the
+# biggest disk reader of the database, 26.6 GB an hour, while the scraper had
+# added nothing. Postgres already counts every row written to a table, in a
+# catalog row that costs one lookup to read; when that count has not moved
+# since a value was computed, the value is still right, and an expired entry
+# is renewed instead of recomputed. A crash resets the counters, which only
+# costs one recompute.
+_MARK_TTL_S = 60.0
+_mark: list = [0.0, None]       # [read at, mark]
+_marks: dict[str, tuple] = {}   # cache key → the mark its value was computed under
+
+
+async def _data_mark() -> tuple | None:
+    """What the register's contents are, as cheaply as Postgres can say it:
+    the table, plus its insert/update/delete counters. None when unreadable,
+    which simply means "recompute as before"."""
+    now = time.monotonic()
+    if _mark[1] is not None and now - _mark[0] < _MARK_TTL_S:
+        return _mark[1]
+    try:
+        src = await _src()
+        rows = await _fetch(
+            "SELECT n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_user_tables "
+            "WHERE schemaname = $1 AND relname = $2", src[0], src[1])
+        r = rows[0]
+        mark = (src, int(r["n_tup_ins"] or 0), int(r["n_tup_upd"] or 0),
+                int(r["n_tup_del"] or 0))
+    except Exception:  # noqa: BLE001 — no mark is never worse than the old behaviour
+        logger.info("deals: change counters unreadable, recomputing", exc_info=True)
+        return None
+    _mark[0], _mark[1] = now, mark
+    return mark
+
+
 def invalidate_cache() -> None:
     _cache.clear()
     _failed_at.clear()
+    _marks.clear()
+    _mark[0], _mark[1] = 0.0, None
     _ready_at[0] = 0.0
 
 
-async def _cached(key: str, producer, *, back_off: bool = False):
+async def _cached(key: str, producer, *, back_off: bool = False,
+                  until_changed: bool = False):
+    """``until_changed``: the producer reads only the register, so an expired
+    value whose register has not changed since is renewed, not recomputed."""
     hit = _cache.get(key)
     if hit and time.monotonic() - hit[0] < _TTL_SECONDS:
         return hit[1]
@@ -757,6 +802,11 @@ async def _cached(key: str, producer, *, back_off: bool = False):
     async with lock:
         hit = _cache.get(key)
         if hit and time.monotonic() - hit[0] < _TTL_SECONDS:
+            return hit[1]
+        mark = await _data_mark() if until_changed else None
+        if hit and mark is not None and _marks.get(key) == mark:
+            _cache[key] = (time.monotonic(), hit[1])
+            _failed_at.pop(key, None)
             return hit[1]
         if back_off:
             failed = _failed_at.get(key)
@@ -777,6 +827,12 @@ async def _cached(key: str, producer, *, back_off: bool = False):
             raise
         _failed_at.pop(key, None)
         _cache[key] = (time.monotonic(), value)
+        # The mark read BEFORE the producer ran: rows that land while it runs
+        # move the counters past it, so the next expiry recomputes.
+        if mark is not None:
+            _marks[key] = mark
+        else:
+            _marks.pop(key, None)
         return value
 
 
@@ -813,7 +869,7 @@ async def stats() -> dict:
         s["table"] = f"{src[0]}.{src[1]}"
         return s
 
-    return await _cached("stats", produce, back_off=True)
+    return await _cached("stats", produce, back_off=True, until_changed=True)
 
 
 # A field the register left empty: blank, or a zero it prints for "none".
@@ -853,7 +909,7 @@ async def settlements() -> list[dict]:
                  "resolved_name": r.get("resolved_name"),
                  "authority": r.get("authority")} for r in rows]
 
-    return await _cached("settlements", produce, back_off=True)
+    return await _cached("settlements", produce, back_off=True, until_changed=True)
 
 
 async def natures() -> list[dict]:
@@ -878,7 +934,7 @@ async def natures() -> list[dict]:
         return [dict(r) | {"pct_no_area": _int(r.get("pct_no_area")),
                            "pct_no_rooms": _int(r.get("pct_no_rooms"))} for r in rows]
 
-    return await _cached("natures", produce, back_off=True)
+    return await _cached("natures", produce, back_off=True, until_changed=True)
 
 
 _READY_TTL_S = 60.0
