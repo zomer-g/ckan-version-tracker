@@ -31,7 +31,7 @@ def test_filter_and_tolerance_shrink_with_zoom():
     a12, t12 = links.tile_params(12)
     a14, t14 = links.tile_params(14)
     assert a14 < a12 and t14 < t12
-    assert links.TILE_MIN_ZOOM == 12 and links.TILE_MAX_FEATURES <= 5000
+    assert links.TILE_MIN_ZOOM == 12 and links.TILE_MAX_FEATURES <= 3000
 
 
 def test_tile_route_counts_against_the_map_budget():

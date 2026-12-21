@@ -774,7 +774,7 @@ async def features_in_bbox(dataset_id: str, box: tuple[float, float, float, floa
 TILE_MIN_ZOOM = 12
 #: Most outlines one tile carries; the largest are kept, and a tile that hit the
 #: cap also carries the one-point layer ``_over`` with ``capped=1``.
-TILE_MAX_FEATURES = 4000
+TILE_MAX_FEATURES = 2500
 TILE_PROP_CHARS = 120
 #: Attribute keys a tile carries, per cube. Only layers listed here have tiles.
 TILE_PROPS: dict[str, tuple[str, ...]] = {
@@ -784,23 +784,27 @@ TILE_PROPS: dict[str, tuple[str, ...]] = {
 
 
 def tile_params(z: int) -> tuple[float, float]:
-    """(min outline area in deg², simplify tolerance in deg) for zoom ``z``.
+    """(min outline size in deg², simplify tolerance in deg) for zoom ``z``.
 
-    An outline smaller than one pixel of a 256 px tile is invisible, so it is
-    dropped; the rest is simplified to a quarter of a 1024 px-tile pixel."""
+    An outline whose box is under 2 px of a 256 px tile on each side is dropped
+    (at z12 that is ~75 m, at z16 ~5 m); the rest is simplified to 1 px of a
+    1024 px tile. Measured on 2026-12-21: with the first values (1 px, 1/4096)
+    a Tel Aviv z13 tile took 6-10 s, almost all of it in projecting and
+    encoding thousands of outlines nobody could tell apart at that zoom."""
     tile_deg = 360.0 / (2 ** z)
-    return (tile_deg / 256) ** 2, tile_deg / 4096
+    return (tile_deg / 128) ** 2, tile_deg / 1024
 
 
 def tile_sql(props: tuple[str, ...]) -> str:
     """One tile as MVT. $1 dataset, $2 generation, $3 z, $4 x, $5 y, $6 cap,
-    $7 min area (deg²), $8 simplify tolerance (deg). The ``&&`` probe uses the
+    $7 min box area (deg²), $8 simplify tolerance (deg). The ``&&`` probe uses the
     GiST index in 4326; ST_AsMVTGeom then clips and snaps in 3857."""
     x = _X()
     cols = "".join(f", left(s.attrs->>'{p}', {TILE_PROP_CHARS}) AS {_qi(p)}" for p in props)
     return (
         f"WITH b AS (SELECT {x}.ST_TileEnvelope($3, $4, $5) AS e), "
-        f"cand AS (SELECT f.geom, f.attrs, {x}.ST_Area(f.geom) AS a "
+        f"cand AS (SELECT f.geom, f.attrs, "
+        f"({x}.ST_XMax(f.geom) - {x}.ST_XMin(f.geom)) * ({x}.ST_YMax(f.geom) - {x}.ST_YMin(f.geom)) AS a "
         f"FROM public.{_qi(FEATURES_TABLE)} f, b "
         f"WHERE f.dataset_id = $1 AND f.generation = $2 "
         f"AND f.geom OPERATOR({x}.&&) {x}.ST_Transform(b.e, {GEOM_SRID})), "
@@ -820,6 +824,7 @@ async def tile_mvt(cube_id: str, dataset_id: str, z: int, x: int, y: int,
                    *, timeout_ms: int = 8000) -> bytes | None:
     """The tile as MVT bytes (empty when nothing falls in it); None when the
     layer has no completed generation with outlines."""
+    t0 = time.monotonic()
     props = TILE_PROPS[cube_id]
     st = (await current_generations()).get(dataset_id)
     if not st or not st.get("with_geom"):
@@ -831,4 +836,7 @@ async def tile_mvt(cube_id: str, dataset_id: str, z: int, x: int, y: int,
             await conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
             body = await conn.fetchval(tile_sql(props), dataset_id, int(st["generation"]),
                                        z, x, y, TILE_MAX_FEATURES, min_area, tol)
+    ms = (time.monotonic() - t0) * 1000
+    if ms > 2000:
+        logger.info("nadlan tile %s z%d/%d/%d took %.0f ms", cube_id, z, x, y, ms)
     return bytes(body or b"")
