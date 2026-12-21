@@ -135,3 +135,75 @@ def test_a_table_without_geom_keeps_the_lonlat_query():
     sql, _ = _points_sql(False)
     assert "ST_MakeEnvelope" not in sql
     assert "lon BETWEEN $1 AND $2" in sql
+
+
+# ── the settlement + date index (deep pages of one settlement) ────────────────
+def test_the_settlement_date_index_is_in_the_order_of_the_date_sort():
+    from app.api.deals_govmap import SORTS
+    cols = g.SETTLEMENT_DATE_COLS.split(", ")
+    assert cols[0] == "settlement"
+    assert ", ".join(cols[1:]) == SORTS["date_desc"]
+
+
+def _fake_pool(executed, exists=True):
+    class Conn:
+        async def fetchval(self, sql, *a):
+            return not exists  # to_regclass(...) IS NULL
+
+        async def execute(self, sql, *a, **kw):
+            executed.append(sql)
+
+    class Acquire:
+        async def __aenter__(self):
+            return Conn()
+
+        async def __aexit__(self, *a):
+            return False
+
+    class Pool:
+        def acquire(self):
+            return Acquire()
+
+    async def get_pool():
+        return Pool()
+    return get_pool
+
+
+def test_late_indexes_build_settlement_date_then_drop_the_name_index(monkeypatch):
+    import asyncio
+    executed = []
+    monkeypatch.setattr(g.append_store, "get_pool", _fake_pool(executed))
+    asyncio.run(g._ensure_late_indexes())
+    create = next(i for i, s in enumerate(executed) if "govmap_deals_settlement_date" in s)
+    drop = next(i for i, s in enumerate(executed) if s.startswith("DROP INDEX"))
+    assert g.SETTLEMENT_DATE_COLS in executed[create]
+    assert executed[drop].endswith("public.govmap_deals_settlement")
+    assert create < drop
+
+
+def test_the_name_index_is_kept_when_the_new_one_fails(monkeypatch):
+    import asyncio
+    executed = []
+    get_pool = _fake_pool(executed)
+
+    async def failing_pool():
+        pool = await get_pool()
+        conn_cls = type(await pool.acquire().__aenter__())
+        orig = conn_cls.execute
+
+        async def execute(self, sql, *a, **kw):
+            if "settlement_date" in sql:
+                raise TimeoutError("canceling statement")
+            return await orig(self, sql, *a, **kw)
+        conn_cls.execute = execute
+        return pool
+    monkeypatch.setattr(g.append_store, "get_pool", failing_pool)
+    asyncio.run(g._ensure_late_indexes())
+    assert not any(s.startswith("DROP INDEX") for s in executed)
+
+
+def test_a_new_load_builds_the_settlement_date_index():
+    import inspect
+    src = inspect.getsource(g.load)
+    assert '("settlement_date", SETTLEMENT_DATE_COLS)' in src
+    assert '("settlement", "settlement")' not in src

@@ -54,6 +54,9 @@ TABLE = "govmap_deals"
 STAGING = "govmap_deals_stg"
 RAW = "govmap_deals_raw"
 STATE_TABLE = "govmap_deals_state"
+# The order of the date_desc sort in app/api/deals_govmap.py, behind the
+# settlement it filters on: one settlement's deals, newest first, by index.
+SETTLEMENT_DATE_COLS = "settlement, deal_date DESC NULLS LAST, objectid"
 BATCH = 20_000
 
 # (column, postgres type, parquet field, converter name)
@@ -257,7 +260,7 @@ async def load(parquet_value: str, version_number: int) -> dict:
                 raise RuntimeError(f"loaded {rows} of {pf.metadata.num_rows} rows")
 
             for name, expr in (
-                ("objectid", "objectid"), ("settlement", "settlement"),
+                ("objectid", "objectid"), ("settlement_date", SETTLEMENT_DATE_COLS),
                 ("gush_parcel", "gush, parcel"), ("deal_date", "deal_date"),
                 ("polygon", "polygon_id"), ("street", "settlement, street"),
                 ("settlement_id", "settlement_id"),
@@ -272,7 +275,7 @@ async def load(parquet_value: str, version_number: int) -> dict:
             async with conn.transaction():
                 await conn.execute(f"DROP TABLE IF EXISTS public.{TABLE}")
                 await conn.execute(f"ALTER TABLE public.{STAGING} RENAME TO {TABLE}")
-                for name in ("objectid", "settlement", "gush_parcel", "deal_date",
+                for name in ("objectid", "settlement_date", "gush_parcel", "deal_date",
                              "polygon", "street", "settlement_id", "geom", "lonlat"):
                     await conn.execute(f"ALTER INDEX IF EXISTS public.{STAGING}_{name} "
                                        f"RENAME TO {TABLE}_{name}")
@@ -326,7 +329,15 @@ async def _ensure_late_indexes() -> None:
     ``settlement_id``: the neighbourhood pickers and filters of /projects/deals
     (deals_query.areas, _hood_pairs_sql) ask by the CBS code, and the only
     settlement index was on the name, so each read all 707 MB of the table
-    (724 full scans in nine hours, 2026-12-20)."""
+    (724 full scans in nine hours, 2026-12-20).
+
+    ``settlement_date``: /api/deals/govmap/search pages one settlement by date.
+    With an index on the name alone, a page deep into a big city (חיפה, offset
+    10,400) was a parallel read of the whole table and a sort, measured
+    2026-12-20 while a client paged through חיפה to offset 40,000. Ordered like
+    the date_desc sort, the index walks to the page through that settlement's
+    rows only. It leads with the name, so it also answers what the name index
+    did, and that one is dropped once it is built."""
     try:
         pool = await append_store.get_pool()
         async with pool.acquire() as conn:
@@ -335,8 +346,12 @@ async def _ensure_late_indexes() -> None:
             await conn.execute(
                 f"CREATE INDEX IF NOT EXISTS {TABLE}_settlement_id "
                 f"ON public.{TABLE} (settlement_id)", timeout=600)
+            await conn.execute(
+                f"CREATE INDEX IF NOT EXISTS {TABLE}_settlement_date "
+                f"ON public.{TABLE} ({SETTLEMENT_DATE_COLS})", timeout=600)
+            await conn.execute(f"DROP INDEX IF EXISTS public.{TABLE}_settlement", timeout=60)
     except Exception:  # noqa: BLE001 — an index, not the load
-        logger.warning("govmap deals: settlement_id index failed", exc_info=True)
+        logger.warning("govmap deals: late index failed", exc_info=True)
 
 
 _task: asyncio.Task | None = None

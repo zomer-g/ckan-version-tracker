@@ -719,14 +719,28 @@ async def compare_settlements(year_from: int, year_to: int, *, nature: str | Non
 _TTL_SECONDS = 3600.0
 _cache: dict[str, tuple[float, object]] = {}
 _locks: dict[str, asyncio.Lock] = {}
+# A whole-table aggregate that failed is not tried again for this long.
+# Nothing was cached when one ran past its timeout, so the next request ran
+# it again: every /api/deals/search with a settlement asks for settlements()
+# (for its notes), and a crawler sweeping neighbourhoods every few seconds
+# turned two timeouts into a full read of the register, again and again
+# (13 an hour, 2026-12-20). Within the window the last good value is served,
+# however old, or the call fails at once without touching the table.
+_RETRY_AFTER_S = 600.0
+_failed_at: dict[str, float] = {}
+
+
+class AggregateUnavailable(RuntimeError):
+    """A whole-table aggregate failed a moment ago and is not retried yet."""
 
 
 def invalidate_cache() -> None:
     _cache.clear()
+    _failed_at.clear()
     _ready_at[0] = 0.0
 
 
-async def _cached(key: str, producer):
+async def _cached(key: str, producer, *, back_off: bool = False):
     hit = _cache.get(key)
     if hit and time.monotonic() - hit[0] < _TTL_SECONDS:
         return hit[1]
@@ -735,7 +749,24 @@ async def _cached(key: str, producer):
         hit = _cache.get(key)
         if hit and time.monotonic() - hit[0] < _TTL_SECONDS:
             return hit[1]
-        value = await producer()
+        if back_off:
+            failed = _failed_at.get(key)
+            if failed is not None and time.monotonic() - failed < _RETRY_AFTER_S:
+                if hit:
+                    return hit[1]
+                raise AggregateUnavailable(key)
+        try:
+            value = await producer()
+        except Exception:
+            if not back_off:
+                raise
+            _failed_at[key] = time.monotonic()
+            if hit:
+                logger.warning("deals %s: refresh failed, serving the previous value", key,
+                               exc_info=True)
+                return hit[1]
+            raise
+        _failed_at.pop(key, None)
         _cache[key] = (time.monotonic(), value)
         return value
 
@@ -773,7 +804,7 @@ async def stats() -> dict:
         s["table"] = f"{src[0]}.{src[1]}"
         return s
 
-    return await _cached("stats", produce)
+    return await _cached("stats", produce, back_off=True)
 
 
 # A field the register left empty: blank, or a zero it prints for "none".
@@ -813,7 +844,7 @@ async def settlements() -> list[dict]:
                  "resolved_name": r.get("resolved_name"),
                  "authority": r.get("authority")} for r in rows]
 
-    return await _cached("settlements", produce)
+    return await _cached("settlements", produce, back_off=True)
 
 
 async def natures() -> list[dict]:
@@ -838,7 +869,7 @@ async def natures() -> list[dict]:
         return [dict(r) | {"pct_no_area": _int(r.get("pct_no_area")),
                            "pct_no_rooms": _int(r.get("pct_no_rooms"))} for r in rows]
 
-    return await _cached("natures", produce)
+    return await _cached("natures", produce, back_off=True)
 
 
 _READY_TTL_S = 60.0
