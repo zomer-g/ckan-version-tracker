@@ -140,6 +140,8 @@ async def for_filters(f: dict) -> list[str]:
             note = nature_note(entry) if entry else None
             if note:
                 notes.append(note)
+    except deals_query.AggregateUnavailable:
+        pass  # failed a moment ago and already logged once; not retried yet
     except Exception:  # noqa: BLE001
         logger.warning("deals notes failed for %s", f, exc_info=True)
     return notes
