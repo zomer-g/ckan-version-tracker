@@ -97,16 +97,82 @@ def _split(url: str | None):
     return parts
 
 
-def _sorted_query(query: str | None) -> str:
+# Params that page or format a listing without changing WHICH listing it is.
+# Ignored by the "close" comparison below on every host, and dropped from the
+# identity itself on gov.il (see _is_govil). They are NOT dropped from the
+# identity elsewhere: on an arbitrary site we cannot know that ``page=`` is
+# pagination rather than the name of the page.
+_VIEW_PARAMS = {
+    "limit", "skip", "offset", "page", "pagesize", "page_size", "per_page",
+    "sort", "order", "orderby", "view", "culture", "lang", "blockcollector",
+}
+
+
+def _is_govil(host: str) -> bool:
+    """gov.il itself (www.gov.il), not every *.gov.il agency site."""
+    return host == "gov.il"
+
+
+def _sorted_query(query: str | None, *, govil: bool = False) -> str:
     """``a=1&b=2`` — the query with tracking params dropped and keys sorted, so
-    the order a link happened to be written in is not part of the identity."""
+    the order a link happened to be written in is not part of the identity.
+
+    On gov.il the collector pages read their params case-insensitively
+    (``OfficeId`` and ``officeId`` are one filter, and stored datasets carry
+    both spellings), their values are GUIDs, and ``limit``/``skip`` only page
+    the listing. So there keys and values are lower-cased and the view params
+    dropped — ``?limit=10&OfficeId=X&skip=0`` and ``?officeId=x`` are the same
+    collector, which before this were a "path" match and so offered a
+    duplicate request."""
     pairs = [
         (k, v)
         for k, v in parse_qsl(query or "", keep_blank_values=True)
         if k.lower() not in _NOISE_PARAMS and not k.lower().startswith("utm_")
     ]
+    if govil:
+        pairs = [
+            (k.lower(), v.lower()) for k, v in pairs
+            if k.lower() not in _VIEW_PARAMS and v != ""
+        ]
     pairs.sort()
     return "&".join(f"{k}={v}" for k, v in pairs)
+
+
+def _filter_params(query: str | None) -> dict[str, str]:
+    """The params that say WHICH listing a URL is — lower-cased keys and
+    values, minus tracking params, view/pagination params and blank values."""
+    out: dict[str, str] = {}
+    for k, v in parse_qsl(query or "", keep_blank_values=True):
+        lk = k.lower()
+        if (lk in _NOISE_PARAMS or lk.startswith("utm_") or lk in _VIEW_PARAMS
+                or not v.strip()):
+            continue
+        out[lk] = v.strip().lower()
+    return out
+
+
+def queries_conflict(a: str | None, b: str | None) -> bool:
+    """True when two URLs of the same page filter on the same param with
+    DIFFERENT values — ``?officeId=A`` and ``?officeId=B``.
+
+    This is what keeps a "path" (close) match honest. gov.il serves every
+    ministry's publications from one path, ``/he/collectors/publications``, and
+    tells them apart only by ``officeId``/``UnitId``/``Type``/``TopicId``; a
+    path-only comparison therefore offered every tracked ministry as "already
+    tracked" for a ministry OVER does not track at all. Two URLs whose filters
+    disagree are different listings, so they are not even close.
+
+    A param present on only ONE side is not a conflict: ``?officeId=A`` (the
+    whole office) and ``?officeId=A&UnitId=U`` (one unit inside it) overlap, and
+    showing one as a "did you mean" for the other is useful. They are still
+    different identities, so the close match never blocks a request.
+    View/pagination params (``limit``, ``skip``…) and blank values never
+    conflict."""
+    pa, pb = _split(a), _split(b)
+    if pa is None or pb is None:
+        return False
+    fa, fb = _filter_params(pa.query), _filter_params(pb.query)
+    return any(fa[k] != fb[k] for k in fa.keys() & fb.keys())
 
 
 def route_fragment(fragment: str | None) -> str | None:
@@ -145,7 +211,7 @@ def canonical_url(url: str | None) -> str | None:
     if host.startswith("www."):
         host = host[4:]
     path = re.sub(r"/+$", "", unquote(parts.path or "")) or "/"
-    query = _sorted_query(parts.query)
+    query = _sorted_query(parts.query, govil=_is_govil(host))
     canonical = f"{host}{path}?{query}" if query else f"{host}{path}"
     route = route_fragment(parts.fragment)
     return f"{canonical}#{route}" if route else canonical
