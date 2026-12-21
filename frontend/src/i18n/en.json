@@ -193,6 +193,8 @@
     "resolving": "Looking this source up in the catalog…",
     "already_tracked_title": "Already tracked here",
     "already_tracked_hint": "{{count}} datasets are collected from this page — pick the one you want:",
+    "close_matches_title": "Close matches already tracked",
+    "close_matches_hint": "This exact URL is not tracked yet. {{count}} close datasets from the same page (e.g. the same ministry) are:",
     "open_versions": "Open versions page",
     "status_pending": "Requested — awaiting approval.",
     "copy_link": "Copy direct link",

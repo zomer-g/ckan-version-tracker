@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tracked_dataset import TrackedDataset
 from app.services import source_registry
-from app.services.url_identity import host_of, path_key, url_identity
+from app.services.url_identity import host_of, path_key, queries_conflict, url_identity
 
 logger = logging.getLogger(__name__)
 
@@ -194,6 +194,13 @@ async def find_datasets_for_url(
             target[0] == "url"
             and target_path is not None
             and path_key(row.source_url) == target_path
+            # Same page is not enough when the query FILTERS it: gov.il's
+            # /he/collectors/publications is every ministry's listing, told
+            # apart by officeId/UnitId. A stored dataset whose filter disagrees
+            # with the pasted URL's is a different listing, not a "did you
+            # mean" — showing it is how a ministry OVER doesn't track was
+            # answered with nine other ministries.
+            and not queries_conflict(url, row.source_url)
         ):
             loose.append((row, "path"))
 

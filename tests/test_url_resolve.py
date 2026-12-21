@@ -533,3 +533,120 @@ def test_bulk_committee_rows_are_not_resolution_targets():
         assert hits == []
 
     _run(go())
+
+
+# ── gov.il collectors: one path, many ministries ─────────────────────────
+#
+# Regression: a ministry unit OVER does not track was answered "already
+# tracked" with nine OTHER ministries, because /he/collectors/publications is
+# one path for all of them and the close ("path") match ignored the query.
+
+GOVIL_PASTED = ("https://www.gov.il/he/collectors/publications?officeId="
+                "7d5d01a1-c043-4c87-b8ef-5061999e797c&limit=10&UnitId="
+                "4cd8013a-eaea-4ff3-93b4-eac36beacd95&skip=0")
+# The three that were shown for it, as stored in production.
+GOVIL_PRIVACY = ("https://www.gov.il/he/collectors/publications?officeId="
+                 "4aadba43-3d71-4e7c-a4fe-5bf47b723d4e")
+GOVIL_HEALTH = ("https://www.gov.il/he/collectors/publications/?officeId="
+                "104cb0f4-d65a-4692-b590-94af928c19c0&TopicId="
+                "90827bf2-9b90-49f1-b64d-3600da3f49d3")
+GOVIL_WORKPLANS = ("https://www.gov.il/he/collectors/publications/?officeId="
+                   "019632ff-7e60-4dec-ad26-5a6fb810e34e&UnitId="
+                   "c0cd46e8-02b5-4e2f-a9df-83541a1448cd&TopicId="
+                   "03b79cd4-9483-4569-9482-597b2f617666")
+
+
+def _govil_rows(*urls):
+    return [{"ckan_name": f"govil-{i}", "title": f"gov.il {i}",
+             "source_type": "scraper", "source_url": u}
+            for i, u in enumerate(urls)]
+
+
+def test_another_ministry_on_the_same_collector_path_is_not_a_match():
+    async def go():
+        Session = await _seed(_govil_rows(GOVIL_PRIVACY, GOVIL_HEALTH, GOVIL_WORKPLANS))
+        async with Session() as db:
+            hits = await find_datasets_for_url(db, GOVIL_PASTED)
+        # Nothing: the pasted unit is not tracked, so the caller opens the
+        # ordinary request card for it.
+        assert hits == []
+
+    _run(go())
+
+
+def test_the_same_office_without_the_unit_is_close_not_identical():
+    """The whole office is tracked, the pasted URL is one unit of it: shown as
+    a "did you mean" (path), never as the dataset itself — so the strict
+    duplicate check still lets the unit be requested."""
+    office = ("https://www.gov.il/he/collectors/publications/?officeId="
+              "7D5D01A1-C043-4C87-B8EF-5061999E797C")
+    async def go():
+        Session = await _seed(_govil_rows(office, GOVIL_PRIVACY))
+        async with Session() as db:
+            loose = await find_datasets_for_url(db, GOVIL_PASTED)
+            strict = await find_datasets_for_url(db, GOVIL_PASTED, strict=True)
+        assert [h["source_url"] for h in loose] == [office]
+        assert loose[0]["match"] == "path"
+        assert strict == []
+
+    _run(go())
+
+
+def test_a_different_unit_of_the_same_office_is_not_close():
+    other_unit = GOVIL_PASTED.replace("4cd8013a-eaea-4ff3-93b4-eac36beacd95",
+                                      "11111111-2222-3333-4444-555555555555")
+    async def go():
+        Session = await _seed(_govil_rows(other_unit))
+        async with Session() as db:
+            assert await find_datasets_for_url(db, GOVIL_PASTED) == []
+
+    _run(go())
+
+
+def test_govil_paging_and_key_case_are_not_part_of_the_identity():
+    """``limit``/``skip`` only page the listing and gov.il reads its params
+    case-insensitively — the stored ``?limit=10&OfficeId=X&skip=0`` and a
+    pasted ``?officeId=x`` are one collector, an identity match."""
+    stored = ("https://www.gov.il/he/collectors/publications?limit=10&OfficeId="
+              "26857f24-4eaa-4032-a39d-5dc66d374ee3&skip=0")
+    pasted = ("https://www.gov.il/he/collectors/publications/?officeId="
+              "26857F24-4EAA-4032-A39D-5DC66D374EE3")
+    assert url_identity(stored) == url_identity(pasted)
+    assert url_identity(GOVIL_PASTED) != url_identity(GOVIL_PRIVACY)
+
+    async def go():
+        Session = await _seed(_govil_rows(stored))
+        async with Session() as db:
+            hits = await find_datasets_for_url(db, pasted, strict=True)
+        assert len(hits) == 1 and hits[0]["match"] == "identity"
+
+    _run(go())
+
+
+def test_a_bare_collector_page_still_lists_what_it_holds():
+    """No filter in the pasted URL → nothing to conflict with: a bare
+    collector link still offers every tracked ministry as a "did you mean",
+    as a bare jeden.co.il link offers both its corpora."""
+    async def go():
+        Session = await _seed(_govil_rows(GOVIL_PRIVACY, GOVIL_HEALTH, GOVIL_WORKPLANS))
+        async with Session() as db:
+            hits = await find_datasets_for_url(
+                db, "https://www.gov.il/he/collectors/publications")
+        assert len(hits) == 3 and all(h["match"] == "path" for h in hits)
+
+    _run(go())
+
+
+def test_a_filter_that_disagrees_hides_a_jeden_corpus_from_the_close_list():
+    """Only one jeden corpus tracked, the other one pasted: the tracked one is
+    not "close" — category= says they are different listings."""
+    async def go():
+        Session = await _seed([
+            {"ckan_name": "eden-tenders", "source_type": "scraper",
+             "source_url": "https://jeden.co.il/?category=tenders"},
+        ])
+        async with Session() as db:
+            assert await find_datasets_for_url(
+                db, "https://jeden.co.il/?category=decisions") == []
+
+    _run(go())

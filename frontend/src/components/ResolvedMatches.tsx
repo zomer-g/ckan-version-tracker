@@ -7,10 +7,15 @@ import SourceChip from "../components/SourceChip";
  * "This source is already tracked here" — the answer to a pasted source URL
  * that resolves to one or more existing datasets.
  *
- * Rendered only when the URL is AMBIGUOUS (several datasets are cut from the
- * same page, e.g. jeden.co.il's two corpora). A single unambiguous match never
- * reaches this component: the caller navigates straight to its versions page,
- * which is the whole point of the deep link.
+ * Rendered in two cases, and titled differently for each:
+ *  - several IDENTITY matches (the URL really is more than one dataset) —
+ *    "already tracked", pick one;
+ *  - PATH matches only — the URL itself is NOT tracked, these are close
+ *    datasets cut from the same page (same gov.il office, another unit of it).
+ *    Calling those "already tracked" told a reader their ministry was covered
+ *    when it was not; the request card for the pasted URL renders below.
+ * A single identity match never reaches this component: the caller navigates
+ * straight to its versions page, which is the whole point of the deep link.
  */
 export default function ResolvedMatches({
   matches,
@@ -21,6 +26,7 @@ export default function ResolvedMatches({
 }) {
   const { t } = useTranslation();
   if (matches.length === 0) return null;
+  const closeOnly = matches.every((m) => m.match === "path");
 
   return (
     <section aria-labelledby="resolved-heading" className="mb-2">
@@ -28,10 +34,11 @@ export default function ResolvedMatches({
         id="resolved-heading"
         style={{ fontSize: "1.25rem", fontWeight: 700, marginBottom: "0.5rem" }}
       >
-        {t("lookup.already_tracked_title")}
+        {t(closeOnly ? "lookup.close_matches_title" : "lookup.already_tracked_title")}
       </h2>
       <p className="text-sm text-muted mb-1">
-        {t("lookup.already_tracked_hint", { count: matches.length })}
+        {t(closeOnly ? "lookup.close_matches_hint" : "lookup.already_tracked_hint",
+          { count: matches.length })}
         {sourceUrl && (
           <>
             {" "}
