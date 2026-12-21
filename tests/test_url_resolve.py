@@ -650,3 +650,37 @@ def test_a_filter_that_disagrees_hides_a_jeden_corpus_from_the_close_list():
                 db, "https://jeden.co.il/?category=decisions") == []
 
     _run(go())
+
+
+# ── rejected datasets ────────────────────────────────────────────────────
+# Regression: "תוכניות העבודה הממשלתיות", a request an admin had turned down,
+# was offered as a close match for another ministry's publications page. A
+# rejected row is tracked by nothing, so the public lookup must not show it —
+# but the duplicate checks (strict) still see it, because re-requesting the URL
+# re-opens that row instead of creating a second one.
+
+def test_a_rejected_dataset_is_not_a_close_match():
+    office = ("https://www.gov.il/he/collectors/publications/?officeId="
+              "7D5D01A1-C043-4C87-B8EF-5061999E797C")
+    async def go():
+        Session = await _seed([{**_govil_rows(office)[0], "status": "rejected"}])
+        async with Session() as db:
+            assert await find_datasets_for_url(db, GOVIL_PASTED) == []
+
+    _run(go())
+
+
+def test_a_rejected_exact_match_is_not_already_tracked_but_strict_sees_it():
+    async def go():
+        Session = await _seed([{**_govil_rows(GOVIL_WORKPLANS)[0],
+                                "title": "תוכניות העבודה הממשלתיות",
+                                "status": "rejected"}])
+        async with Session() as db:
+            public = await find_datasets_for_url(db, GOVIL_WORKPLANS)
+            strict = await find_datasets_for_url(db, GOVIL_WORKPLANS, strict=True)
+        # The reader gets the request card, not "already tracked"…
+        assert public == []
+        # …and the request it sends finds the row to re-open.
+        assert [h["status"] for h in strict] == ["rejected"]
+
+    _run(go())

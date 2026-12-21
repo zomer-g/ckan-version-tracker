@@ -2269,7 +2269,7 @@ def _file_title(titles: dict[str, str] | None, url: str, match) -> str:
 
 
 async def _reopen_rejected(
-    db: AsyncSession, dataset_id, titles, url: str, match, interval: int,
+    db: AsyncSession, dataset_id, title: str, interval: int,
 ) -> str | None:
     """Put a rejected dataset back in the approval queue. Returns its title.
 
@@ -2289,7 +2289,8 @@ async def _reopen_rejected(
     if row is None or row.status != "rejected":
         return None
     row.status = "pending"
-    row.title = _file_title(titles, url, match)
+    if title:
+        row.title = title
     row.poll_interval = max(interval, settings.min_poll_interval)
     await db.commit()
     await log_event(event="requested", dataset=row, status="info", actor="request",
@@ -2347,7 +2348,8 @@ async def _create_file_requests(
                 continue
             if revivable:
                 revived = await _reopen_rejected(
-                    db, revivable[0]["id"], titles, url, match, interval,
+                    db, revivable[0]["id"], _file_title(titles, url, match),
+                    interval,
                 )
                 if revived:
                     created += 1
@@ -2546,9 +2548,26 @@ async def submit_tracking_request(
         # "not this one", not "nobody may ever ask for this again", and a row
         # nothing will ever scrape should not answer a new request with
         # "already tracked".
-        existing = [d for d in await find_datasets_for_url(db, body.source_url,
-                                                           strict=True)
-                    if d.get("status") != "rejected"]
+        #
+        # It does not create a second row either. The public lookup no longer
+        # shows a rejected dataset (see find_datasets_for_url), so the reader
+        # sees the request card for it and asks again; that request re-opens
+        # the rejected row in place — a new row for the same URL would be a
+        # real duplicate, two datasets fighting over one corpus.
+        found = await find_datasets_for_url(db, body.source_url, strict=True)
+        existing = [d for d in found if d.get("status") != "rejected"]
+        revivable = [d for d in found if d.get("status") == "rejected"]
+        if not existing and revivable:
+            revived = await _reopen_rejected(
+                db, revivable[0]["id"], (body.title or "").strip(), interval,
+            )
+            if revived:
+                companions = await _create_companion_requests(db, registry_match)
+                out = {"message": "Request submitted", "status": "pending",
+                       "reopened": True}
+                if companions:
+                    out["companions"] = companions
+                return out
         if existing:
             # Name the dataset, as the admin path does. "Already tracked" alone
             # is indistinguishable from a bug when the URL the requester pasted
@@ -2795,7 +2814,24 @@ async def submit_tracking_request(
             # viewport into the URL, so a copied "?c=...&lay=11" is the same
             # layer as the stored "?lay=11". Comparing strings is what created
             # ~20 duplicate layers before migration 035.
-            dup = await find_datasets_for_url(db, url, strict=True)
+            # A rejected layer re-opens in place rather than blocking or being
+            # created twice — same rule as the scraper path above.
+            found = await find_datasets_for_url(db, url, strict=True)
+            dup = [d for d in found if d.get("status") != "rejected"]
+            revivable = [d for d in found if d.get("status") == "rejected"]
+            if not dup and revivable:
+                site_title, site_interval = site_layer_defaults(url)
+                revived = await _reopen_rejected(
+                    db, revivable[0]["id"],
+                    site_title or (body.title or "").strip(),
+                    site_interval or interval,
+                )
+                if revived:
+                    any_created = True
+                    results.append({"url": url, "status": "pending",
+                                    "layer_id": parsed.layer_id,
+                                    "reopened": True})
+                    continue
             if dup:
                 results.append({
                     "url": url,
