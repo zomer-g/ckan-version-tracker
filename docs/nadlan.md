@@ -873,6 +873,35 @@ GET /api/nadlan/parcel/{g}/{h}/layers        same, with a hit count per cube
 GET /api/nadlan/parcel/{g}/{h}/layer/{id}    one cube (?year= for crime)
 ```
 
+### Crosswalk layers by bbox (רמ"י תב"ע: `taba_plots`, `taba_bounds`)
+
+```
+GET /api/nadlan/layer/{cube_id}/features?bbox=minLon,minLat,maxLon,maxLat&limit=2000&offset=0
+```
+
+A GeoJSON FeatureCollection in WGS84 (lon, lat) for the national layers too big
+to mirror. `cube_id` is any cube of the registry that has a finished crosswalk
+(`taba_plots` = מגרשי תב"ע, GovMap 11; `taba_bounds` = גבולות, GovMap 357).
+`limit` 1–2000 (default 500), `offset` pages.
+
+* Paging: `more` and `exceededTransferLimit` say the same thing (another page
+  exists, continue with `offset += limit`); `numberReturned` counts this page.
+* Only features that touch a registered parcel are kept (`taba_plots`: 642,517
+  of the source's 1,092,211), so this is the layer as the property index sees it,
+  not the whole national layer. Vacant land outside any parcel is absent.
+* Properties are the source's own columns, as text, captioned in `labels`.
+  `taba_plots`: `migrash` (מספר מגרש, text such as "2131" or "צ-7"), `mig_id`,
+  `kodyeud` + `targumyeud` (ייעוד, code and name), `kvuz_trg`, `tochnit` (the
+  plan number as text, e.g. "תא/58"), `mishasava` (מספר הסבה), `sugtochnit`,
+  `kodishuv`, `retzefdate`.
+* `area_m2` is measured on the outline in ITM (EPSG:2039), not copied from the
+  source: the source's own `shape_area` is dropped when the layer is built.
+* There is NO field named `planId`. `mishasava` is a candidate (one value per
+  plan number in a 20,000-feature sample) but it is not confirmed to be רמ"י's
+  plan id.
+
+Per parcel: `GET /api/nadlan/parcel/{g}/{h}/layer/taba_plots` (up to 25 plots).
+
 Two grains:
 
 * **spatial**: a GovMap layer mirrored into `idx` with a PostGIS `geom`. The

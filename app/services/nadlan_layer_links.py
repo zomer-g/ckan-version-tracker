@@ -741,7 +741,9 @@ async def features_in_bbox(dataset_id: str, box: tuple[float, float, float, floa
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             f"""SELECT feature_key, attrs::text AS attrs,
-                       {_X()}.ST_AsGeoJSON(geom, 7) AS g
+                       {_X()}.ST_AsGeoJSON(geom, 7) AS g,
+                       round(({_X()}.ST_Area({_X()}.ST_Transform(geom, {ITM_SRID})))::numeric, 1)
+                           AS area_m2
                 FROM public.{_qi(FEATURES_TABLE)}
                 WHERE dataset_id = $1 AND generation = $2
                   AND geom OPERATOR({_X()}.&&) {_X()}.ST_MakeEnvelope($3, $4, $5, $6, {GEOM_SRID})
@@ -750,7 +752,15 @@ async def features_in_bbox(dataset_id: str, box: tuple[float, float, float, floa
                 LIMIT $7 OFFSET $8""",
             dataset_id, int(st["generation"]), *box, limit + 1, offset, timeout=20)
     more = len(rows) > limit
-    feats = [{"type": "Feature", "id": r["feature_key"],
-              "geometry": json.loads(r["g"]) if r["g"] else None,
-              "properties": json.loads(r["attrs"])} for r in rows[:limit]]
+    feats = []
+    for r in rows[:limit]:
+        props = json.loads(r["attrs"])
+        # The source's own shape_area is dropped as noise at build time, so the
+        # area is measured here, on the stored outline in ITM (EPSG:2039), in m².
+        # A key the layer itself publishes is never overwritten.
+        if r.get("area_m2") is not None:
+            props.setdefault("area_m2", float(r["area_m2"]))
+        feats.append({"type": "Feature", "id": r["feature_key"],
+                      "geometry": json.loads(r["g"]) if r["g"] else None,
+                      "properties": props})
     return {"features": feats, "with_geom": True, "more": more, "state": st}
