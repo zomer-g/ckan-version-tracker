@@ -78,6 +78,16 @@ async def find_datasets_for_url(
     so treating one as a duplicate of the other would block a valid request.
     A registry match counts as an identity match and is reported as one — it
     answers the same question the URL identity does, with better information.
+
+    REJECTED rows are returned only to ``strict`` callers. A rejected dataset is
+    tracked by nothing and shown in no list, so to a reader it is neither
+    "already tracked" nor a "did you mean": the public lookup leaving one in
+    sent the reader to the versions page of a request that was turned down
+    (gov.il's "תוכניות העבודה הממשלתיות" was offered as a close match for
+    another ministry's publications). The duplicate checks are what still need
+    them — re-requesting a rejected URL re-opens that row rather than creating
+    a second one for the same corpus (see ``_reopen_rejected`` in
+    app/api/datasets.py), and that check is how they find it.
     """
     target = url_identity(url)
     if target is None:
@@ -157,7 +167,12 @@ async def find_datasets_for_url(
                 # 'hidden' (migration 063) is deliberately unpublished — this
                 # filter is `!=` rather than `IN (active, pending)` like the
                 # rest, so a hidden row leaks from here unless named.
-                TrackedDataset.status.notin_(("duplicate", "hidden")),
+                # 'rejected' is left out of the public answer only — see the
+                # docstring for why the duplicate checks still need it.
+                TrackedDataset.status.notin_(
+                    ("duplicate", "hidden") if strict
+                    else ("duplicate", "hidden", "rejected")
+                ),
                 # ~2,900 auto-generated one-per-committee-meeting rows are
                 # bulk-managed and excluded from the public catalog — same
                 # exclusion as GET /api/datasets.

@@ -295,3 +295,47 @@ def test_without_split_the_page_is_still_one_dataset(stack):
     assert len(rows) == 1 and rows[0].source_url == PAGE
     assert rows[0].scraper_config["files"] == [
         "/he/pubs/DocLib/2019/a/table-2024.xlsx"]
+
+
+def test_re_requesting_a_rejected_page_reopens_it_in_place(stack):
+    """The public lookup no longer shows a rejected dataset, so the reader is
+    offered the request card for its URL. That request must re-open the
+    rejected row — before this it skipped the row and created a second one for
+    the same URL, a real duplicate."""
+    client, Session = stack
+    assert _post(client).status_code == 201
+    _set_status(Session, PAGE, "rejected")
+
+    r = _post(client, title="שם טוב יותר")
+    assert r.status_code == 201, r.text
+    assert r.json().get("reopened") is True
+
+    rows = _rows(Session)
+    assert len(rows) == 1
+    assert rows[0].status == "pending"
+    assert rows[0].title == "שם טוב יותר"
+
+
+def test_a_pending_page_still_blocks_a_second_request(stack):
+    client, Session = stack
+    assert _post(client).status_code == 201
+    r = _post(client)
+    assert r.status_code == 400
+    assert len(_rows(Session)) == 1
+
+
+def test_re_requesting_a_rejected_govmap_layer_reopens_it(stack):
+    """Same rule on the GovMap bulk path: a rejected layer is re-opened, not
+    reported as a duplicate the reader can never find."""
+    client, Session = stack
+    layer = "https://www.govmap.gov.il/?lay=11"
+    body = {"source_type": "govmap", "source_urls": [layer], "title": "שכבה"}
+    assert client.post("/api/datasets/requests", json=body).status_code == 201
+    _set_status(Session, layer, "rejected")
+
+    r = client.post("/api/datasets/requests",
+                    json={**body, "source_urls": ["https://www.govmap.gov.il/?c=1,2&lay=11"]})
+    assert r.status_code == 201, r.text
+    assert r.json()["results"][0]["reopened"] is True
+    rows = _rows(Session)
+    assert len(rows) == 1 and rows[0].status == "pending"
