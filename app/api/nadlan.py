@@ -374,7 +374,11 @@ async def nadlan_layer_features(
     return {"type": "FeatureCollection", "features": res["features"],
             "cube": cube_id, "dataset_id": ds, "version_number": st.get("version_number"),
             "bbox": list(box), "limit": limit, "offset": offset, "more": res["more"],
-            "labels": st.get("labels") or {}, "processed": True}
+            # The same flag under the ArcGIS name /api/tables/{t}/features uses, so
+            # one client loop pages both. ``numberReturned`` likewise.
+            "exceededTransferLimit": res["more"], "numberReturned": len(res["features"]),
+            "labels": {**(st.get("labels") or {}), "area_m2": 'שטח (מ"ר)'},
+            "processed": True}
 
 
 @router.get("/point")

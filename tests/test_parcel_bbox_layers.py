@@ -60,9 +60,10 @@ def test_bbox_read_reports_missing_outlines(monkeypatch):
 def test_bbox_read_builds_geojson(monkeypatch):
     class Conn:
         async def fetch(self, sql, *a, **k):
-            assert "ST_MakeEnvelope" in sql and a[1] == 7
+            assert "ST_MakeEnvelope" in sql and "ST_Area" in sql and a[1] == 7
             return [{"feature_key": "k", "attrs": '{"PL": "1"}',
-                     "g": '{"type":"Point","coordinates":[34.5,32.1]}'}]
+                     "g": '{"type":"Point","coordinates":[34.5,32.1]}',
+                     "area_m2": 123.4}]
 
     class Pool:
         @asynccontextmanager
@@ -79,5 +80,5 @@ def test_bbox_read_builds_geojson(monkeypatch):
     monkeypatch.setattr(nadlan_layer_links.append_store, "get_pool", pool)
     res = asyncio.run(nadlan_layer_links.features_in_bbox("d", (34, 32, 35, 33)))
     f = res["features"][0]
-    assert f["properties"] == {"PL": "1"} and f["geometry"]["type"] == "Point"
+    assert f["properties"] == {"PL": "1", "area_m2": 123.4} and f["geometry"]["type"] == "Point"
     assert res["more"] is False
