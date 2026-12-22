@@ -86,6 +86,8 @@ export default function AboutPage() {
             <li>{t("about.what_can_do_item1")}</li>
             <li>{t("about.what_can_do_item2")}</li>
             <li>{t("about.what_can_do_item3")}</li>
+            <li>{t("about.what_can_do_item4")}</li>
+            <li>{t("about.what_can_do_item5")}</li>
           </ul>
         </div>
 
@@ -200,7 +202,7 @@ export default function AboutPage() {
         <div className="about-card" id="glossary">
           <h2>מילון מונחים</h2>
           <p className="text-muted text-sm">
-            מונחים שחוזרים באתר. כל מונח מסומן בקו מקווקו בטקסט — אפשר לעצור
+            מונחים שחוזרים באתר. כל מונח מסומן בקו מקווקו בטקסט — אפשר להצביע
             עליו כדי לראות את ההסבר, וכאן מופיעה הרשימה המלאה.
           </p>
           <dl style={{ display: "grid", gap: "0.7rem", marginTop: "1rem" }}>
