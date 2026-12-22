@@ -46,6 +46,7 @@ APP_TABLES = frozenset({
     "sql_shares",
     "tags",
     "tracked_datasets",
+    "user_feedback",
     "version_index",
     "worker_engine_gaps",
     "workers",

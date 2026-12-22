@@ -4976,3 +4976,46 @@ export const engagementsApi = {
       "/engagements/schema",
     ),
 };
+
+// User feedback (/feedback): the public record of what users and agents raised
+// and what was done. The public list carries reporter_name only when the person
+// asked to be named; the admin list carries drafts and names.
+export type FeedbackProduct = "over" | "omap" | "both";
+export type FeedbackVerdict = "correct" | "partly" | "incorrect" | "unclear_docs" | "open";
+export type FeedbackStatus = "received" | "in_progress" | "done" | "declined";
+
+export interface FeedbackEntry {
+  id: string;
+  received_on: string;
+  product: FeedbackProduct;
+  topic: string;
+  summary: string;
+  verdict: FeedbackVerdict;
+  status: FeedbackStatus;
+  response: string | null;
+  link: string | null;
+  updated_at: string | null;
+  reporter_name?: string | null;
+}
+
+export interface FeedbackAdminEntry extends FeedbackEntry {
+  reporter_public: boolean;
+  published: boolean;
+  updated_by: string | null;
+}
+
+export type FeedbackInput = Omit<FeedbackAdminEntry, "id" | "updated_at" | "updated_by">;
+
+export const userFeedback = {
+  list: () => request<{ items: FeedbackEntry[] }>(`/feedback`),
+  adminList: () => request<{ items: FeedbackAdminEntry[] }>(`/admin/feedback`),
+  create: (body: FeedbackInput) =>
+    request<FeedbackAdminEntry>(`/admin/feedback`, { method: "POST", body: JSON.stringify(body) }),
+  update: (id: string, body: FeedbackInput) =>
+    request<FeedbackAdminEntry>(`/admin/feedback/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  remove: (id: string) =>
+    request<{ ok: boolean }>(`/admin/feedback/${encodeURIComponent(id)}`, { method: "DELETE" }),
+};
