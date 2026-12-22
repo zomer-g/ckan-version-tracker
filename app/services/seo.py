@@ -95,6 +95,11 @@ _STATIC: dict[str, PageMeta] = {
         description="מה גרסאות לעם עושה, למה, ואיך המעקב אחרי מאגרי המידע הממשלתיים עובד.",
         canonical_path="/about",
     ),
+    "/feedback": PageMeta(
+        title="פידבק משתמשים",
+        description="מה משתמשים וסוכנים העירו על גרסאות לעם ועל מפה לעם, מה נבדק ומה תוקן בעקבות זה.",
+        canonical_path="/feedback",
+    ),
     # פרויקט 1933: three tabs. The rationale is the first; /rationale redirects
     # to it in the SPA.
     "/projects/1933": PageMeta(
@@ -234,7 +239,7 @@ _NOINDEX_PREFIXES = ("/admin", "/cbs/feedback")
 # (it still renders in a browser, but will not be indexed).
 _SPA_ROUTES = tuple(re.compile(p) for p in (
     r"^/$",
-    r"^/(about|lookup|organizations|tags|sources|cbs|data|knesset|api|growth|security|rationale)$",
+    r"^/(about|lookup|organizations|tags|sources|cbs|data|knesset|api|growth|security|rationale|feedback)$",
     r"^/direct(/.*)?$",
     r"^/(versions|archive|organizations|tags|sources)/[^/]+$",
     r"^/cbs/feedback$",
