@@ -121,7 +121,7 @@ export default function DataGuidePage() {
 
       {/* raw aliases */}
       <section className="jg-card">
-        <div className="jg-kicker">קובץ ההטיות הגולמי</div>
+        <div className="jg-kicker">טבלת צורות הכתיבה</div>
         <h2>מה מאחורי הקלעים?</h2>
         <p className="jg-lead">
           כל צורות הכתיבה שמופו לכל יישוב שמורות בטבלה פתוחה, <span className="mono">over_settlement_aliases</span>.
