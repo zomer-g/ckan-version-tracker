@@ -20,7 +20,16 @@ What it does, for requests that reach the public host only:
 Never touched: the worker and admin routes, sign-in, the MCP servers (every one
 needs a sign-in, and all claude.ai users arrive from ONE Anthropic /24, so a
 network budget there would lock them out together), health checks, discovery
-files, other hosts and private peers. An /api request with an API key or a
+files, other hosts and private peers.
+
+omap.org.il (מפה לעם) lives on this API and is never refused here, in any mode:
+its pages' /api calls (Origin / Referer) skip the guard whatever network the
+visitor is on (a VPN exits from the very ranges on the block list), and its
+server, which makes some calls without a key, skips both the guard and the human
+pace by address: private peers, and ``BOT_ALLOW_CIDRS``. The per-address limits
+that applied to it before still do.
+
+An /api request with an API key or a
 valid site token skips the guard: those have limits of their own. Search
 engines skip the user-agent and budget rules, not the network list, since a
 user agent can be forged.
@@ -68,6 +77,10 @@ BAD_UA = re.compile(
 
 PUBLIC_HOSTS = frozenset({"over.org.il", "www.over.org.il"})
 
+# Where omap.org.il's server calls from (xhostd's egress; measured 2026-12-24).
+# Its other route in is a private address, which is always let through.
+DEFAULT_ALLOW = "77.216.131.177/32"
+
 HOUR = 3600
 SUMMARY_EVERY = 600
 _MAX_NETWORKS = 200_000
@@ -83,6 +96,7 @@ _STATIC = re.compile(r"\.(?:js|css|map|svg|png|jpe?g|gif|webp|ico|woff2?|txt|xml
 class GuardConfig:
     mode: str = "log"
     cidrs: tuple = ()
+    allow: tuple = ()
     extra_ua: re.Pattern | None = None
     narrow: int = 1500
     wide: int = 5000
@@ -96,6 +110,18 @@ def _int(raw: str | None, default: int) -> int:
     return n if n > 0 else default
 
 
+def _networks(raw: str | None) -> tuple:
+    nets = []
+    for item in (raw or "").split(","):
+        if not item.strip():
+            continue
+        try:
+            nets.append(ipaddress.ip_network(item.strip(), strict=False))
+        except ValueError:
+            logger.warning("[bot-guard] ignoring invalid network %r", item)
+    return tuple(nets)
+
+
 def read_config(env=os.environ) -> GuardConfig:
     mode = (env.get("BOT_GUARD") or "log").strip().lower()
     if mode not in ("log", "enforce", "off"):
@@ -107,15 +133,8 @@ def read_config(env=os.environ) -> GuardConfig:
             extra = re.compile(env["BOT_BLOCK_UA"], re.I)
         except re.error:
             logger.warning("[bot-guard] BOT_BLOCK_UA is not a valid regex; ignored")
-    nets = []
-    for item in (env.get("BOT_BLOCK_CIDRS") or "").split(","):
-        if not item.strip():
-            continue
-        try:
-            nets.append(ipaddress.ip_network(item.strip(), strict=False))
-        except ValueError:
-            logger.warning("[bot-guard] ignoring invalid network %r", item)
-    return GuardConfig(mode, tuple(nets), extra,
+    return GuardConfig(mode, _networks(env.get("BOT_BLOCK_CIDRS")),
+                       _networks(env.get("BOT_ALLOW_CIDRS") or DEFAULT_ALLOW), extra,
                        _int(env.get("BOT_LIMIT_NARROW"), 1500),
                        _int(env.get("BOT_LIMIT_WIDE"), 5000))
 
@@ -237,6 +256,15 @@ def reset(config: GuardConfig | None = None) -> None:
     _guard = Guard(config) if config else None
 
 
+def allowed_address(ip: str) -> bool:
+    """Our own servers: a private peer, or an address in BOT_ALLOW_CIDRS."""
+    addr = _parse(ip)
+    if addr is None:
+        return False
+    return not addr.is_global or any(
+        addr.version == n.version and addr in n for n in guard().config.allow)
+
+
 def _has_credentials(headers: Headers) -> bool:
     from app.auth.security import decode_access_token
     from app.services.api_keys import extract_key
@@ -287,9 +315,11 @@ class BotGuardMiddleware:
         if (headers.get("host") or "").lower().split(":")[0] not in PUBLIC_HOSTS:
             return None
         addr = _parse(get_client_ip(Request(scope)))
-        if addr is None or not addr.is_global:
+        if addr is None or allowed_address(str(addr)):
             return None
-        if kind == "api" and _has_credentials(headers):
-            return None
+        if kind == "api":
+            from app.api_request_budget import from_partner_pages
+            if from_partner_pages(headers) or _has_credentials(headers):
+                return None
         verdict = g.check(addr, headers.get("user-agent") or "", kind)
         return None if verdict is None else _refusal(verdict[0], kind, g.retry_after())

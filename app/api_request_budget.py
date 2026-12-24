@@ -123,16 +123,26 @@ def _host(url: str | None) -> str:
         return ""
 
 
+def _calls_from(headers, sites: set[str]) -> bool:
+    host = _host(headers.get("origin")) or _host(headers.get("referer"))
+    return bool(host) and any(
+        s and (host == s or host.endswith("." + s)) for s in sites)
+
+
+def from_partner_pages(headers) -> bool:
+    """A call made by a page of another site we serve: omap.org.il (מפה לעם),
+    or one the CORS policy names. Not our own pages."""
+    own = {"over.org.il", "www.over.org.il"}
+    return _calls_from(headers, ({"omap.org.il", "topo-il-zomerg.xhostd.app"} | {
+        _host(o) for o in settings.get_cors_origins()}) - own)
+
+
 def from_our_pages(headers) -> bool:
     """A call made by a page of this site, or of a site its CORS policy names
     (omap.org.il), rather than by a script or an assistant."""
     if (headers.get("sec-fetch-site") or "").lower() == "same-origin":
         return True
-    host = _host(headers.get("origin")) or _host(headers.get("referer"))
-    if not host:
-        return False
-    ours = {"over.org.il", "omap.org.il"} | {_host(o) for o in settings.get_cors_origins()}
-    return any(o and (host == o or host.endswith("." + o)) for o in ours)
+    return _calls_from(headers, {"over.org.il"}) or from_partner_pages(headers)
 
 
 def counted(path: str) -> bool:
@@ -231,10 +241,13 @@ class ApiRequestBudgetMiddleware(BaseHTTPMiddleware):
         if (mode == "off" or map_route or key.startswith(USER_KEY_PREFIX)
                 or from_our_pages(request.headers)):
             return None
+        from app.bot_guard import allowed_address, guard
+        from app.client_ip import get_client_ip
+        ip = get_client_ip(request)
+        if allowed_address(ip):
+            return None
         hit = take(f"human|{key}", (HUMAN_PER_MINUTE, HUMAN_PER_HOUR, HUMAN_PER_DAY))
         if hit is None:
             return None
-        from app.bot_guard import guard
-        from app.client_ip import get_client_ip
-        guard().note_pace(get_client_ip(request))
+        guard().note_pace(ip)
         return _over_human_pace(*hit) if mode == "enforce" else None

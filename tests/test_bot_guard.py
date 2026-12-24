@@ -170,3 +170,51 @@ def test_the_guard_is_wired_inside_cors_and_outside_the_budgets():
     i = names.index("BotGuardMiddleware")
     assert names.index("CORSMiddleware") < i < names.index("ApiRequestBudgetMiddleware")
     assert names.index("ApiAccessLogMiddleware") < i
+
+
+# ── omap.org.il (מפה לעם) must never be refused by either mechanism ──────────
+# The routes below are the ones its code calls (static/js/*.js, server/*.py).
+
+OMAP_BROWSER = [
+    "/api/nadlan/card?gush=6213&helka=1475", "/api/nadlan/point?lat=32&lon=34",
+    "/api/nadlan/lookup?city=x", "/api/tables/geo/layers", "/api/tables/t/geo-info",
+    "/api/tables/t/features?bbox=1,2,3,4", "/api/tables/t/tiles/12/1/2.mvt",
+    "/api/buildings/floors/15/1/2.geojson", "/api/deals/price-map/parcel/15/1/2.geojson",
+    "/api/versions/1/download/x"]
+OMAP_SERVER = [
+    ("/api/feedback", "omap.org.il feedback page"),
+    ("/api/nadlan/point?lat=32&lon=34", "omap.org.il (+https://omap.org.il)"),
+    ("/api/tables/t/features?limit=500", "topo-il (weather layer)"),
+    ("/api/nadlan/card?gush=1&helka=1", "Python-urllib/3.12")]
+
+
+def _strictest(monkeypatch):
+    monkeypatch.setenv("HUMAN_PACE", "enforce")
+    monkeypatch.setattr(b, "HUMAN_PER_MINUTE", 1)
+    return _client(BOT_LIMIT_NARROW="1", BOT_LIMIT_WIDE="1")
+
+
+@pytest.mark.parametrize("ip", [OTHER, BLOCKED])  # BLOCKED: a visitor on a VPN
+@pytest.mark.parametrize("header", ["origin", "referer"])
+@pytest.mark.parametrize("site", ["https://omap.org.il", "https://topo-il-zomerg.xhostd.app"])
+def test_omap_pages_are_never_refused(monkeypatch, ip, header, site):
+    c = _strictest(monkeypatch)
+    h = {header: site + ("/" if header == "referer" else "")}
+    for path in OMAP_BROWSER * 3:
+        assert _get(c, path, ip=ip, **h).status_code == 200, path
+
+
+@pytest.mark.parametrize("ip", ["77.216.131.177", "10.78.1.9"])
+def test_omap_server_is_never_refused_even_without_a_key(monkeypatch, ip):
+    c = _strictest(monkeypatch)
+    if ip.startswith("10."):  # the real peer, as uvicorn reports it in production
+        c = TestClient(c.app, base_url="https://www.over.org.il", client=(ip, 40000))
+    for path, ua in OMAP_SERVER * 5:
+        assert _get(c, path, ip=ip, ua=ua).status_code == 200, (path, ua)
+
+
+def test_the_omap_exemption_does_not_open_the_blocked_pages(monkeypatch):
+    c = _strictest(monkeypatch)
+    assert _get(c, "/data?q=U0VM", ip=BLOCKED, referer="https://omap.org.il/").status_code == 403
+    assert _get(c, "/api/x", ip=BLOCKED, origin="https://notomap.org.il").status_code == 403
+    assert _get(c, "/api/x", ip=BLOCKED, origin="https://www.over.org.il").status_code == 403
