@@ -40,6 +40,7 @@ import ApiAccessPanel from "../components/ApiAccessPanel";
 import ApiKeysPanel from "../components/ApiKeysPanel";
 import NlQueryAdminPanel from "../components/NlQueryAdminPanel";
 import PageContentPanel from "../components/PageContentPanel";
+import FeedbackAdminPanel from "../components/FeedbackAdminPanel";
 import DecisionAnalysisPanel from "../components/DecisionAnalysisPanel";
 import DriveConnectionPanel from "../components/DriveConnectionPanel";
 import OdataImportPanel from "../components/OdataImportPanel";
@@ -206,7 +207,7 @@ function isCkanLike(source_type: string | null | undefined): boolean {
   return source_type !== "scraper" && source_type !== "govmap";
 }
 
-type AdminTab = "queue" | "schedule" | "push_jobs" | "requests" | "datasets" | "log" | "nl" | "mcp" | "api" | "orgs" | "tags" | "content" | "decision" | "drive" | "odata" | "ocal" | "ocoi" | "nadlan" | "parquet" | "storage" | "health";
+type AdminTab = "queue" | "schedule" | "push_jobs" | "requests" | "datasets" | "log" | "nl" | "mcp" | "api" | "orgs" | "tags" | "content" | "feedback" | "decision" | "drive" | "odata" | "ocal" | "ocoi" | "nadlan" | "parquet" | "storage" | "health";
 
 const ADMIN_TABS: { id: AdminTab; label: string; emoji: string }[] = [
   { id: "queue",     label: "תור גירוד",        emoji: "⏳" },
@@ -221,6 +222,7 @@ const ADMIN_TABS: { id: AdminTab; label: string; emoji: string }[] = [
   { id: "orgs",      label: "ארגונים",           emoji: "🏛" },
   { id: "tags",      label: "תגיות",             emoji: "🏷" },
   { id: "content",   label: "טקסטים",            emoji: "📝" },
+  { id: "feedback",  label: "פידבק משתמשים",     emoji: "🗣" },
   { id: "decision",  label: "ניתוח החלטה",       emoji: "📑" },
   { id: "drive",     label: "חיבור Drive",       emoji: "📁" },
   { id: "odata",     label: "מידע לעם → SQL",    emoji: "📊" },
@@ -1870,6 +1872,8 @@ export default function AdminPage() {
       {tab === "api" && (<><ApiKeysPanel /><ApiAccessPanel /></>)}
 
       {tab === "content" && <PageContentPanel />}
+
+      {tab === "feedback" && <FeedbackAdminPanel />}
 
       {tab === "decision" && <DecisionAnalysisPanel />}
 

@@ -51,6 +51,7 @@ export default function Footer() {
         { label: t("about.privacy_title"), to: "/about#privacy" },
         { label: t("about.accessibility_title"), to: "/about#accessibility" },
         { label: t("nav.security", "אבטחת מידע"), to: "/security" },
+        { label: t("nav.feedback", "פידבק משתמשים"), to: "/feedback" },
       ],
     },
   ];

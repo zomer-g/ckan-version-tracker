@@ -23,6 +23,7 @@ const AppendArchivePage = lazyPage(() => import("./pages/AppendArchivePage"));
 const AdminPage = lazyPage(() => import("./pages/AdminPage"));
 const AboutPage = lazyPage(() => import("./pages/AboutPage"));
 const SecurityPage = lazyPage(() => import("./pages/SecurityPage"));
+const FeedbackPage = lazyPage(() => import("./pages/FeedbackPage"));
 const RationalePage = lazyPage(() => import("./pages/RationalePage"));
 const Project1933Page = lazyPage(() => import("./pages/Project1933Page"));
 const Project1933Layout = lazyPage(() => import("./components/Project1933Layout"));
@@ -200,6 +201,7 @@ export default function App() {
           {/* Beside the privacy policy and the accessibility statement: how to
               report, and the public log of what was reported and fixed. */}
           <Route path="/security" element={<SecurityPage />} />
+          <Route path="/feedback" element={<FeedbackPage />} />
           <Route path="/rationale" element={<Navigate to="/projects/1933" replace />} />
           <Route path="/rationale/1933" element={<Navigate to="/projects/1933/decision" replace />} />
           {/* The page itself gates on `published` server-side, so the route may

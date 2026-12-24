@@ -83,6 +83,8 @@ from app.api.admin_api_access import router as admin_api_access_router
 from app.api.admin_api_keys import router as admin_api_keys_router
 from app.api.page_content import router as page_content_router
 from app.api.page_content import admin_router as admin_page_content_router
+from app.api.user_feedback import router as user_feedback_router
+from app.api.user_feedback import admin_router as admin_user_feedback_router
 from app.api.decision_analysis import router as decision_analysis_router
 from app.api.decision_analysis import admin_router as admin_decision_analysis_router
 from app.api.deep_search import router as deep_search_router
@@ -1033,6 +1035,8 @@ app.include_router(admin_api_access_router)
 app.include_router(admin_api_keys_router)
 app.include_router(page_content_router)
 app.include_router(admin_page_content_router)
+app.include_router(user_feedback_router)
+app.include_router(admin_user_feedback_router)
 app.include_router(decision_analysis_router)
 app.include_router(admin_decision_analysis_router)
 app.include_router(deep_search_router)
