@@ -859,10 +859,22 @@ correct way to say "no matches".
 
 ## Rate limits
 
-The public read endpoints under `/api/v1` are not currently
-rate-limited, but heavy automated use should set a reasonable
-`User-Agent` and back off on `5xx`. If you need a bulk export, please
-open an issue first.
+The open API is for people, including people working with an AI assistant.
+
+| Caller | Across all of `/api` |
+|---|---|
+| No sign-in, no key | 20 calls a minute, 150 an hour, 400 a day per IP address |
+| Signed in (`Authorization: Bearer`) | 1,200 a minute, 6,000 an hour, 30,000 a day per account |
+| Personal API key (`X-API-Key`) | no general ceiling; per-endpoint limits at 10 to 50 times the open ones |
+
+Each endpoint also has its own per-minute limit. The site's own pages and map
+tiles are counted separately. The MCP servers require signing in and allow 120
+messages a minute per user (each message of a batch counts). A network that
+sends an unusual volume may be limited as a whole.
+
+Over a limit you get `429` with `Retry-After`: wait that long, do not rotate
+addresses. For volume, download the whole file (see the top of this page) or
+ask for a personal API key: <https://over.org.il/api#limits>.
 
 ---
 

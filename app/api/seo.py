@@ -67,6 +67,8 @@ _STATIC_ROUTES: list[tuple[str, str, str]] = [
     ("/projects/prices", "daily", "0.6"),
     ("/projects/engagements", "weekly", "0.6"),
     ("/growth", "monthly", "0.5"),
+    ("/security", "monthly", "0.4"),
+    ("/knesset/guide", "monthly", "0.5"),
 ]
 
 
@@ -248,6 +250,17 @@ Use SQL (`{SITE_URL}/data`, `POST /api/tables/sql`) for joins and aggregates.
 When downloading from the object store with Python's urllib, send a
 User-Agent: its default agent is refused with 403.
 
+## Limits, and how to get more
+
+- No sign-in, no key: 20 calls a minute, 150 an hour, 400 a day per address,
+  across all of `/api`. That is the pace of a person with an assistant.
+- MCP servers need a sign-in: 120 messages a minute per user.
+- Over a limit: 429 with `Retry-After`. Wait; do not retry in a loop.
+- Do not crawl pages or `/data?q=` links to collect data. SQL runs only for a
+  signed-in user, so an anonymous load of such a link returns no rows.
+- Need volume? Download the file (above) or ask for a personal API key:
+  {SITE_URL}/api#limits
+
 ## Docs
 
 - [API page]({SITE_URL}/api): endpoints, MCP servers, rate limits
@@ -285,6 +298,9 @@ async def robots() -> Response:
         "Disallow: /admin\n"
         "Disallow: /direct/\n"
         "Disallow: /cbs/feedback\n"
+        # A deep link carrying someone's SQL: one URL per parcel, no content of
+        # its own for a visitor who is not signed in.
+        "Disallow: /data?q=\n"
         "\n"
         f"Sitemap: {SITE_URL}/sitemap.xml\n"
     )

@@ -522,7 +522,7 @@ async def archive_schema_txt(dataset_id: str, request: Request,
 async def archive_rows(
     dataset_id: str,
     request: Request,
-    response: Response,
+    response: Response = None,  # FastAPI fills it; a direct call may leave it out
     limit: int = 50,
     offset: int = Query(0, ge=0, le=MAX_API_OFFSET),
     sort: str | None = None,
@@ -583,7 +583,11 @@ async def archive_rows(
 
 async def _bulk_hint(ds, db, request: Request, response: Response | None) -> dict | None:
     """``bulk_download`` for an answer that hands out rows, plus a ``Link`` header."""
-    hint = await bulk_hint.bulk_download_hint(ds, db, _base_url(request))
+    try:
+        base = _base_url(request)
+    except Exception:  # noqa: BLE001 — a hint must never break the answer
+        return None
+    hint = await bulk_hint.bulk_download_hint(ds, db, base)
     link = bulk_hint.link_header(hint)
     if link and response is not None:
         response.headers["Link"] = link
@@ -760,7 +764,7 @@ async def archive_sql(
 async def datastore_search(
     dataset_id: str,
     request: Request,
-    response: Response,
+    response: Response = None,  # FastAPI fills it; a direct call may leave it out
     limit: int = 100,
     offset: int = Query(0, ge=0, le=MAX_API_OFFSET),
     q: str | None = None,
