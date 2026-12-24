@@ -596,7 +596,15 @@ async def _close_pools() -> None:
 
 app = FastAPI(
     title="גרסאות לעם",
-    description="גרסאות לעם — מעקב גרסאות אחרי מאגרי מידע ממשלתיים | over.org.il",
+    description=(
+        "גרסאות לעם — מעקב גרסאות אחרי מאגרי מידע ממשלתיים | over.org.il\n\n"
+        "**Need a whole dataset? Download the file, do not page the API.** Every "
+        "version is a complete file in the object store: "
+        "`GET /api/v1/datasets/{id}/versions/latest` → `resources[].download_url`, "
+        "or the current rows as one CSV at `/api/append/{id}/download.csv?current=true`. "
+        "Every row answer carries the same links as `bulk_download`. The row "
+        "endpoints are for lookups: a few rows, a filter, a search. See /llms.txt."
+    ),
     version="1.0.0",
     lifespan=lifespan,
 )

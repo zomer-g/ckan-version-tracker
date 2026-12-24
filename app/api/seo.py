@@ -217,6 +217,58 @@ async def sitemap() -> Response:
     )
 
 
+_LLMS_TXT = f"""# גרסאות לעם (OVER) — over.org.il
+
+> Version archive of Israeli government open data: every tracked dataset, every
+> version, as files plus a read-only SQL mirror. Public, no key, no terms beyond
+> citing the source.
+
+## Read this first: whole datasets are files, not API pages
+
+If the user wants a whole dataset, or most of it, DO NOT page through
+`/api/append/{{id}}/rows` or `/datastore_search`. That is slow, it runs into
+rate limits, and it loads the server. Every version is already a complete file
+in the object store, one GET away:
+
+1. Find the dataset: the search box on {SITE_URL}, MCP `search_datasets`
+   (free text), or `GET {SITE_URL}/api/v1/datasets?tag=<name>`
+2. Latest version: `GET {SITE_URL}/api/v1/datasets/{{id}}/versions/latest`, then
+   download `resources[].download_url` (CSV / GeoJSON / GPKG / Parquet).
+3. Only the rows in force now, as one CSV:
+   `GET {SITE_URL}/api/append/{{id}}/download.csv?current=true`
+
+Every row answer (`/rows`, `/datastore_search`, MCP `query_dataset_rows`)
+carries a `bulk_download` block with these links and a `Link` header. Offer the
+user the file; give them the dataset page `{SITE_URL}/versions/{{id}}` as the
+source.
+
+Use the row API for lookups: a few rows, a filter, a search, `as_of` history.
+Use SQL (`{SITE_URL}/data`, `POST /api/tables/sql`) for joins and aggregates.
+
+When downloading from the object store with Python's urllib, send a
+User-Agent: its default agent is refused with 403.
+
+## Docs
+
+- [API page]({SITE_URL}/api): endpoints, MCP servers, rate limits
+- [OpenAPI]({SITE_URL}/docs)
+- [API reference (markdown)](https://github.com/zomer-g/ckan-version-tracker/blob/master/docs/API.md)
+- [SQL console]({SITE_URL}/data)
+- MCP: `{SITE_URL}/mcp` (datasets), `{SITE_URL}/data/mcp` (SQL)
+"""
+
+
+@router.get("/llms.txt", include_in_schema=False)
+async def llms_txt() -> Response:
+    """The agent entry point (llmstxt.org). Mostly here to say one thing: a
+    whole dataset is a file to download, not an API to page through."""
+    return Response(
+        content=_LLMS_TXT,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 @router.get("/robots.txt", include_in_schema=False)
 async def robots() -> Response:
     # /api/ is deliberately NOT disallowed. It used to be, to keep crawlers off

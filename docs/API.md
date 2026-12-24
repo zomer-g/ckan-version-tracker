@@ -21,6 +21,22 @@ data.gov.il / gov.il and to the snapshotted mirror on
 If you find a bug or want a field added, open an issue on the
 [GitHub repo](https://github.com/zomer-g/ckan-version-tracker).
 
+> **Need a whole dataset? Download the file. Do not page through the API.**
+> Every version of every dataset is a complete file (CSV, GeoJSON, GPKG,
+> Parquet) in the object store, one GET away:
+>
+> 1. `GET /api/v1/datasets/{id}/versions/latest`, then fetch
+>    `resources[].download_url`.
+> 2. The rows in force now, as one CSV:
+>    `GET /api/append/{id}/download.csv?current=true`.
+>
+> Paging `/api/append/{id}/rows` or `/datastore_search` to rebuild a table is
+> slow, runs into the rate limits and loads the server. The row endpoints are
+> for lookups: a few rows, a filter, a search, `as_of` history. Every row
+> answer carries a [`bulk_download`](#bulk_download-on-every-row-answer) block
+> and a `Link` header that point at the files. AI agents: offer the user the
+> file. `/llms.txt` says the same in one page.
+
 ---
 
 ## Endpoints at a glance
@@ -464,6 +480,33 @@ curl -o now.csv "https://over.org.il/api/append/<id>/download.csv?current=true"
 A table OVER has not polled since this shipped has no `last_seen` yet: every
 row in it counts as in force, so `current=true` returns all of it and `as_of`
 filters on `first_seen` alone.
+
+### `bulk_download` on every row answer
+
+`/rows`, `/datastore_search` (inside `result`) and the MCP tool
+`query_dataset_rows` add a block that points at the whole dataset:
+
+```json
+"bulk_download": {
+  "advice": "Need the whole dataset, or most of it? Do not page through this endpoint. ...",
+  "advice_he": "צריך את כל המאגר או את רובו? ...",
+  "latest_version": 14,
+  "latest_version_detected_at": "2026-12-20T03:10:00+00:00",
+  "files": [
+    {"name": "main", "format": null, "download_url": "https://pub-….r2.dev/datasets/…/v14/….csv"},
+    {"name": "_geojson", "format": "GeoJSON", "download_url": "https://pub-….r2.dev/…"}
+  ],
+  "csv_export": "https://over.org.il/api/append/<id>/download.csv?current=true",
+  "versions_url": "https://over.org.il/api/v1/datasets/<id>/versions",
+  "page_url": "https://over.org.il/versions/<id>"
+}
+```
+
+The same pointers come as an HTTP `Link` header
+(`rel="alternate"` for the first file and for the CSV export,
+`rel="version-history"` for the version list). `files` are the latest
+version's data files (at most 12; the symbology bundle is left out). The block
+is left out only if it could not be built; the rows still come back.
 
 ### Closed history as Parquet: `/api/append/{id}/history/files`
 

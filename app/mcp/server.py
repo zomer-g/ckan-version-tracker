@@ -38,6 +38,10 @@ SERVER_INSTRUCTIONS = (
     "נתונים למשתמש, ציין שהמקור הוא 'גרסאות לעם' וכלול את קישור ה-page_url / "
     "versions_url כדי שניתן יהיה לאמת. הנתונים הטבלאיים (query_dataset_rows) "
     "מגיעים ממאגרי data.gov.il שנשמרים ב-OVER. "
+    "כשהמשתמש רוצה את כל המאגר (או את רובו), אל תאסוף אותו בעימוד של "
+    "query_dataset_rows: לכל גרסה יש קבצים מלאים להורדה (get_dataset / "
+    "versions_url, ושדה bulk_download בתשובת query_dataset_rows). קשר את המשתמש "
+    "לקובץ או הורד אותו בבקשה אחת. "
     "כשתשובה כוללת import_warning, זו אזהרת איכות על הגרסה (למשל מידע חלקי): "
     "העבר אותה למשתמש לצד הנתונים, ואל תציג את הנתונים כשלמים."
 )
@@ -92,7 +96,7 @@ TOOLS: list[dict] = [
     },
     {
         "name": "query_dataset_rows",
-        "description": "תשאול תוכן (שורות) של מאגר טבלאי שנשמר כטבלת SQL. פילטרים/חיפוש/עימוד. רק למאגרים עם נתונים טבלאיים. שים לב: למאגר אחד יכולות להיות כמה טבלאות (טבלה לכל משאב) — התשובה מחזירה אז את השדה tables, וכל קריאה מחזירה טבלה אחת בלבד. בחר טבלה אחרת עם table.",
+        "description": "תשאול תוכן (שורות) של מאגר טבלאי שנשמר כטבלת SQL. פילטרים/חיפוש/עימוד. רק למאגרים עם נתונים טבלאיים. הכלי מיועד לשליפה של שורות בודדות או מעטות. כשהמשתמש צריך את כל המאגר או חלק גדול ממנו, אל תעבור עליו עמוד אחר עמוד: התשובה כוללת bulk_download עם קובצי הגרסה האחרונה (files[].download_url, בקשה אחת לטבלה המלאה) ו-csv_export. הצע למשתמש להוריד את הקובץ. שים לב: למאגר אחד יכולות להיות כמה טבלאות (טבלה לכל משאב) — התשובה מחזירה אז את השדה tables, וכל קריאה מחזירה טבלה אחת בלבד. בחר טבלה אחרת עם table.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -334,6 +338,10 @@ async def _tool_query_dataset_rows(request, db, user, a) -> tuple[dict, int]:
         "query_url": f"{b}/api/append/{d.id}/datastore_search",
         "page_url": f"{b}/versions/{d.id}",
     }
+    from app.services import bulk_hint
+    hint = await bulk_hint.bulk_download_hint(d, db, b)
+    if hint:
+        out["bulk_download"] = hint
     if d.import_warning:
         out["import_warning"] = d.import_warning
     if isinstance(res, dict) and res.get("engine"):
