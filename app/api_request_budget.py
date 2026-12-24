@@ -29,6 +29,13 @@ per-minute limit, and a map on them no longer eats the budget of the bulk
 routes (SQL, export, features, item-by-item reads), which keep the general
 ceiling. Decided by the route, not by Origin/Referer, which anyone can forge.
 
+An anonymous caller that is not one of our own pages has a third, tighter budget:
+the human pace (``HUMAN_PER_MINUTE`` / ``_HOUR`` / ``_DAY``), what a person working
+with an AI assistant uses. Scripts at volume belong on a personal API key. "Our
+own pages" is read from Sec-Fetch-Site / Origin / Referer, because one page view
+makes many calls; a client that forges them only gets the general ceiling above,
+as before. ``HUMAN_PACE``: ``log`` (default, counts only), ``enforce``, ``off``.
+
 Not counted: the worker's own endpoints (token-authenticated, and the scrape
 pipeline depends on them), sign-in, health checks, and the Looker connector
 (its own keyed bucket).
@@ -36,9 +43,11 @@ pipeline depends on them), sign-in, health checks, and the Looker connector
 from __future__ import annotations
 
 import logging
+import os
 import re
 import time
 from collections import OrderedDict
+from urllib.parse import urlsplit
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -51,6 +60,10 @@ logger = logging.getLogger(__name__)
 ANON_PER_MINUTE = 120
 ANON_PER_HOUR = 600
 ANON_PER_DAY = 3000
+
+HUMAN_PER_MINUTE = 20
+HUMAN_PER_HOUR = 150
+HUMAN_PER_DAY = 400
 
 MAP_PER_MINUTE = 600
 MAP_PER_HOUR = 10_000
@@ -96,6 +109,40 @@ def limits_for(key: str, map_route: bool = False) -> tuple[int, int, int] | None
         m = max(1, int(settings.signed_in_rate_multiplier or 1))
         return tuple(x * m for x in base)
     return base
+
+
+def human_pace_mode() -> str:
+    mode = (os.environ.get("HUMAN_PACE") or "log").strip().lower()
+    return mode if mode in ("log", "enforce", "off") else "log"
+
+
+def _host(url: str | None) -> str:
+    try:
+        return (urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _calls_from(headers, sites: set[str]) -> bool:
+    host = _host(headers.get("origin")) or _host(headers.get("referer"))
+    return bool(host) and any(
+        s and (host == s or host.endswith("." + s)) for s in sites)
+
+
+def from_partner_pages(headers) -> bool:
+    """A call made by a page of another site we serve: omap.org.il (מפה לעם),
+    or one the CORS policy names. Not our own pages."""
+    own = {"over.org.il", "www.over.org.il"}
+    return _calls_from(headers, ({"omap.org.il", "topo-il-zomerg.xhostd.app"} | {
+        _host(o) for o in settings.get_cors_origins()}) - own)
+
+
+def from_our_pages(headers) -> bool:
+    """A call made by a page of this site, or of a site its CORS policy names
+    (omap.org.il), rather than by a script or an assistant."""
+    if (headers.get("sec-fetch-site") or "").lower() == "same-origin":
+        return True
+    return _calls_from(headers, {"over.org.il"}) or from_partner_pages(headers)
 
 
 def counted(path: str) -> bool:
@@ -153,6 +200,18 @@ def _blocked(name: str, retry_after: int, key: str) -> JSONResponse:
         status_code=429, headers={"Retry-After": str(retry_after)})
 
 
+def _over_human_pace(name: str, retry_after: int) -> JSONResponse:
+    from app.rate_limit import BULK_HINT, _humanize
+    detail = (f"הממשק הפתוח מיועד לאנשים, גם כשהם עובדים עם עוזר AI: עד {HUMAN_PER_MINUTE} "
+              f"קריאות לדקה, {HUMAN_PER_HOUR} לשעה ו-{HUMAN_PER_DAY} ליום לכתובת. "
+              f"נסו שוב בעוד {_humanize(retry_after)}. לכמויות גדולות יותר: הורידו את "
+              "הקובץ המלא, התחברו לאתר או בקשו מפתח API אישי.")
+    return JSONResponse(
+        {"detail": detail, "error": f"Anonymous API pace per {name} exceeded",
+         "retry_after": retry_after, "bulk": BULK_HINT},
+        status_code=429, headers={"Retry-After": str(retry_after)})
+
+
 class ApiRequestBudgetMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if request.method == "OPTIONS" or not counted(request.url.path):
@@ -164,6 +223,9 @@ class ApiRequestBudgetMiddleware(BaseHTTPMiddleware):
         map_route = is_map_route(request.url.path)
         limits = limits_for(key, map_route)
         if limits is not None:
+            refused = self._human_pace(request, key, map_route)
+            if refused is not None:
+                return refused
             hit = take(f"map|{key}" if map_route else key, limits)
             if hit is not None:
                 name, retry_after = hit
@@ -171,3 +233,21 @@ class ApiRequestBudgetMiddleware(BaseHTTPMiddleware):
                             name, key, request.url.path)
                 return _blocked(name, retry_after, key)
         return await call_next(request)
+
+    @staticmethod
+    def _human_pace(request: Request, key: str, map_route: bool):
+        from app.rate_limit import USER_KEY_PREFIX
+        mode = human_pace_mode()
+        if (mode == "off" or map_route or key.startswith(USER_KEY_PREFIX)
+                or from_our_pages(request.headers)):
+            return None
+        from app.bot_guard import allowed_address, guard
+        from app.client_ip import get_client_ip
+        ip = get_client_ip(request)
+        if allowed_address(ip):
+            return None
+        hit = take(f"human|{key}", (HUMAN_PER_MINUTE, HUMAN_PER_HOUR, HUMAN_PER_DAY))
+        if hit is None:
+            return None
+        guard().note_pace(ip)
+        return _over_human_pace(*hit) if mode == "enforce" else None

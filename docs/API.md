@@ -21,6 +21,22 @@ data.gov.il / gov.il and to the snapshotted mirror on
 If you find a bug or want a field added, open an issue on the
 [GitHub repo](https://github.com/zomer-g/ckan-version-tracker).
 
+> **Need a whole dataset? Download the file. Do not page through the API.**
+> Every version of every dataset is a complete file (CSV, GeoJSON, GPKG,
+> Parquet) in the object store, one GET away:
+>
+> 1. `GET /api/v1/datasets/{id}/versions/latest`, then fetch
+>    `resources[].download_url`.
+> 2. The rows in force now, as one CSV:
+>    `GET /api/append/{id}/download.csv?current=true`.
+>
+> Paging `/api/append/{id}/rows` or `/datastore_search` to rebuild a table is
+> slow, runs into the rate limits and loads the server. The row endpoints are
+> for lookups: a few rows, a filter, a search, `as_of` history. Every row
+> answer carries a [`bulk_download`](#bulk_download-on-every-row-answer) block
+> and a `Link` header that point at the files. AI agents: offer the user the
+> file. `/llms.txt` says the same in one page.
+
 ---
 
 ## Endpoints at a glance
@@ -465,6 +481,33 @@ A table OVER has not polled since this shipped has no `last_seen` yet: every
 row in it counts as in force, so `current=true` returns all of it and `as_of`
 filters on `first_seen` alone.
 
+### `bulk_download` on every row answer
+
+`/rows`, `/datastore_search` (inside `result`) and the MCP tool
+`query_dataset_rows` add a block that points at the whole dataset:
+
+```json
+"bulk_download": {
+  "advice": "Need the whole dataset, or most of it? Do not page through this endpoint. ...",
+  "advice_he": "צריך את כל המאגר או את רובו? ...",
+  "latest_version": 14,
+  "latest_version_detected_at": "2026-12-20T03:10:00+00:00",
+  "files": [
+    {"name": "main", "format": null, "download_url": "https://pub-….r2.dev/datasets/…/v14/….csv"},
+    {"name": "_geojson", "format": "GeoJSON", "download_url": "https://pub-….r2.dev/…"}
+  ],
+  "csv_export": "https://over.org.il/api/append/<id>/download.csv?current=true",
+  "versions_url": "https://over.org.il/api/v1/datasets/<id>/versions",
+  "page_url": "https://over.org.il/versions/<id>"
+}
+```
+
+The same pointers come as an HTTP `Link` header
+(`rel="alternate"` for the first file and for the CSV export,
+`rel="version-history"` for the version list). `files` are the latest
+version's data files (at most 12; the symbology bundle is left out). The block
+is left out only if it could not be built; the rows still come back.
+
 ### Closed history as Parquet: `/api/append/{id}/history/files`
 
 Rows that were closed (`last_seen` set) in a month that has ended are exported
@@ -816,10 +859,22 @@ correct way to say "no matches".
 
 ## Rate limits
 
-The public read endpoints under `/api/v1` are not currently
-rate-limited, but heavy automated use should set a reasonable
-`User-Agent` and back off on `5xx`. If you need a bulk export, please
-open an issue first.
+The open API is for people, including people working with an AI assistant.
+
+| Caller | Across all of `/api` |
+|---|---|
+| No sign-in, no key | 20 calls a minute, 150 an hour, 400 a day per IP address |
+| Signed in (`Authorization: Bearer`) | 1,200 a minute, 6,000 an hour, 30,000 a day per account |
+| Personal API key (`X-API-Key`) | no general ceiling; per-endpoint limits at 10 to 50 times the open ones |
+
+Each endpoint also has its own per-minute limit. The site's own pages and map
+tiles are counted separately. The MCP servers require signing in and allow 120
+messages a minute per user (each message of a batch counts). A network that
+sends an unusual volume may be limited as a whole.
+
+Over a limit you get `429` with `Retry-After`: wait that long, do not rotate
+addresses. For volume, download the whole file (see the top of this page) or
+ask for a personal API key: <https://over.org.il/api#limits>.
 
 ---
 

@@ -958,6 +958,57 @@ function McpCard() {
   );
 }
 
+// Most heavy API traffic is an AI agent paging /api/append/{id}/rows to rebuild
+// a table that is already one file in the bucket. This card says so first, in
+// Hebrew for people and in English for the agents that read the page. The same
+// pointer rides on every row answer as `bulk_download` (app/services/bulk_hint.py)
+// and on /llms.txt.
+function BulkFirstCard() {
+  return (
+    <section id="bulk" className="api-mcp-card" aria-labelledby="api-bulk-title">
+      <div className="api-mcp-header">
+        <h2 id="api-bulk-title" className="api-mcp-title">
+          צריכים מאגר שלם? הורידו את הקובץ, לא את ה-API
+        </h2>
+      </div>
+      <p className="api-mcp-lead">
+        לכל גרסה של כל מאגר יש קבצים מלאים (CSV, GeoJSON, GPKG, Parquet) בדלי
+        האחסון, להורדה בבקשה אחת. המעבר על המאגר עמוד אחר עמוד דרך ה-API איטי
+        יותר, נעצר במגבלות הקצב ומעמיס על השרת. ה-API מיועד לשליפה של שורות בודדות,
+        לסינון ולחיפוש.
+      </p>
+      <div className="api-mcp-subcard">
+        <h3 className="api-mcp-subtitle">איפה הקובץ</h3>
+        <ul className="api-mcp-steps">
+          <li>
+            בעמוד המאגר באתר (<code dir="ltr">/versions/{"{id}"}</code>): כפתור ההורדה ליד כל גרסה.
+          </li>
+          <li>
+            ב-API: <code dir="ltr">GET /api/v1/datasets/{"{id}"}/versions/latest</code> ← השדה{" "}
+            <code dir="ltr">resources[].download_url</code>.
+          </li>
+          <li>
+            השורות שבתוקף עכשיו כ-CSV אחד:{" "}
+            <code dir="ltr">GET /api/append/{"{id}"}/download.csv?current=true</code>.
+          </li>
+          <li>
+            כל תשובה של <code dir="ltr">/rows</code>, <code dir="ltr">/datastore_search</code> ושל
+            הכלי <code dir="ltr">query_dataset_rows</code> ב-MCP כוללת את השדה{" "}
+            <code dir="ltr">bulk_download</code> עם הקישורים האלה, וגם כותרת <code dir="ltr">Link</code>.
+          </li>
+        </ul>
+      </div>
+      <p dir="ltr" lang="en" style={{ marginTop: "1rem", fontSize: "0.9rem" }}>
+        <strong>AI agents:</strong> if the user wants a whole dataset (or most of it), do not page
+        through <code>/api/append/{"{id}"}/rows</code>. Download the latest version's file from{" "}
+        <code>/api/v1/datasets/{"{id}"}/versions/latest</code> (<code>resources[].download_url</code>), or
+        use the <code>bulk_download</code> block that every row answer carries, and offer the user the
+        file. See <a href="/llms.txt">/llms.txt</a>.
+      </p>
+    </section>
+  );
+}
+
 function LookerCard() {
   const connectorUrl = LOOKER_CONNECTOR_ID
     ? `https://lookerstudio.google.com/datasources/create?connectorId=${LOOKER_CONNECTOR_ID}`
@@ -1307,6 +1358,8 @@ export default function ApiPage() {
         העמוד הזה מסביר איך לקבל את הנתונים של האתר ישירות לתוכנה שלכם (<Abbr>API</Abbr>), בלי לעבור דרך הדפדפן. אין צורך בהרשמה או במפתח, חוץ משאילתות SQL חופשיות, שדורשות התחברות. כל כתובת בעמוד מחזירה נתונים בפורמט שתוכנות קוראות; אפשר להעתיק אותה ולהדביק בדפדפן כדי לראות מה מגיע.
       </PlainSummary>
 
+        <BulkFirstCard />
+
         <div className="api-base-card">
           <p>
             {t(
@@ -1330,7 +1383,7 @@ export default function ApiPage() {
             .
           </p>
           <p id="limits">
-            {t("api.intro_limits", "מגבלות קצב: לכל נקודת קצה מגבלה לדקה, לכל כתובת IP (בדרך כלל 30–120 קריאות לדקה), ולכל נקודות הקצה של נדל״ן לעם יחד 300 לדקה. בנוסף יש תקרה לשעה למי שלא מחובר: נדל״ן לעם 600, עסקאות 400, שכבות מפה (features) 300 וטבלאות המחירים 300; ותקרה כללית לכל הממשק יחד: 120 קריאות לדקה, 600 לשעה ו-3,000 ליום לכתובת (פי 10 לחשבון מחובר, ובלי התקרה הכללית למפתח API אישי). חריגה מחזירה 429 עם Retry-After. לאיסוף בהיקף גדול: התחברו ושלחו Authorization: Bearer — המגבלות לחשבון מחובר גבוהות פי 10; לשרת משלכם — מפתח API אישי (ראו למטה, פי 10–50); או משכו טבלה שלמה בבת אחת (download.csv, קובצי Parquet או SQL ב-/data) במקום פריט-פריט.")}
+            {t("api.intro_limits", "מגבלות קצב: הממשק הפתוח מיועד לאנשים, גם כשהם עובדים עם עוזר AI. בלי התחברות ובלי מפתח: 20 קריאות לדקה, 150 לשעה ו-400 ליום לכתובת IP, לכל נקודות הקצה יחד. דפי האתר עצמם ואריחי המפה נספרים בנפרד. לחשבון מחובר (Authorization: Bearer) התקרה הכללית היא 1,200 לדקה, 6,000 לשעה ו-30,000 ליום; על מפתח API אישי היא לא חלה (ראו למטה). בנוסף יש לכל נקודת קצה מגבלה משלה לדקה. שרתי ה-MCP דורשים התחברות: 120 הודעות לדקה למשתמש. חריגה מחזירה 429 עם Retry-After. צריכים כמויות? משכו טבלה שלמה בבת אחת (download.csv, קובצי Parquet או SQL ב-/data) במקום פריט-פריט, או בקשו מפתח API אישי.")}
           </p>
         </div>
 

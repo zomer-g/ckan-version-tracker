@@ -74,7 +74,7 @@ import logging
 import re
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -90,6 +90,8 @@ from app.models.version_index import VersionIndex
 from app.rate_limit import limiter
 from app.sql_concurrency import SQL_RATE, sql_client_key, sql_slot
 from app.services import append_store, append_tables, history_query
+from app.services import bulk_hint
+from app.mcp.config import base_url as _base_url
 
 logger = logging.getLogger(__name__)
 
@@ -520,6 +522,7 @@ async def archive_schema_txt(dataset_id: str, request: Request,
 async def archive_rows(
     dataset_id: str,
     request: Request,
+    response: Response = None,  # FastAPI fills it; a direct call may leave it out
     limit: int = 50,
     offset: int = Query(0, ge=0, le=MAX_API_OFFSET),
     sort: str | None = None,
@@ -540,9 +543,14 @@ async def archive_rows(
     history, which is what this archive is for.
 
     ``as_of=<date|timestamp>`` returns the rows that were in force at that
-    moment, ``current=true`` the rows in force now (see _validity)."""
+    moment, ``current=true`` the rows in force now (see _validity).
+
+    Every answer carries ``bulk_download`` (and a ``Link`` header): the latest
+    version's files and a one-request CSV export. Paging is for a few rows,
+    not for taking the whole table."""
     at, cur = _validity(as_of, current)
     ds, tbl, _tables = await _resolve(dataset_id, db, _selector(request, table))
+    hint = await _bulk_hint(ds, db, request, response)
     latest_key, latest_order = _latest_key(ds, latest)
     if _is_cold(ds):
         parts, note = await _cold_dataset_route(ds, tbl)
@@ -550,12 +558,15 @@ async def archive_rows(
         parts, note = await _cold_route(tbl, at)
     if parts is not None:
         try:
-            return await history_query.rows_page(
+            res = await history_query.rows_page(
                 tbl, parts=parts, as_of=at, current=cur, limit=limit, offset=offset, sort=sort,
                 order=order, q=q, filters=_filters_from(request, exclude=set()),
                 latest_key=latest_key, latest_order=latest_order)
         except history_query.HistoryQueryError as e:
             raise _engine_http_error(e)
+        if isinstance(res, dict) and hint:
+            res["bulk_download"] = hint
+        return res
     res = await append_store.query(
         tbl,
         limit=limit, offset=offset, sort=sort, order=order, q=q,
@@ -565,7 +576,22 @@ async def archive_rows(
     )
     if note:
         res["history_note"] = note
+    if isinstance(res, dict) and hint:
+        res["bulk_download"] = hint
     return res
+
+
+async def _bulk_hint(ds, db, request: Request, response: Response | None) -> dict | None:
+    """``bulk_download`` for an answer that hands out rows, plus a ``Link`` header."""
+    try:
+        base = _base_url(request)
+    except Exception:  # noqa: BLE001 — a hint must never break the answer
+        return None
+    hint = await bulk_hint.bulk_download_hint(ds, db, base)
+    link = bulk_hint.link_header(hint)
+    if link and response is not None:
+        response.headers["Link"] = link
+    return hint
 
 
 @router.get("/{dataset_id}/item")
@@ -738,6 +764,7 @@ async def archive_sql(
 async def datastore_search(
     dataset_id: str,
     request: Request,
+    response: Response = None,  # FastAPI fills it; a direct call may leave it out
     limit: int = 100,
     offset: int = Query(0, ge=0, le=MAX_API_OFFSET),
     q: str | None = None,
@@ -766,9 +793,10 @@ async def datastore_search(
 
     OVER-specific: ``latest=true`` queries the newest sample per item instead of
     every sample (see /rows); ``as_of`` / ``current`` the rows in force then /
-    now."""
+    now. ``bulk_download`` in the result points at the whole file (see /rows)."""
     at, cur = _validity(as_of, current)
     ds, tbl, tables = await _resolve(dataset_id, db, _selector(request, table))
+    hint = await _bulk_hint(ds, db, request, response)
     latest_key, latest_order = _latest_key(ds, latest)
     field_list = [c.strip() for c in fields.split(",") if c.strip()] if fields else None
     filt: dict = {}
@@ -818,6 +846,8 @@ async def datastore_search(
         "start": str(base.include_query_params(offset=0)),
         "next": str(base.include_query_params(offset=res["offset"] + res["limit"])),
     }
+    if hint:
+        res["bulk_download"] = hint
     return {"success": True, "result": res}
 
 

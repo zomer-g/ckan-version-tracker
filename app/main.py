@@ -598,7 +598,15 @@ async def _close_pools() -> None:
 
 app = FastAPI(
     title="גרסאות לעם",
-    description="גרסאות לעם — מעקב גרסאות אחרי מאגרי מידע ממשלתיים | over.org.il",
+    description=(
+        "גרסאות לעם — מעקב גרסאות אחרי מאגרי מידע ממשלתיים | over.org.il\n\n"
+        "**Need a whole dataset? Download the file, do not page the API.** Every "
+        "version is a complete file in the object store: "
+        "`GET /api/v1/datasets/{id}/versions/latest` → `resources[].download_url`, "
+        "or the current rows as one CSV at `/api/append/{id}/download.csv?current=true`. "
+        "Every row answer carries the same links as `bulk_download`. The row "
+        "endpoints are for lookups: a few rows, a filter, a search. See /llms.txt."
+    ),
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -700,6 +708,13 @@ app.add_middleware(ApiBudgetMiddleware)
 
 from app.api_key_middleware import ApiKeyMiddleware
 app.add_middleware(ApiKeyMiddleware)
+
+# Bot guard: blocked networks, scripted page loads, an hourly budget per network.
+# Outside the key and budget middlewares (a refusal costs nothing further in),
+# inside CORS and the access log (a map can read the 429; API refusals are
+# logged). See app/bot_guard.py.
+from app.bot_guard import BotGuardMiddleware
+app.add_middleware(BotGuardMiddleware)
 
 # CORS — restrict to configured origins, fall back to permissive only in dev
 cors_origins = settings.get_cors_origins()
