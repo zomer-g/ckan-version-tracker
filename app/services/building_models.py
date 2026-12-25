@@ -28,6 +28,9 @@ CITIES: dict[str, City] = {
     # Not a city but the area of one planning committee: Be'eri and its neighbours.
     "negev": City("הנגב המערבי", ("neg-",), (34.20, 31.10, 34.75, 31.62),
                   "הוועדה המקומית לתכנון ובנייה נגב מערבי"),
+    # The next committee to the north: Netiv HaAsara and its neighbours.
+    "hof-ashkelon": City("חוף אשקלון", ("hof-",), (34.45, 31.50, 34.72, 31.76),
+                         "הוועדה המקומית לתכנון ובנייה חוף אשקלון"),
 }
 #: Cities whose models may be published without a plan file, with the reason said.
 MAY_MISS_PLAN = {"jerusalem"}

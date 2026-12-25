@@ -58,7 +58,7 @@ An admin creates the key in the admin page, API tab. It is sent as `X-API-Key`.
 4. `DELETE /api/building-models/{id}?city=` takes a model off the site. A PUT brings it back.
 
 Cities and the start of their ids: `jerusalem` `p-` / `r-`, `telaviv` `tlv-`, `haifa`
-`hfa-`, `beersheva` `b7-`, `negev` (the Western Negev planning committee: Be'eri) `neg-`. Outside Jerusalem `model.url` (the building file's page) is required.
+`hfa-`, `beersheva` `b7-`, `negev` (the Western Negev planning committee: Be'eri) `neg-`, `hof-ashkelon` (the Hof Ashkelon planning committee: Netiv HaAsara) `hof-`. Outside Jerusalem `model.url` (the building file's page) is required.
 
 `scripts/push_building_models.py` does all of it from a manifest, checks everything
 before sending, and may be stopped and run again.
