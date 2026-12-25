@@ -122,6 +122,11 @@ _STATIC: dict[str, PageMeta] = {
         description="דוחות ההתקשרויות הרבעוניים של משרדי הממשלה, מאוחדים מאלפי קובצי אקסל: ספק, מטרה, סכום, אופן רכישה ופטור ממכרז — עם קישור לקובץ המקורי.",
         canonical_path="/projects/engagements",
     ),
+    "/projects/models": PageMeta(
+        title="מודלים של בניינים ותוכניות היתר",
+        description="מודלים תלת-ממדיים של בניינים לפי תוכניות ההיתר שבארכיוני הבניין העירוניים, עם קובצי התוכניות להורדה.",
+        canonical_path="/projects/models",
+    ),
     "/projects/1933/request": PageMeta(
         title="פרויקט 1933 — הבקשה הרוחבית",
         description="בקשת חופש מידע של עמותת הצלחה לכל משרדי הממשלה: מה עשיתם כדי ליישם את החלטה 1933? התשובות, משרד אחר משרד.",
@@ -245,7 +250,8 @@ _SPA_ROUTES = tuple(re.compile(p) for p in (
     r"^/cbs/feedback$",
     r"^/data/(explore|guide|normalize)$",
     r"^/knesset/guide$",
-    r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|engagements|1933)$",
+    r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|engagements|models|1933)$",
+    r"^/projects/models/[^/]+$",
     r"^/projects/1933/(decision|request)$",
     r"^/rationale/[^/]+$",
     r"^/admin(/.*)?$",
@@ -388,6 +394,25 @@ async def _lookup_dynamic(path: str):
     )
 
     async with async_session() as db:
+        # /projects/models/<id>: a building model and its plan files
+        if len(parts) == 3 and parts[:2] == ["projects", "models"]:
+            from app.models.building_model import BuildingModel
+            from app.services.building_models import CITIES
+            m = (
+                await db.execute(
+                    select(BuildingModel.name, BuildingModel.city, BuildingModel.tik)
+                    .where(BuildingModel.id == parts[2], BuildingModel.status == "published")
+                )
+            ).first()
+            if m is None:
+                return _NOT_FOUND
+            text = (f"מודל תלת-ממדי של {m.name}, {CITIES[m.city].name}, לפי תוכניות ההיתר "
+                    f"בתיק הבניין {m.tik}, עם התוכניות להורדה.")
+            return PageMeta(
+                title=f"{m.name}: מודל ותוכניות", description=_clean(text), canonical_path=path,
+                body_html=_wrap(f"<h1>{_e(m.name)}</h1><p>{_e(text)}</p>"
+                                + _a("/projects/models", "כל המודלים")))
+
         # /versions/<uuid> and /archive/<uuid> — a tracked dataset
         if len(parts) == 2 and parts[0] in ("versions", "archive"):
             if not _UUID_RE.match(parts[1]):

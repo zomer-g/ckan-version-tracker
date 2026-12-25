@@ -23,6 +23,7 @@ from app.models.api_key import ApiKey
 from app.models.history_part import HistoryPart
 from app.models.health_run import HealthRun
 from app.models.user_feedback import UserFeedback
+from app.models.building_model import BuildingModel, BuildingModelPlan, BuildingPlan
 
 __all__ = [
     "ApiKey",
@@ -51,4 +52,7 @@ __all__ = [
     "HistoryPart",
     "HealthRun",
     "UserFeedback",
+    "BuildingModel",
+    "BuildingModelPlan",
+    "BuildingPlan",
 ]

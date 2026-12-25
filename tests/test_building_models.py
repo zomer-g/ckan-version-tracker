@@ -1,0 +1,304 @@
+"""Building models: who may write, what is refused, and that every published model
+has a plan file to download (app/api/building_models.py, scripts/push_building_models.py)."""
+import asyncio
+import copy
+import hashlib
+import json
+import os
+import uuid
+
+os.environ.setdefault("JWT_SECRET_KEY", "test")
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from slowapi import _rate_limit_exceeded_handler  # noqa: E402
+from slowapi.errors import RateLimitExceeded  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from app.api import building_models as A  # noqa: E402
+from app.api_key_middleware import ApiKeyMiddleware  # noqa: E402
+from app.database import APP_TABLES, Base, get_db  # noqa: E402
+from app.models.building_model import BuildingModel, BuildingModelPlan, BuildingPlan  # noqa: E402
+from app.rate_limit import limiter  # noqa: E402
+from app.services import api_keys as K  # noqa: E402
+from app.services import building_models as B  # noqa: E402
+from scripts import push_building_models as push  # noqa: E402
+
+PDF = b"%PDF-1.4 " + b"x" * 500
+SQUARE = [[-5, -5], [5, -5], [5, 5], [-5, 5]]
+MODEL = {"id": "p-1987-0700", "name": 'בית "לדוגמה"', "tik": "1987/0700.00", "year": 1987,
+         "at": [35.2, 31.78], "zero": 750.5, "f": [{"k": "ground", "b": 0, "t": 3.3, "a": 100, "r": [SQUARE]}]}
+WRITE = {"X-API-Key": "over_models"}
+
+
+class Storage:
+    def __init__(self):
+        self.files = {}
+
+    def is_configured(self):
+        return True
+
+    async def presign_upload(self, key, *, content_type, size, expires_s=3600):
+        return f"https://store.test/{key}"
+
+    async def presign_download(self, key, *, filename=None, expires_s=3600):
+        return f"https://store.test/{key}?name={filename}"
+
+    async def object_size(self, key):
+        return len(self.files[key]) if key in self.files else None
+
+    async def iter_object_chunks(self, key, chunk_size=0):
+        yield self.files[key][:100]
+        yield self.files[key][100:]
+
+
+@pytest.fixture()
+def store(monkeypatch):
+    s = Storage()
+    monkeypatch.setattr(A, "storage_client", s)
+    return s
+
+
+@pytest.fixture()
+def client(store, monkeypatch):
+    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def setup():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all, tables=[
+                BuildingPlan.__table__, BuildingModel.__table__, BuildingModelPlan.__table__])
+    asyncio.run(setup())
+
+    async def _db():
+        async with Session() as db:
+            yield db
+
+    async def verify(key):
+        scope = {"over_models": "models", "over_site": "site"}.get(key)
+        if not scope:
+            raise K.KeyRefused("unknown")
+        return K.ApiKeyPrincipal(id=uuid.uuid4(), label="ירושלים", prefix="x", scopes=frozenset({scope}),
+                                 tier="basic", expires_at=None, revoked=False)
+    monkeypatch.setattr(K, "verify", verify)
+    monkeypatch.setattr(K, "extract_key", lambda h: h.get("x-api-key"))
+    A._export.update(version=None, body=b"")
+    app = FastAPI()
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_middleware(ApiKeyMiddleware)
+    app.include_router(A.router)
+    app.dependency_overrides[get_db] = _db
+    limiter.reset()
+    yield TestClient(app)
+    limiter.reset()
+
+
+def plan_body(data=PDF, **kw):
+    return {"city": "jerusalem", "tik": MODEL["tik"], "doc_no": "68", "name": "הרמוניקה", "ext": "pdf",
+            "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "source_url": "https://jerarchivews.jerusalem.muni.il/api/items/A", **kw}
+
+
+def add_plan(client, store, data=PDF, **kw):
+    body = plan_body(data, **kw)
+    r = client.post("/api/building-models/plans", json=body, headers=WRITE)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    if d["upload"]:
+        store.files[d["upload"]["url"].split("store.test/")[1]] = data
+        assert client.post(f"/api/building-models/plans/{d['id']}/complete", headers=WRITE).json()["ready"]
+    return d["id"]
+
+
+def put(client, model=MODEL, plans=(), city="jerusalem", **kw):
+    return client.put(f"/api/building-models/{model['id']}", headers=WRITE, json={
+        "city": city, "model": model, "plans": [{"plan_id": p} for p in plans], **kw})
+
+
+# ── access ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("headers,status", [({}, 403), ({"X-API-Key": "over_site"}, 403), ({"X-API-Key": "over_x"}, 401)])
+def test_only_a_models_key_writes(client, headers, status):
+    for method, path, body in (
+            ("POST", "/plans", plan_body()), ("POST", f"/plans/{uuid.uuid4()}/complete", None),
+            ("PUT", "/p-1", {"city": "jerusalem", "model": MODEL}), ("DELETE", "/p-1?city=jerusalem", None)):
+        r = client.request(method, "/api/building-models" + path, json=body, headers=headers)
+        assert r.status_code == status, (method, path, r.text)
+
+
+def test_the_tables_are_private_and_the_scope_is_its_own():
+    assert {"building_plans", "building_models", "building_model_plans"} <= APP_TABLES
+    assert K.scope_of_path("/api/building-models/export") == "models"
+    assert K.scope_of_path("/api/buildings/floors") == "site"
+
+
+# ── the whole way ────────────────────────────────────────────────────────────
+
+def test_upload_publish_read_and_download(client, store):
+    pid = add_plan(client, store)
+    r = client.put(f"/api/building-models/{MODEL['id']}", headers=WRITE, json={
+        "city": "jerusalem", "model": MODEL, "plans": [{"plan_id": pid, "pages": [3, 1, 3], "role": "חתך"}]})
+    assert r.status_code == 200 and r.json()["created"], r.text
+
+    d = client.get(f"/api/building-models/{MODEL['id']}").json()
+    assert d["model"] == MODEL                                    # exactly what was sent
+    assert d["source_url"].startswith("https://ykpubdata.jerusalem.muni.il/")
+    (p,) = d["plans"]
+    assert p["used_pages"] == [1, 3] and p["role"] == "חתך"
+    r = client.get(p["download_url"], follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"].endswith("?name=1987-0700.00_68.pdf")
+
+    li = client.get("/api/building-models", params={"q": "לדוגמה 1987"}).json()
+    assert li["total"] == 1 and li["items"][0]["plans"] == 1
+    assert li["cities"] == [{"id": "jerusalem", "name": "ירושלים", "n": 1}]
+    assert client.get("/api/building-models", params={"q": "%"}).json()["total"] == 0
+
+
+def test_export_is_whole_and_answers_304_until_something_changes(client, store):
+    pid = add_plan(client, store)
+    put(client, plans=[pid])
+    r = client.get("/api/building-models/export")
+    assert r.json()["m"] == [{**MODEL, "city_id": "jerusalem", "plans": 1}]
+    again = {"If-None-Match": r.headers["etag"]}
+    assert client.get("/api/building-models/export", headers=again).status_code == 304
+    put(client, {**MODEL, "name": "שם אחר"}, plans=[pid])
+    r = client.get("/api/building-models/export", headers=again)
+    assert r.status_code == 200 and r.json()["m"][0]["name"] == "שם אחר"
+
+
+def test_a_removed_model_and_its_plan_are_gone_and_come_back(client, store):
+    pid = add_plan(client, store)
+    put(client, plans=[pid])
+    url = f"/api/building-models/{MODEL['id']}"
+    assert client.delete(url, params={"city": "haifa"}, headers=WRITE).status_code == 404
+    assert client.delete(url, params={"city": "jerusalem"}, headers=WRITE).status_code == 200
+    assert client.get(url).status_code == 404
+    assert client.get(f"/api/building-models/plans/{pid}/download", follow_redirects=False).status_code == 404
+    assert client.get("/api/building-models/export").json()["m"] == []
+    assert put(client, plans=[pid]).status_code == 200
+    assert client.get(url).status_code == 200
+
+
+def test_drafts_are_not_shown(client, store):
+    assert put(client, status="draft").status_code == 200
+    assert client.get(f"/api/building-models/{MODEL['id']}").status_code == 404
+    assert client.get("/api/building-models").json()["total"] == 0
+
+
+# ── plans ────────────────────────────────────────────────────────────────────
+
+def test_the_same_file_is_sent_once(client, store):
+    a = add_plan(client, store)
+    r = client.post("/api/building-models/plans", json=plan_body(tik="1987/0700.01"), headers=WRITE).json()
+    assert r["ready"] and r["upload"] is None and r["id"] != a
+    assert client.post("/api/building-models/plans", json=plan_body(), headers=WRITE).json()["id"] == a
+    assert len(store.files) == 1
+
+
+@pytest.mark.parametrize("stored,status", [(None, 409), (PDF[:-1], 422), (PDF[:-1] + b"y", 422)])
+def test_a_file_that_did_not_arrive_whole_is_not_accepted(client, store, stored, status):
+    d = client.post("/api/building-models/plans", json=plan_body(), headers=WRITE).json()
+    if stored:
+        store.files[d["upload"]["url"].split("store.test/")[1]] = stored
+    assert client.post(f"/api/building-models/plans/{d['id']}/complete", headers=WRITE).status_code == status
+    assert put(client, plans=[d["id"]]).status_code == 422
+
+
+def test_a_page_of_html_is_not_a_plan(client, store):
+    data = b"<html>blocked</html>" * 20
+    d = client.post("/api/building-models/plans", json=plan_body(data), headers=WRITE).json()
+    store.files[d["upload"]["url"].split("store.test/")[1]] = data
+    assert client.post(f"/api/building-models/plans/{d['id']}/complete", headers=WRITE).status_code == 422
+
+
+# ── models ───────────────────────────────────────────────────────────────────
+
+def test_no_publishing_without_a_plan(client, store):
+    assert put(client).status_code == 422
+    assert put(client, missing_plan="הקובץ לא נמצא").status_code == 200      # Jerusalem, with the reason
+    haifa = {**MODEL, "id": "hfa-1", "at": [35.0, 32.8], "url": "https://haifa.example/1"}
+    assert put(client, haifa, city="haifa", missing_plan="אין").status_code == 422
+
+
+def test_a_plan_of_another_city_is_refused(client, store):
+    pid = add_plan(client, store, city="haifa")
+    assert put(client, plans=[pid]).status_code == 422
+
+
+def test_a_bad_replacement_leaves_the_good_model(client, store):
+    pid = add_plan(client, store)
+    put(client, plans=[pid])
+    bad = copy.deepcopy(MODEL)
+    bad["f"][0]["t"] = -1
+    assert put(client, bad, plans=[pid]).status_code == 422
+    assert client.get(f"/api/building-models/{MODEL['id']}").json()["model"] == MODEL
+
+
+@pytest.mark.parametrize("change", [
+    {"id": "tlv-1"}, {"id": "p-../x"}, {"id": 5}, {"name": "<b>"}, {"name": ""}, {"tik": None}, {"at": [34.8, 32.1]},
+    {"at": [35.2]}, {"zero": None}, {"zero": float("nan")}, {"zero": True}, {"year": 87}, {"f": []},
+    {"f": [{"k": "ground", "b": 0, "t": 3, "r": []}]}, {"f": [{"k": "x", "b": 0, "t": 3, "r": [SQUARE]}]},
+    {"f": [{"k": "ground", "b": 0, "t": 3, "r": [SQUARE[:2]]}]},
+    {"f": [{"k": "ground", "b": 0, "t": 3, "r": [[[0, 0], [1, 1], [2, float("inf")]]]}]},
+    {"f": [{"k": "balcony", "b": 0, "t": 3, "r": [SQUARE]}]},
+])
+def test_models_the_map_cannot_draw_are_refused(change):
+    B.check_model("jerusalem", MODEL)
+    with pytest.raises(B.BadModel):
+        B.check_model("jerusalem", {**MODEL, **change})
+
+
+def test_outside_jerusalem_the_archive_page_must_be_given():
+    assert B.source_url("haifa", {"tik": "1"}) is None
+    assert B.source_url("haifa", {"tik": "1", "url": "javascript:alert(1)"}) is None
+
+
+# ── the upload script against the real routes ────────────────────────────────
+
+def _through(client):
+    def handle(req: httpx.Request) -> httpx.Response:
+        r = client.request(req.method, req.url.raw_path.decode(), content=req.read(), headers=dict(req.headers))
+        return httpx.Response(r.status_code, content=r.content, headers={"content-type": "application/json"})
+    return httpx.MockTransport(handle)
+
+
+def _manifest(tmp_path):
+    (tmp_path / "a.pdf").write_bytes(PDF)
+    return {"model": MODEL, "plans": [
+        {"path": "a.pdf", "source_url": "https://x.example/1", "used_pages": [2]},
+        {"path": "a.pdf", "source_url": "https://x.example/1", "used_pages": [1]}]}
+
+
+def test_the_script_uploads_once_and_survives_a_broken_upload(client, store, tmp_path):
+    sent = []
+
+    def bucket(req):
+        sent.append(req)
+        if len(sent) == 1:
+            raise httpx.ConnectError("cut")
+        store.files[req.url.path.lstrip("/")] = req.read()
+        assert req.headers["content-length"] == str(len(PDF)) and req.headers["content-type"] == "application/pdf"
+        return httpx.Response(200)
+
+    c = push.Client("http://t", "over_models", _through(client), httpx.MockTransport(bucket), wait=lambda s: None)
+    item = _manifest(tmp_path)
+    assert push.problems("jerusalem", tmp_path, [item]) == []
+    assert c.model("jerusalem", tmp_path, item)["plans"] == 1
+    c.model("jerusalem", tmp_path, item)
+    assert len(sent) == 2                                          # one failure, one success, nothing the second time
+    assert client.get(f"/api/building-models/{MODEL['id']}").json()["plans"][0]["used_pages"] == [1, 2]
+
+
+def test_the_script_finds_problems_before_sending(tmp_path):
+    (tmp_path / "page.pdf").write_bytes(b"<html>" * 50)
+    items = [{"model": MODEL}, {"model": MODEL, "plans": [{"path": "none.pdf", "source_url": "https://x.example"}]},
+             {"model": {**MODEL, "id": "p-3"}, "plans": [{"path": "page.pdf", "source_url": "ftp://x"}]}]
+    text = "\n".join(push.problems("jerusalem", tmp_path, items))
+    for part in ("no plan file", "twice", "no file none.pdf", "not really a pdf", "https source_url"):
+        assert part in text
+    (tmp_path / "m.json").write_text(json.dumps({"city": "jerusalem", "models": items}), encoding="utf-8")
+    assert push.main([str(tmp_path / "m.json"), "--dry-run"]) == 1

@@ -24,6 +24,8 @@ const AdminPage = lazyPage(() => import("./pages/AdminPage"));
 const AboutPage = lazyPage(() => import("./pages/AboutPage"));
 const SecurityPage = lazyPage(() => import("./pages/SecurityPage"));
 const FeedbackPage = lazyPage(() => import("./pages/FeedbackPage"));
+const ModelsPage = lazyPage(() => import("./pages/ModelsPage"));
+const ModelPage = lazyPage(() => import("./pages/ModelPage"));
 const RationalePage = lazyPage(() => import("./pages/RationalePage"));
 const Project1933Page = lazyPage(() => import("./pages/Project1933Page"));
 const Project1933Layout = lazyPage(() => import("./components/Project1933Layout"));
@@ -187,6 +189,8 @@ export default function App() {
           <Route path="/projects/deals" element={<DealsPage />} />
           <Route path="/projects/prices" element={<PricesPage />} />
           <Route path="/projects/engagements" element={<EngagementsPage />} />
+          <Route path="/projects/models" element={<ModelsPage />} />
+          <Route path="/projects/models/:modelId" element={<ModelPage />} />
           {/* פרויקט 1933: three tabs (components/Project1933Layout.tsx). The
               rationale and the decision-1933 analysis used to live at
               /rationale and /rationale/1933; those addresses redirect here. */}

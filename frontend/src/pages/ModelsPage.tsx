@@ -1,0 +1,104 @@
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+
+import { buildingModels, BuildingModelList } from "../api/client";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
+
+// Volume models of buildings, read from the permit plans in the cities'
+// building files. Every model has its plan files to download. The map מפה לעם
+// draws the same models (app/api/building_models.py).
+
+const PAGE = 60;
+
+export default function ModelsPage() {
+  useDocumentTitle("מודלים של בניינים ותוכניות היתר");
+  const [params, setParams] = useSearchParams();
+  const city = params.get("city") || "";
+  const q = params.get("q") || "";
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const [text, setText] = useState(q);
+  const [data, setData] = useState<BuildingModelList | null>(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => setText(q), [q]);
+  useEffect(() => {
+    let live = true;
+    setError(false);
+    buildingModels
+      .list({ city, q, limit: PAGE, offset: (page - 1) * PAGE })
+      .then((d) => live && setData(d))
+      .catch(() => live && setError(true));
+    return () => { live = false; };
+  }, [city, q, page]);
+
+  const go = (next: Record<string, string>) => {
+    const p = new URLSearchParams(params);
+    p.delete("page");
+    for (const [k, v] of Object.entries(next)) v ? p.set(k, v) : p.delete(k);
+    setParams(p);
+  };
+  const all = data?.cities.reduce((a, c) => a + c.n, 0) ?? 0;
+  const pages = data ? Math.ceil(data.total / PAGE) : 0;
+
+  return (
+    <div className="container mt-3">
+      <div className="page-header">
+        <h1>מודלים של בניינים ותוכניות היתר</h1>
+        <p className="text-muted" style={{ marginTop: "0.35rem", lineHeight: 1.7, maxWidth: "52rem" }}>
+          מודלים תלת-ממדיים של בניינים, שנבנו לפי תוכניות ההיתר שבארכיוני הבניין העירוניים. לכל בניין
+          אפשר להוריד את התוכניות ואת המודל. זה מודל נפח לפי התוכנית ולא מדידה של מה שנבנה, וייתכנו
+          בו טעויות. את כל המודלים רואים גם ב<a href="https://omap.org.il/?bm=on:1" target="_blank"
+          rel="noopener noreferrer">מפה לעם<span className="sr-only"> (נפתח בחלון חדש)</span></a>.
+        </p>
+      </div>
+
+      <form className="flex mb-2" role="search" style={{ gap: "0.5rem", alignItems: "end", flexWrap: "wrap" }}
+        onSubmit={(e) => { e.preventDefault(); go({ q: text.trim() }); }}>
+        <label className="text-sm" style={{ display: "grid", gap: "0.25rem" }}>
+          עיר
+          <select value={city} onChange={(e) => go({ city: e.target.value })}>
+            <option value="">כל הערים{all ? ` (${all.toLocaleString("he-IL")})` : ""}</option>
+            {data?.cities.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.n.toLocaleString("he-IL")})</option>)}
+          </select>
+        </label>
+        <label className="text-sm" style={{ display: "grid", gap: "0.25rem", flex: "1 1 14rem" }}>
+          שם הבניין או מספר תיק
+          <input type="search" value={text} maxLength={100} onChange={(e) => setText(e.target.value)} />
+        </label>
+        <button className="btn-primary" type="submit">חיפוש</button>
+      </form>
+
+      {error && <p role="alert">הרשימה לא נטענה. נסו שוב בעוד רגע.</p>}
+      {!error && !data && <p className="text-muted" aria-live="polite">טוען…</p>}
+      {data && !error && (
+        <>
+          <p className="text-sm text-muted" aria-live="polite">
+            {data.total === 0 ? (all ? "לא נמצאו בניינים מתאימים." : "עדיין אין כאן מודלים.")
+              : data.total === 1 ? "נמצא בניין אחד" : `${data.total.toLocaleString("he-IL")} בניינים`}
+          </p>
+          <ul style={{ listStyle: "none", padding: 0, margin: "0.75rem 0", display: "grid", gap: "0.6rem",
+            gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 17rem), 1fr))" }}>
+            {data.items.map((m) => (
+              <li key={m.id} className="card" style={{ padding: "0.8rem 1rem" }}>
+                <Link to={`/projects/models/${m.id}`} style={{ fontWeight: 600 }}>{m.name}</Link>
+                <div className="text-sm text-muted" style={{ marginTop: "0.3rem" }}>
+                  {m.city_name}, תיק <bdi>{m.tik}</bdi>
+                  {m.year ? `, ${m.year}` : ""}
+                  {" · "}
+                  {m.plans === 0 ? "בלי קובץ תוכנית" : m.plans === 1 ? "תוכנית אחת" : `${m.plans} תוכניות`}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {pages > 1 && (
+            <nav className="flex" aria-label="עמודי הרשימה" style={{ gap: "0.75rem", alignItems: "center", justifyContent: "center" }}>
+              <button type="button" disabled={page <= 1} onClick={() => go({ page: String(page - 1) })}>הקודם</button>
+              <span className="text-sm">עמוד {page} מתוך {pages}</span>
+              <button type="button" disabled={page >= pages} onClick={() => go({ page: String(page + 1) })}>הבא</button>
+            </nav>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

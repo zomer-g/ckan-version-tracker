@@ -1,0 +1,82 @@
+"""Building models and the permit plans they were read from (/projects/models).
+
+``BuildingPlan``  one file of a building file (תיק בניין), as downloaded from the
+                  municipal archive. The bytes sit once in object storage under
+                  their sha256, so two files that are the same document share them.
+``BuildingModel`` one building's volume model: ``body`` is the object the map
+                  מפה לעם draws, kept whole. One copy only, no versions: a
+                  correction replaces it.
+``BuildingModelPlan`` which plans a model was read from, and which pages.
+
+See app/api/building_models.py and app/services/building_models.py.
+"""
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import (BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String,
+                        UniqueConstraint)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database import Base
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class BuildingPlan(Base):
+    __tablename__ = "building_plans"
+    __table_args__ = (UniqueConstraint("city", "tik", "sha256", name="uq_building_plans_file"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    city: Mapped[str] = mapped_column(String(24), nullable=False)
+    tik: Mapped[str] = mapped_column(String(40), nullable=False)
+    # The document's number in its building file, and its id in the archive.
+    doc_no: Mapped[str | None] = mapped_column(String(40))
+    source_id: Mapped[str | None] = mapped_column(String(80))
+    source_url: Mapped[str] = mapped_column(String(600), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(400))
+    doc_date: Mapped[str | None] = mapped_column(String(20))
+    ext: Mapped[str] = mapped_column(String(8), nullable=False)
+    pages: Mapped[int | None] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # True once the stored bytes were read back and matched size and sha256.
+    ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+
+
+class BuildingModel(Base):
+    __tablename__ = "building_models"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    city: Mapped[str] = mapped_column(String(24), nullable=False)
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    tik: Mapped[str] = mapped_column(String(40), nullable=False)
+    year: Mapped[int | None] = mapped_column(Integer)
+    lng: Mapped[float] = mapped_column(Float, nullable=False)
+    lat: Mapped[float] = mapped_column(Float, nullable=False)
+    source_url: Mapped[str] = mapped_column(String(600), nullable=False)
+    # draft | published | removed
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="draft")
+    # Why a published model has no plan file. Only for models that were on the
+    # map before plans were kept (services/building_models.MAY_MISS_PLAN).
+    missing_plan: Mapped[str | None] = mapped_column(String(300))
+    body: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(255))
+
+
+class BuildingModelPlan(Base):
+    __tablename__ = "building_model_plans"
+
+    model_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("building_models.id", ondelete="CASCADE"), primary_key=True)
+    plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("building_plans.id"), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Page numbers from 1. None: the exact page is not recorded.
+    pages: Mapped[list | None] = mapped_column(JSONB)
+    # What it gave: "תוכנית קומה, חתך".
+    role: Mapped[str | None] = mapped_column(String(200))
