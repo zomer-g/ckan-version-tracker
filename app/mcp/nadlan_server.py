@@ -33,6 +33,7 @@ from app.mcp.auth import McpUser
 from app.mcp.usage import log_usage
 from app.services import (michrazim, nadlan_layers, nadlan_query, nadlan_search,
                           nadlan_sources, nadlan_text)
+from app.services.building_models import CITIES
 
 SERVER_NAME = "over-nadlan-mcp"
 SERVER_VERSION = "0.2.0"
@@ -226,7 +227,7 @@ TOOLS.append({
     "name": "building_models",
     "description": (
         "מודלים תלת-ממדיים של בניינים, שנבנו לפי תוכניות ההיתר מתיקי הבניין העירוניים "
-        "(ירושלים, תל אביב, חיפה, באר שבע), וקובצי התוכניות עצמם עם קישור להורדה. לפי "
+        f"({', '.join(c.name for c in CITIES.values())}), וקובצי התוכניות עצמם עם קישור להורדה. לפי "
         "גוש וחלקה, או לפי נקודה (lat+lon): הבניין שעומד בדיוק עליה, גם במקום שאין בו "
         "חלקה רשומה. share: איזה חלק משטח הבניין נמצא בחלקה."
     ),

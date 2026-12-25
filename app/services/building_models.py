@@ -97,6 +97,9 @@ def check_model(city: str, m: dict) -> None:
         raise BadModel("zero: not a height above sea level")
     if m.get("year") is not None and not (isinstance(m["year"], int) and 1800 <= m["year"] <= 2100):
         raise BadModel("year: not a year")
+    # over_building_models casts it to a number: one bad value would break that view for everyone.
+    if m.get("floors") is not None and not _num(m["floors"], 0, 200):
+        raise BadModel("floors: not a number of floors")
     floors = m.get("f")
     if not isinstance(floors, list) or not 1 <= len(floors) <= MAX_FLOORS:
         raise BadModel("f: no floors, or too many")
