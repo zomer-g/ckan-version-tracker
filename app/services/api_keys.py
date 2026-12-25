@@ -85,6 +85,9 @@ SCOPES: dict[str, Scope] = {
     # docs/analysis-api.md). Given to omap.org.il's server key; the route itself
     # also refuses anonymous callers, so this scope is the only way in.
     "analysis": Scope("ניתוח מתכונים על PostGIS (מפה לעם)", ("/api/analysis",), ()),
+    # Uploading building models and their permit plans (app/api/building_models.py).
+    # Reading them is open to everyone; every write route there demands this scope.
+    "models": Scope("העלאת מודלים של בניינים ותוכניות היתר", ("/api/building-models",), ()),
 }
 
 # Paths no scope may ever open, whatever is added to SCOPES (pinned in tests).

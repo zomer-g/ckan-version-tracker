@@ -149,6 +149,7 @@ export default function Navbar() {
         { to: "/projects/deals", label: t("nav.deals", 'עסקאות נדל"ן') },
         { to: "/projects/prices", label: t("nav.prices", "שקיפות מחירים") },
         { to: "/projects/engagements", label: t("nav.engagements", "דוחות התקשרויות") },
+        { to: "/projects/models", label: t("nav.models", "מודלים של בניינים") },
         // The rationale and the decision-1933 analysis used to sit under
         // "About"; they now live inside this project's page.
         { to: "/projects/1933", label: t("nav.project1933", "פרויקט 1933") },

@@ -5019,3 +5019,57 @@ export const userFeedback = {
   remove: (id: string) =>
     request<{ ok: boolean }>(`/admin/feedback/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
+
+// Building models and the permit plans they were read from (/projects/models).
+export interface BuildingFloor { k: string; b: number; t: number; r: number[][][] }
+
+export interface BuildingModelRow {
+  id: string;
+  city: string;
+  city_name: string;
+  name: string;
+  tik: string;
+  year: number | null;
+  lng: number;
+  lat: number;
+  updated_at: string | null;
+}
+
+export interface BuildingModelList {
+  total: number;
+  cities: { id: string; name: string; n: number }[];
+  items: (BuildingModelRow & { plans: number })[];
+}
+
+export interface BuildingPlanFile {
+  id: string;
+  tik: string;
+  doc_no: string | null;
+  name: string | null;
+  doc_date: string | null;
+  ext: string;
+  pages: number | null;
+  size: number;
+  sha256: string;
+  source_url: string;
+  used_pages: number[] | null;
+  role: string | null;
+  download_url: string;
+}
+
+export interface BuildingModelDetail extends BuildingModelRow {
+  archive: string;
+  source_url: string;
+  missing_plan: string | null;
+  model: { id: string; name: string; tik: string; at: number[]; zero: number; url?: string; f: BuildingFloor[] };
+  plans: BuildingPlanFile[];
+}
+
+export const buildingModels = {
+  list: (o: { city?: string; q?: string; limit?: number; offset?: number }) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(o)) if (v) p.set(k, String(v));
+    return request<BuildingModelList>(`/building-models?${p}`);
+  },
+  get: (id: string) => request<BuildingModelDetail>(`/building-models/${encodeURIComponent(id)}`),
+};

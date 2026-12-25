@@ -66,6 +66,7 @@ _STATIC_ROUTES: list[tuple[str, str, str]] = [
     ("/projects/deals", "weekly", "0.6"),
     ("/projects/prices", "daily", "0.6"),
     ("/projects/engagements", "weekly", "0.6"),
+    ("/projects/models", "weekly", "0.6"),
     ("/growth", "monthly", "0.5"),
     ("/security", "monthly", "0.4"),
     ("/knesset/guide", "monthly", "0.5"),
@@ -183,6 +184,24 @@ async def _build_sitemap() -> str:
                         count += 1
             except Exception:  # noqa: BLE001
                 logger.warning("sitemap: source pages skipped", exc_info=True)
+                await db.rollback()
+            # Building models: last and guarded, like the source pages.
+            try:
+                from app.models.building_model import BuildingModel
+                models = (
+                    await db.execute(
+                        select(BuildingModel.id, BuildingModel.updated_at)
+                        .where(BuildingModel.status == "published").order_by(BuildingModel.id)
+                    )
+                ).all()
+                for model_id, updated in models:
+                    if count >= _URL_CAP:
+                        break
+                    body += _url(f"/projects/models/{model_id}",
+                                 updated.date().isoformat() if updated else None, "monthly", "0.4")
+                    count += 1
+            except Exception:  # noqa: BLE001
+                logger.warning("sitemap: building models skipped", exc_info=True)
                 await db.rollback()
     except Exception:  # noqa: BLE001
         # A sitemap of the static routes still beats a 500: the crawler keeps a

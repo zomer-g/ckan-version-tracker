@@ -432,6 +432,22 @@ class StorageClient:
 
         return await asyncio.to_thread(_do)
 
+    async def presign_upload(self, key: str, *, content_type: str, size: int,
+                             expires_s: int = 3600) -> str:
+        """Presigned PUT URL for one whole object (up to 5 GB on S3/R2). Type
+        and length are signed: a client must send exactly these headers."""
+        if not self.is_configured():
+            raise RuntimeError("R2 storage is not configured")
+
+        def _do() -> str:
+            return self._get_client().generate_presigned_url(
+                "put_object",
+                Params={"Bucket": settings.s3_bucket, "Key": key,
+                        "ContentType": content_type, "ContentLength": size},
+                ExpiresIn=expires_s)
+
+        return await asyncio.to_thread(_do)
+
     async def presign_download(self, key_or_value: str, *,
                                filename: str | None = None,
                                expires_s: int = 3600) -> str | None:

@@ -335,6 +335,10 @@ _OVER_TITLES = {
     # דוחות התקשרויות (app/services/engagements.py).
     "over_engagements": "דוחות התקשרויות — כל שורות הדוחות הרבעוניים של משרדי הממשלה, בפורמט אחיד",
     "over_engagement_files": "דוחות התקשרויות — קבצי המקור ומיפוי הכותרות של כל קובץ",
+    # Building models and their permit plans: views, alembic 088.
+    "over_building_models": "מודלים של בניינים: המודלים שבאתר, לפי תוכניות היתר",
+    "over_building_plans": "מודלים של בניינים: קובצי התוכניות, עם קישור להורדה",
+    "over_building_model_plans": "מודלים של בניינים: איזה מודל נבנה מאיזו תוכנית ומאיזה עמוד",
     # OpenStreetMap layers (app/services/osm_layers.py).
     "over_osm_loads": "OpenStreetMap: יומן הטעינות השבועיות (תאריך הקובץ ומספר השורות בכל טבלה)",
 }
