@@ -84,6 +84,7 @@ from app.api.admin_api_keys import router as admin_api_keys_router
 from app.api.page_content import router as page_content_router
 from app.api.page_content import admin_router as admin_page_content_router
 from app.api.building_models import router as building_models_router
+from app.api import building_jobs
 from app.api.user_feedback import router as user_feedback_router
 from app.api.user_feedback import admin_router as admin_user_feedback_router
 from app.api.decision_analysis import router as decision_analysis_router
@@ -1044,6 +1045,8 @@ app.include_router(admin_api_keys_router)
 app.include_router(page_content_router)
 app.include_router(admin_page_content_router)
 app.include_router(building_models_router)
+app.include_router(building_jobs.site)
+app.include_router(building_jobs.worker)
 app.include_router(user_feedback_router)
 app.include_router(admin_user_feedback_router)
 app.include_router(decision_analysis_router)
