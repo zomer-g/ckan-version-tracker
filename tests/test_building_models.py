@@ -408,3 +408,13 @@ def test_the_western_negev_is_a_place_of_its_own():
     for bad in ({"id": "b7-1"}, {"at": [34.79, 31.25]}):
         with pytest.raises(B.BadModel):
             B.check_model("negev", {**m, **bad})
+
+
+def test_hof_ashkelon_is_a_place_of_its_own():
+    m = {**MODEL, "id": "hof-netiv-haasara-1", "at": [34.5392, 31.5723]}
+    B.check_model("hof-ashkelon", m)
+    for bad in ({"id": "neg-1"}, {"at": [34.4925, 31.4242]}):
+        with pytest.raises(B.BadModel):
+            B.check_model("hof-ashkelon", {**m, **bad})
+    with pytest.raises(B.BadModel):
+        B.check_model("negev", m)
