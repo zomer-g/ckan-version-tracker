@@ -4,7 +4,8 @@ Read side (public). מפה לעם (omap.org.il) draws the models from ``/export`
 
 * ``GET /api/building-models``                        a page of the published models
 * ``GET /api/building-models/export``                 every published model, whole (ETag)
-* ``GET /api/building-models/{id}``                   one model with its plans
+* ``GET /api/building-models/{id}``                   one model with its plans and parcels
+* ``GET /api/building-models/{id}/geojson``           its floors as a WGS84 file
 * ``GET /api/building-models/plans/{id}/download``    302 to the plan file
 
 Write side, only with an API key of scope ``models``:
@@ -22,6 +23,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import uuid
 from datetime import datetime, timezone
 
@@ -33,8 +35,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db, release_connection
-from app.models.building_model import BuildingModel, BuildingModelPlan, BuildingPlan
+from app.models.building_model import (BuildingModel, BuildingModelParcel, BuildingModelPlan,
+                                       BuildingPlan)
 from app.rate_limit import limiter
+from app.services import building_model_links as links
 from app.services import building_models as B
 from app.services.storage_client import storage_client
 
@@ -122,16 +126,6 @@ class ModelIn(BaseModel):
     missing_plan: str | None = Field(None, max_length=300)
 
 
-def _plan_view(p: BuildingPlan, link: BuildingModelPlan) -> dict:
-    return {
-        "id": str(p.id), "tik": p.tik, "doc_no": p.doc_no, "name": p.name,
-        "doc_date": p.doc_date, "ext": p.ext, "pages": p.pages, "size": p.size,
-        "sha256": p.sha256, "source_url": p.source_url,
-        "used_pages": link.pages, "role": link.role,
-        "download_url": f"/api/building-models/plans/{p.id}/download",
-    }
-
-
 def _row_view(m: BuildingModel) -> dict:
     return {
         "id": m.id, "city": m.city, "city_name": B.CITIES[m.city].name, "name": m.name,
@@ -148,11 +142,23 @@ async def list_models(
     request: Request,
     city: str | None = Query(None),
     q: str | None = Query(None, max_length=100),
+    gush: int | None = Query(None, ge=1, le=99_999_999),
+    helka: int | None = Query(None, ge=0, le=99_999_999, description="with gush"),
+    lat: float | None = Query(None, ge=29.0, le=34.0),
+    lon: float | None = Query(None, ge=33.0, le=36.5),
+    radius_m: float = Query(100, gt=0, le=5000, description="with lat and lon"),
     limit: int = Query(60, ge=1, le=200),
     offset: int = Query(0, ge=0, le=100_000),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Published models by name, with the count of each city."""
+    """Published models by name, with the count of each city.
+
+    Narrowed by city, by words of the name or the building file, by the parcel
+    (``gush``, ``helka``) a building stands on, or by distance from a point."""
+    if (lat is None) != (lon is None):
+        raise HTTPException(422, "lat and lon go together")
+    if helka is not None and gush is None:
+        raise HTTPException(422, "helka needs gush")
     where = [BuildingModel.status == "published"]
     counts = (await db.execute(
         select(BuildingModel.city, func.count()).where(*where).group_by(BuildingModel.city))).all()
@@ -162,6 +168,14 @@ async def list_models(
         w = "%" + word.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
         where.append(or_(BuildingModel.name.ilike(w, escape="\\"),
                          BuildingModel.tik.ilike(w, escape="\\")))
+    if gush is not None:
+        on = select(BuildingModelParcel.model_id).where(BuildingModelParcel.gush == gush)
+        where.append(BuildingModel.id.in_(on if helka is None else on.where(BuildingModelParcel.helka == helka)))
+    if lat is not None:
+        # Flat metres: exact enough within five kilometres.
+        dy = (BuildingModel.lat - lat) * 110_900
+        dx = (BuildingModel.lng - lon) * (111_320 * math.cos(math.radians(lat)))
+        where.append(dx * dx + dy * dy <= radius_m * radius_m)
     total = (await db.execute(select(func.count()).select_from(BuildingModel).where(*where))).scalar_one()
     plans = (select(func.count()).select_from(BuildingModelPlan)
              .where(BuildingModelPlan.model_id == BuildingModel.id).scalar_subquery())
@@ -237,20 +251,35 @@ async def download_plan(request: Request, plan_id: str, db: AsyncSession = Depen
     return RedirectResponse(url, status_code=302, headers={"Cache-Control": "no-store"})
 
 
+@router.get("/{model_id}/geojson")
+@limiter.limit("60/minute")
+async def model_geojson(request: Request, model_id: str, db: AsyncSession = Depends(get_db)) -> Response:
+    """The model as a file for GIS and 3D tools: a polygon per floor, its base and
+    top in metres from the plan's 0.00, and that 0.00 above sea level."""
+    m = await db.get(BuildingModel, model_id)
+    if m is None or m.status != "published":
+        raise HTTPException(404, NO_MODEL)
+    body = json.dumps(B.geojson(m.body, m.source_url), ensure_ascii=False, separators=(",", ":"))
+    return Response(body, media_type="application/geo+json", headers={
+        "Content-Disposition": f'attachment; filename="{m.id}.geojson"', "Cache-Control": "public, max-age=300"})
+
+
 @router.get("/{model_id}")
 @limiter.limit("120/minute")
 async def get_model(request: Request, model_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     m = await db.get(BuildingModel, model_id)
     if m is None or m.status != "published":
         raise HTTPException(404, NO_MODEL)
-    links = (await db.execute(
+    rows = (await db.execute(
         select(BuildingPlan, BuildingModelPlan)
         .join(BuildingModelPlan, BuildingModelPlan.plan_id == BuildingPlan.id)
         .where(BuildingModelPlan.model_id == m.id, BuildingPlan.ready.is_(True))
         .order_by(BuildingModelPlan.position))).all()
     return {**_row_view(m), "archive": B.CITIES[m.city].archive, "source_url": m.source_url,
             "missing_plan": m.missing_plan, "model": m.body,
-            "plans": [_plan_view(p, link) for p, link in links]}
+            "parcels": await links.parcels_of(db, m.id),
+            "geojson_url": f"/api/building-models/{m.id}/geojson",
+            "plans": [B.plan_view(p, link) for p, link in rows]}
 
 
 # ── writing ──────────────────────────────────────────────────────────────────
@@ -383,6 +412,8 @@ async def put_model(request: Request, model_id: str, body: ModelIn,
     m.lng, m.lat, m.source_url = b["at"][0], b["at"][1], source
     m.status, m.missing_plan, m.body = body.status, missing, b
     m.updated_at, m.updated_by = now, f"api-key:{key.label}"[:255]
+    # Its parcels are looked up again by the scheduler (services/building_model_links).
+    m.footprint, m.parcels_at = B.footprint(b), None
     try:
         await db.flush()
         await db.execute(delete(BuildingModelPlan).where(BuildingModelPlan.model_id == model_id))

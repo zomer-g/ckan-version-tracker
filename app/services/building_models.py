@@ -143,3 +143,83 @@ def object_key(sha256: str, ext: str) -> str:
 
 def plan_filename(tik: str, doc_no: str | None, ext: str) -> str:
     return re.sub(r"[^\w.\-]+", "-", f"{tik}{'_' + doc_no if doc_no else ''}").strip("-") + f".{ext}"
+
+
+# ── on the map ───────────────────────────────────────────────────────────────
+
+KIND_NAMES = {"basement": "מרתף", "ground": "קומת קרקע", "upper": "קומה",
+              "roof_room": "גג", "balcony": "מרפסת"}
+MAX_PRINTS = 200
+
+
+def _area(r: list) -> float:
+    return sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(r, r[1:] + r[:1])) / 2
+
+
+def _lnglat(m: dict, p: list) -> list[float]:
+    """Metres east and north of the model's point, as WGS84."""
+    lng, lat = m["at"]
+    return [round(lng + p[0] / (111320 * math.cos(math.radians(lat))), 7), round(lat + p[1] / 110900, 7)]
+
+
+def _closed(m: dict, ring: list, ccw: bool) -> list:
+    r = ring if (_area(ring) > 0) == ccw else ring[::-1]
+    out = [_lnglat(m, p) for p in r]
+    return out if out[0] == out[-1] else [*out, out[0]]
+
+
+def footprint(m: dict) -> list:
+    """The outer outlines of what stands above the ground, each once, the largest
+    first. Balconies and buried floors do not say which parcel a building is on."""
+    use = [f for f in m["f"] if f["t"] > 0 and f["k"] != "balcony"] or m["f"]
+    seen, out = set(), []
+    for f in sorted(use, key=lambda f: -abs(_area(f["r"][0]))):
+        key = frozenset((round(p[0], 1), round(p[1], 1)) for p in f["r"][0])
+        if key not in seen and abs(_area(f["r"][0])) > 0.5:
+            seen.add(key)
+            out.append(_closed(m, f["r"][0], True))
+    return out[:MAX_PRINTS]
+
+
+def footprint_wkt(prints: list) -> str:
+    return "GEOMETRYCOLLECTION(" + ", ".join(
+        "POLYGON((" + ", ".join(f"{x} {y}" for x, y in r) + "))" for r in prints) + ")" \
+        if prints else "GEOMETRYCOLLECTION EMPTY"
+
+
+def inside(prints: list | None, lng: float, lat: float) -> bool:
+    for r in prints or []:
+        hit = False
+        for (x1, y1), (x2, y2) in zip(r, r[1:]):
+            if (y1 > lat) != (y2 > lat) and lng < (x2 - x1) * (lat - y1) / (y2 - y1) + x1:
+                hit = not hit
+        if hit:
+            return True
+    return False
+
+
+def geojson(m: dict, source: str) -> dict:
+    """The floors as WGS84 polygons, heights in metres from the plan's 0.00."""
+    return {
+        "type": "FeatureCollection", "name": m["name"], "source": source,
+        "note": "מודל נפח לפי תוכנית הבניין, לא מדידה של מה שנבנה. ייתכנו טעויות.",
+        "features": [{
+            "type": "Feature",
+            "properties": {"id": m["id"], "name": m["name"], "tik": m["tik"],
+                           "floor": KIND_NAMES.get(f["k"], f["k"]), "base_m": f["b"], "top_m": f["t"],
+                           "zero_above_sea_m": m["zero"]},
+            "geometry": {"type": "Polygon",
+                         "coordinates": [_closed(m, r, i == 0) for i, r in enumerate(f["r"])]},
+        } for f in m["f"]],
+    }
+
+
+def plan_view(p, link) -> dict:
+    """A plan file (BuildingPlan) as one model (its BuildingModelPlan) uses it."""
+    return {
+        "id": str(p.id), "tik": p.tik, "doc_no": p.doc_no, "name": p.name,
+        "doc_date": p.doc_date, "ext": p.ext, "pages": p.pages, "size": p.size,
+        "sha256": p.sha256, "source_url": p.source_url,
+        "used_pages": link.pages, "role": link.role,
+        "download_url": f"/api/building-models/plans/{p.id}/download",
+    }

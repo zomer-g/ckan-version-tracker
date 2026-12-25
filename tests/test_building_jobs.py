@@ -23,7 +23,8 @@ from app.api_key_middleware import ApiKeyMiddleware  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.models.building_job import BuildingModelJob, BuildingModelSpend  # noqa: E402
-from app.models.building_model import BuildingModel, BuildingModelPlan, BuildingPlan  # noqa: E402
+from app.models.building_model import (BuildingModel, BuildingModelParcel,  # noqa: E402
+                                       BuildingModelPlan, BuildingPlan)
 from app.rate_limit import limiter  # noqa: E402
 from app.services import api_keys as K  # noqa: E402
 from tests.test_building_models import MODEL, PDF, WRITE, Storage  # noqa: E402
@@ -46,7 +47,8 @@ def world(monkeypatch):
     async def setup():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all, tables=[t.__table__ for t in (
-                BuildingPlan, BuildingModel, BuildingModelPlan, BuildingModelJob, BuildingModelSpend)])
+                BuildingPlan, BuildingModel, BuildingModelPlan, BuildingModelParcel,
+                BuildingModelJob, BuildingModelSpend)])
     asyncio.run(setup())
 
     async def _db():

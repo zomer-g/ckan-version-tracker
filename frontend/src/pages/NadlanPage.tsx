@@ -24,6 +24,7 @@ import type { GeoJsonObject } from "geojson";
 import {
   nadlan, NadlanEnvelope, NadlanProperty, NadlanSearch, NadlanStats,
 } from "../api/client";
+import { BuildingModelPicker } from "../components/nadlan/BuildingModels";
 import NadlanResultCard from "../components/nadlan/NadlanResultCard";
 import NadlanSearchResults from "../components/nadlan/NadlanSearchResults";
 
@@ -217,6 +218,10 @@ export default function NadlanPage() {
   }, [env, expanded]);
 
   const results: NadlanProperty[] = useMemo(() => env?.data ?? [], [env]);
+  const loose = useMemo(() => {
+    const shown = new Set(results.flatMap((p) => p.building_models ?? []).map((m) => m.id));
+    return (env?.building_models ?? []).filter((m) => !shown.has(m.id));
+  }, [env, results]);
 
   // An answer without a parcel still knows roughly WHERE: the address's own
   // point, the middle of its street, or the town. The map used to stay on the
@@ -614,6 +619,14 @@ export default function NadlanPage() {
               ) : (
                 <div className="text-sm text-muted">לא נמצאו חלקות להזנה הזו.</div>
               )
+            )}
+
+            {/* The building under the point stands on none of the parcels found. */}
+            {!loading && loose.length > 0 && (
+              <section className="card nadlan-property">
+                <h3 style={{ margin: "0 0 0.6rem", fontSize: "1.15rem" }}>הבניין שבנקודה: {loose[0].name}</h3>
+                <BuildingModelPicker key={loose[0].id} models={loose} />
+              </section>
             )}
 
             {results.map((p) => (

@@ -86,12 +86,18 @@ SCOPES: dict[str, Scope] = {
     # also refuses anonymous callers, so this scope is the only way in.
     "analysis": Scope("ניתוח מתכונים על PostGIS (מפה לעם)", ("/api/analysis",), ()),
     # Uploading building models and their permit plans (app/api/building_models.py).
-    # Reading them is open to everyone; every write route there demands this scope.
+    # Reading them is open to everyone, with or without a key of any scope
+    # (READ_FOR_ALL); every write route there demands this scope.
     "models": Scope("העלאת מודלים של בניינים ותוכניות היתר", ("/api/building-models", "/api/building-jobs"), ()),
 }
 
 # Paths no scope may ever open, whatever is added to SCOPES (pinned in tests).
 NEVER_IN_SCOPE = ("/api/admin", "/api/worker", "/api/auth", "/api/connector")
+
+
+# Read by GET with a valid key of ANY scope, at that key's rate: public data whose
+# scope is about writing. A נדל"ן לעם key follows its links into the models.
+READ_FOR_ALL = ("/api/building-models",)
 
 
 def _under(path: str, prefix: str) -> bool:
@@ -218,7 +224,9 @@ class ApiKeyPrincipal:
     expires_at: datetime | None
     revoked: bool
 
-    def allows_path(self, path: str) -> bool:
+    def allows_path(self, path: str, method: str = "POST") -> bool:
+        if method in ("GET", "HEAD") and any(_under(path, p) for p in READ_FOR_ALL):
+            return True
         s = scope_of_path(path)
         return s is not None and s in self.scopes
 

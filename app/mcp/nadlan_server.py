@@ -124,6 +124,11 @@ TOOLS: list[dict] = [
                     "type": "boolean",
                     "description": "לצרף את האזור הסטטיסטי (ברירת מחדל: כן)",
                 },
+                "include_building_models": {
+                    "type": "boolean",
+                    "description": "לצרף מודלים תלת-ממדיים של הבניינים שבחלקה וקישורי הורדה "
+                                   "לתוכניות ההיתר שלהם (ברירת מחדל: כן)",
+                },
                 "include_addresses": {
                     "type": "boolean",
                     "description": "לצרף את רשימת הכתובות המקושרות (ברירת מחדל: כן)",
@@ -214,6 +219,23 @@ TOOLS.append({
                                    "helka": {"type": "integer"},
                                    "limit": {"type": "integer", "description": "1-200"}},
                     "required": ["gush", "helka"]},
+})
+
+
+TOOLS.append({
+    "name": "building_models",
+    "description": (
+        "מודלים תלת-ממדיים של בניינים, שנבנו לפי תוכניות ההיתר מתיקי הבניין העירוניים "
+        "(ירושלים, תל אביב, חיפה, באר שבע), וקובצי התוכניות עצמם עם קישור להורדה. לפי "
+        "גוש וחלקה, או לפי נקודה (lat+lon): הבניין שעומד בדיוק עליה, גם במקום שאין בו "
+        "חלקה רשומה. share: איזה חלק משטח הבניין נמצא בחלקה."
+    ),
+    "inputSchema": {"type": "object",
+                    "properties": {"gush": {"type": "integer"},
+                                   "helka": {"type": "integer"},
+                                   "suffix": {"type": "integer", "description": "תת-גוש"},
+                                   "lat": {"type": "number"},
+                                   "lon": {"type": "number"}}},
 })
 
 
@@ -416,7 +438,9 @@ async def _tool_lookup(request, db, user, a) -> tuple[dict, int]:
         include_addresses=_flag(a.get("include_addresses")),
         with_geometry=_flag(a.get("include_geometry"), False),
         with_stat_area=_flag(a.get("include_stat_area")),
-        with_deals=_flag(a.get("include_deals")))
+        with_deals=_flag(a.get("include_deals")),
+        with_models=_flag(a.get("include_building_models")),
+        point=(mode["lat"], mode["lon"]) if mode["mode"] == "point" else None)
     out = {**SOURCE_NOTE, "query": mode, "properties": data,
            "count": len(data), "caveats": _caveats()}
     if mode["mode"] == "address":
@@ -507,6 +531,21 @@ async def _parcel(a: dict) -> dict:
         raise ValueError(f"לא נמצאה חלקה {gush}/{helka}"
                          + (f" (תת-גוש {suffix})" if suffix is not None else ""))
     return parcel
+
+
+async def _tool_building_models(request, db, user, a) -> tuple[dict, int]:
+    from app.services import building_model_links
+    if a.get("gush") is not None and a.get("helka") is not None:
+        key = (await _parcel(a))["parcel_key"]
+        data, where = (await building_model_links.for_parcels([key]))[key], {"parcel_key": key}
+    elif a.get("lat") is not None and a.get("lon") is not None:
+        where = {"lat": float(a["lat"]), "lon": float(a["lon"])}
+        data = await building_model_links.at_point(where["lat"], where["lon"])
+    else:
+        raise ValueError("נדרשים gush ו-helka, או lat ו-lon")
+    return {**SOURCE_NOTE, "query": where, "building_models": data,
+            "note": "מודל נפח לפי תוכנית, לא מדידה של מה שנבנה. הצמידו לתשובה את "
+                    "page_url ואת download_url של התוכניות."}, len(data)
 
 
 async def _tool_layer_catalog(request, db, user, a) -> tuple[dict, int]:
@@ -615,6 +654,7 @@ _IMPL = {
     "suggest_streets": _tool_suggest_streets,
     "parcel_geometry": _tool_parcel_geometry,
     "coverage_stats": _tool_coverage,
+    "building_models": _tool_building_models,
 }
 
 

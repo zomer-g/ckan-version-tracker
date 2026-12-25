@@ -37,6 +37,20 @@ _PARCEL = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _no_models(monkeypatch):
+    """No building has a model, unless a test says so: there is no database here."""
+    from app.services import building_model_links
+
+    async def _for(keys, point=None, floors=False):
+        return {k: [] for k in keys}
+
+    async def _at(lat, lon):
+        return []
+    monkeypatch.setattr(building_model_links, "for_parcels", _for)
+    monkeypatch.setattr(building_model_links, "at_point", _at)
+
+
 @pytest.fixture
 def client(monkeypatch):
     async def _ready():
@@ -790,3 +804,36 @@ def test_free_text_address_in_q_gets_a_hint_not_a_500(client, monkeypatch):
     assert r.status_code == 200, r.text
     assert r.json()["query"]["mode"] == "address_text"
     assert r.json()["hint"]
+
+
+# ── building models ──────────────────────────────────────────────────────────
+def _models(monkeypatch, broken=False):
+    from app.services import building_model_links as L
+
+    async def _for(keys, point=None, floors=False):
+        if broken:
+            raise RuntimeError("no database")
+        return {k: [{"id": "p-1", "plans": [], "at_point": point is not None}] for k in keys}
+
+    async def _at(lat, lon):
+        return [{"id": "p-1"}]
+    monkeypatch.setattr(L, "for_parcels", _for)
+    monkeypatch.setattr(L, "at_point", _at)
+
+
+def test_a_property_carries_its_building_models(client, monkeypatch):
+    _stub_lookup(monkeypatch)
+    _models(monkeypatch)
+    r = client.get("/api/nadlan/parcel/6319/225").json()
+    assert r["data"][0]["building_models"][0]["id"] == "p-1"
+    r = client.get("/api/nadlan/point?lat=32.0789&lon=34.9171").json()
+    assert r["building_models"] == [{"id": "p-1"}] and r["data"][0]["building_models"][0]["at_point"]
+    r = client.get("/api/nadlan/lookup?gush=6319&helka=225&fields=identity,building_models").json()
+    assert set(r["data"][0]) == {"parcel_key", "identity", "building_models"}
+
+
+def test_a_property_still_answers_when_the_models_do_not(client, monkeypatch):
+    _stub_lookup(monkeypatch)
+    _models(monkeypatch, broken=True)
+    r = client.get("/api/nadlan/parcel/6319/225")
+    assert r.status_code == 200 and r.json()["data"][0]["building_models"] is None

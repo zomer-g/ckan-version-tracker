@@ -21,10 +21,13 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from app.api import building_models as A  # noqa: E402
 from app.api_key_middleware import ApiKeyMiddleware  # noqa: E402
 from app.database import APP_TABLES, Base, get_db  # noqa: E402
-from app.models.building_model import BuildingModel, BuildingModelPlan, BuildingPlan  # noqa: E402
+from app.models.building_model import (BuildingModel, BuildingModelParcel,  # noqa: E402
+                                       BuildingModelPlan, BuildingPlan)
 from app.rate_limit import limiter  # noqa: E402
 from app.services import api_keys as K  # noqa: E402
+from app.services import building_model_links as L  # noqa: E402
 from app.services import building_models as B  # noqa: E402
+from app.services import nadlan_query  # noqa: E402
 from scripts import push_building_models as push  # noqa: E402
 
 PDF = b"%PDF-1.4 " + b"x" * 500
@@ -70,7 +73,8 @@ def client(store, monkeypatch):
     async def setup():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all, tables=[
-                BuildingPlan.__table__, BuildingModel.__table__, BuildingModelPlan.__table__])
+                BuildingPlan.__table__, BuildingModel.__table__, BuildingModelPlan.__table__,
+                BuildingModelParcel.__table__])
     asyncio.run(setup())
 
     async def _db():
@@ -84,6 +88,8 @@ def client(store, monkeypatch):
         return K.ApiKeyPrincipal(id=uuid.uuid4(), label="ירושלים", prefix="x", scopes=frozenset({scope}),
                                  tier="basic", expires_at=None, revoked=False)
     monkeypatch.setattr(K, "verify", verify)
+    monkeypatch.setattr(L, "async_session", Session)
+    monkeypatch.setattr(L, "background_session", Session)
     monkeypatch.setattr(K, "extract_key", lambda h: h.get("x-api-key"))
     A._export.update(version=None, body=b"")
     app = FastAPI()
@@ -131,7 +137,7 @@ def test_only_a_models_key_writes(client, headers, status):
 
 
 def test_the_tables_are_private_and_the_scope_is_its_own():
-    assert {"building_plans", "building_models", "building_model_plans"} <= APP_TABLES
+    assert {"building_plans", "building_models", "building_model_plans", "building_model_parcels"} <= APP_TABLES
     assert K.scope_of_path("/api/building-models/export") == "models"
     assert K.scope_of_path("/api/buildings/floors") == "site"
 
@@ -302,3 +308,94 @@ def test_the_script_finds_problems_before_sending(tmp_path):
         assert part in text
     (tmp_path / "m.json").write_text(json.dumps({"city": "jerusalem", "models": items}), encoding="utf-8")
     assert push.main([str(tmp_path / "m.json"), "--dry-run"]) == 1
+
+
+# ── parcels, for נדל"ן לעם ───────────────────────────────────────────────────
+
+@pytest.fixture()
+def parcels(monkeypatch):
+    """The parcel layer: what the database answers for each outline."""
+    on = {MODEL["id"]: [("30001-0-7", 0.03), ("30001-0-5", 0.3), ("30001-0-4", 0.67), (None, 0.5)]}
+    asked = []
+
+    async def ready():
+        return True
+
+    async def fetch(sql, ids, wkts):
+        asked.append(list(ids))
+        assert all(w.startswith("GEOMETRYCOLLECTION(POLYGON((") for w in wkts)
+        if "p-bad" in ids:
+            raise RuntimeError("invalid outline")
+        return [{"id": i, "parcel_key": k, "share": s} for i in ids for k, s in on.get(i, [])]
+    monkeypatch.setattr(nadlan_query, "is_ready", ready)
+    monkeypatch.setattr(nadlan_query, "_fetch", fetch)
+    return asked
+
+
+def test_a_model_is_found_by_the_parcels_it_stands_on(client, store, parcels):
+    pid = add_plan(client, store)
+    put(client, plans=[pid])
+    url = f"/api/building-models/{MODEL['id']}"
+    assert client.get(url).json()["parcels"] == []
+    assert asyncio.run(L.link_pending()) == 1
+    got = client.get(url).json()["parcels"]
+    assert [(p["parcel_key"], p["share"]) for p in got] == [("30001-0-4", 0.67), ("30001-0-5", 0.3)]
+    assert asyncio.run(L.link_pending()) == 0 and len(parcels) == 1        # not asked again
+
+    n = lambda **p: client.get("/api/building-models", params=p).json()["total"]  # noqa: E731
+    assert n(gush=30001) == n(gush=30001, helka=5) == 1 and n(gush=30001, helka=7) == 0
+    assert client.get("/api/building-models", params={"helka": 5}).status_code == 422
+
+    (m,) = asyncio.run(L.for_parcels(["30001-0-4", "9-0-9"]))["30001-0-4"]
+    assert m["share"] == 0.67 and "model" not in m
+    assert m["plans"][0]["download_url"] == f"https://www.over.org.il/api/building-models/plans/{pid}/download"
+    assert asyncio.run(L.for_parcels(["30001-0-4"], floors=True))["30001-0-4"][0]["model"] == MODEL
+
+    put(client, {**MODEL, "at": [35.21, 31.79]}, plans=[pid])                # moved: looked up again
+    assert asyncio.run(L.link_pending()) == 1
+    client.delete(url, params={"city": "jerusalem"}, headers=WRITE)
+    assert asyncio.run(L.for_parcels(["30001-0-4"]))["30001-0-4"] == []
+
+
+def test_one_bad_outline_does_not_hold_the_others(client, store, parcels):
+    pid = add_plan(client, store)
+    put(client, plans=[pid])
+    put(client, {**MODEL, "id": "p-bad"}, plans=[pid])
+    assert asyncio.run(L.link_pending()) == 2
+    assert len(client.get(f"/api/building-models/{MODEL['id']}").json()["parcels"]) == 2
+    assert asyncio.run(L.link_pending()) == 0
+
+
+def test_the_building_under_a_point(client, store, parcels):
+    pid = add_plan(client, store)
+    put(client, plans=[pid])
+    asyncio.run(L.link_pending())
+    (m,) = asyncio.run(L.at_point(31.78, 35.2))
+    assert m["at_point"] and len(m["plans"]) == 1
+    assert asyncio.run(L.at_point(31.78 + 8 / 110900, 35.2)) == []         # 8 m north, outside
+    near = lambda **p: client.get("/api/building-models", params={"lat": 31.78, **p})  # noqa: E731
+    assert near(lon=35.2005, radius_m=60).json()["total"] == 1
+    assert near(lon=35.2005, radius_m=40).json()["total"] == 0
+    assert near().status_code == 422
+
+
+def test_the_model_as_geojson(client, store):
+    put(client, plans=[add_plan(client, store)])
+    r = client.get(f"/api/building-models/{MODEL['id']}/geojson")
+    assert r.headers["content-type"].startswith("application/geo+json")
+    ring = r.json()["features"][0]["geometry"]["coordinates"][0]
+    assert len(ring) == 5 and ring[0] == ring[4] and abs(ring[0][0] - 35.2) < 1e-4
+    assert client.get("/api/building-models/p-none/geojson").status_code == 404
+
+
+def test_any_valid_key_reads(client, store):
+    put(client, plans=[add_plan(client, store)])
+    assert client.get("/api/building-models", headers={"X-API-Key": "over_site"}).status_code == 200
+    assert client.get("/api/building-models", headers={"X-API-Key": "over_x"}).status_code == 401
+
+
+def test_buried_floors_and_balconies_do_not_place_a_building():
+    big = [[-50, -50], [50, -50], [50, 50], [-50, 50]]
+    m = {**MODEL, "f": [{"k": "basement", "b": -6, "t": 0, "r": [big]}, {"k": "balcony", "b": 3, "t": 4, "r": [big]},
+                        *MODEL["f"], {**MODEL["f"][0], "b": 3.3, "t": 6}]}
+    assert B.footprint(m) == B.footprint(MODEL) and len(B.footprint(m)) == 1

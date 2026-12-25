@@ -1,89 +1,134 @@
 import type { BuildingFloor } from "../api/client";
 
-// A building model as flat faces for an SVG: parallel projection from above,
-// far faces first. Floors that lie wholly under the ground are left out.
+// A building model drawn in software on a plain canvas: parallel projection and a
+// depth buffer, so it is right from every side, from above and from below, and
+// needs no WebGL and no library. The scale is one for the model and the canvas,
+// never fitted to the angle: turning does not zoom, and nothing is ever cut.
 
-export interface Face { d: string; fill: string; stroke: string }
+type V3 = [number, number, number];
+interface Face { rings: V3[][]; n: V3; rgb: V3 }
+interface Edge { a: V3; b: V3; n: V3[]; rgb: V3 }
+/** Points are metres from the middle of the model: east, north, up. */
+export interface Scene { faces: Face[]; edges: Edge[]; rXY: number; r: number }
 
-const HUE: Record<string, [number, number, number]> = {
+const HUE: Record<string, V3> = {
   basement: [120, 113, 108], ground: [214, 178, 130], upper: [226, 204, 170],
   roof_room: [186, 146, 110], balcony: [198, 188, 172],
 };
-const TILT = (35 * Math.PI) / 180;
+/** Two walls that turn less than this between them are one curved wall. */
+const SHARP = Math.cos((25 * Math.PI) / 180);
+const PAD = 0.94;
 
-const shade = (k: string, by: number) =>
-  `rgb(${(HUE[k] ?? HUE.upper).map((v) => Math.round(Math.min(255, v * by))).join(",")})`;
 const area = (r: number[][]) =>
   r.reduce((a, p, i) => { const q = r[(i + 1) % r.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0);
 
-export function drawModel(floors: BuildingFloor[], turnDeg: number): { faces: Face[]; box: number[] } {
-  const a = (turnDeg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-  const sin = Math.sin(TILT), cos = Math.cos(TILT);
+export function buildScene(floors: BuildingFloor[]): Scene {
+  // Floors that lie wholly under the ground are left out, unless there is nothing else.
   const shown = floors.filter((f) => f.t > 0);
-  const use = shown.length ? shown : floors;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  const at = (p: number[], z: number) => {
-    // after the turn: x to the right, d away from the viewer
-    const x = p[0] * c - p[1] * s, d = p[0] * s + p[1] * c;
-    const X = x, Y = -d * sin - z * cos;
-    x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
-    return `${X.toFixed(2)} ${Y.toFixed(2)}`;
-  };
-  const depth = (p: number[]) => p[0] * s + p[1] * c;
-  const near = (f: BuildingFloor) => Math.min(...f.r[0].map(depth));
-  const order = use.map((f) => ({ f, base: Math.max(f.b, 0), near: near(f) }))
-    .sort((p, q) => p.base - q.base || q.near - p.near);
+  const use = (shown.length ? shown : floors)
+    .map((f) => ({ ...f, b: shown.length ? Math.max(f.b, 0) : f.b }));
+  const pts = use.flatMap((f) => f.r[0]);
+  const mid = (v: number[]) => (v.reduce((a, b) => Math.min(a, b), Infinity) + v.reduce((a, b) => Math.max(a, b), -Infinity)) / 2;
+  const cx = mid(pts.map((p) => p[0])), cy = mid(pts.map((p) => p[1]));
+  const cz = mid(use.flatMap((f) => [f.b, f.t]));
 
-  const faces: Face[] = [];
-  for (const { f, base } of order) {
-    const walls: { d: string; fill: string; depth: number }[] = [];
+  const faces: Face[] = [], edges: Edge[] = [];
+  let rXY = 0, r = 0;
+  for (const f of use) {
+    const rgb = HUE[f.k] ?? HUE.upper, line = rgb.map((v) => v * 0.55) as V3;
+    const top: V3[][] = [], bottom: V3[][] = [];
     f.r.forEach((ring, i) => {
-      const r = area(ring) > 0 === (i === 0) ? ring : ring.slice().reverse();
-      r.forEach((p, j) => {
-        const q = r[(j + 1) % r.length], dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy);
-        if (!len) return;
-        // outward normal of a counter-clockwise outline, turned like the model
-        const nx = (dy * c + dx * s) / len, nd = (dy * s - dx * c) / len;
-        if (nd >= 0) return; // faces away
-        walls.push({
-          d: `M${at(p, base)}L${at(q, base)}L${at(q, f.t)}L${at(p, f.t)}Z`,
-          fill: shade(f.k, 0.72 + 0.16 * nx), depth: depth(p) + depth(q),
-        });
+      // outer outlines run counter-clockwise and holes clockwise: the wall's
+      // outside is then always on the right
+      const dir = area(ring) > 0 === (i === 0) ? ring : ring.slice().reverse();
+      const at = dir.filter((p, j) => { const q = dir[(j + 1) % dir.length]; return p[0] !== q[0] || p[1] !== q[1]; });
+      if (at.length < 3) return;
+      const up = at.map((p): V3 => [p[0] - cx, p[1] - cy, f.t - cz]);
+      const dn = at.map((p): V3 => [p[0] - cx, p[1] - cy, f.b - cz]);
+      const ns = at.map((p, j): V3 => {
+        const q = at[(j + 1) % at.length], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy);
+        return [dy / l, -dx / l, 0];
+      });
+      top.push(up); bottom.push(dn);
+      at.forEach((_, j) => {
+        const k = (j + 1) % at.length, before = ns[(j + at.length - 1) % at.length];
+        const flat = Math.hypot(up[j][0], up[j][1]);
+        rXY = Math.max(rXY, flat);
+        r = Math.max(r, Math.hypot(flat, up[j][2]), Math.hypot(flat, dn[j][2]));
+        faces.push({ rings: [[dn[j], dn[k], up[k], up[j]]], n: ns[j], rgb });
+        edges.push({ a: up[j], b: up[k], n: [ns[j], [0, 0, 1]], rgb: line });
+        edges.push({ a: dn[j], b: dn[k], n: [ns[j], [0, 0, -1]], rgb: line });
+        if (before[0] * ns[j][0] + before[1] * ns[j][1] < SHARP)
+          edges.push({ a: dn[j], b: up[j], n: [before, ns[j]], rgb: line });
       });
     });
-    walls.sort((p, q) => q.depth - p.depth);
-    for (const w of walls) faces.push({ d: w.d, fill: w.fill, stroke: w.fill });
-    faces.push({
-      d: f.r.map((r) => `M${r.map((p) => at(p, f.t)).join("L")}Z`).join(""),
-      fill: shade(f.k, 1.04), stroke: shade(f.k, 0.6),
-    });
+    if (top.length) faces.push({ rings: top, n: [0, 0, 1], rgb }, { rings: bottom, n: [0, 0, -1], rgb });
   }
-  const pad = Math.max(x1 - x0, y1 - y0) * 0.05 || 1;
-  return { faces, box: [x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad] };
+  return { faces, edges, rXY: rXY || 1, r: r || 1 };
 }
 
-const KIND: Record<string, string> = {
-  basement: "מרתף", ground: "קומת קרקע", upper: "קומה", roof_room: "גג", balcony: "מרפסת",
-};
+/** Pixels to a metre: the largest at which the model stays whole at every angle. */
+export const fixedScale = (s: Scene, w: number, h: number) =>
+  Math.min(w / (2 * s.rXY), h / (2 * s.r)) * PAD;
 
-/** The floors as GeoJSON in WGS84, heights in metres from the plan's 0.00. */
-export function modelGeoJSON(m: { at: number[]; zero: number; name: string; id: string; tik: string; f: BuildingFloor[] }, source: string) {
-  const ll = ([x, y]: number[]) => [
-    +(m.at[0] + x / (111320 * Math.cos((m.at[1] * Math.PI) / 180))).toFixed(7),
-    +(m.at[1] + y / 110900).toFixed(7),
-  ];
-  return {
-    type: "FeatureCollection", name: m.name, source,
-    note: "מודל נפח לפי תוכנית הבניין, לא מדידה של מה שנבנה. ייתכנו טעויות.",
-    features: m.f.map((f) => ({
-      type: "Feature",
-      properties: { id: m.id, name: m.name, tik: m.tik, floor: KIND[f.k] ?? f.k, base_m: f.b, top_m: f.t,
-        zero_above_sea_m: m.zero },
-      geometry: { type: "Polygon", coordinates: f.r.map((ring, i) => {
-        const r = (area(ring) > 0 === (i === 0) ? ring : ring.slice().reverse()).map(ll);
-        const [p, q] = [r[0], r[r.length - 1]];
-        return p[0] === q[0] && p[1] === q[1] ? r : [...r, p];
-      }) },
-    })),
+/** Draws into `out` (RGBA words, clear where there is no building). `turn` goes
+ *  round the building; `tilt` is 90 straight from above, 0 level, -90 from below. */
+export function render(s: Scene, turn: number, tilt: number, w: number, h: number,
+  out: Uint32Array, depth: Float32Array, line = 1) {
+  out.fill(0);
+  depth.fill(Infinity);
+  const a = (turn * Math.PI) / 180, p = (tilt * Math.PI) / 180;
+  const c = Math.cos(a), si = Math.sin(a), cp = Math.cos(p), sp = Math.sin(p);
+  const k = fixedScale(s, w, h);
+  // to the right, down the screen, away from the viewer: all in pixels
+  const view = (v: V3): V3 => {
+    const d = v[0] * si + v[1] * c;
+    return [w / 2 + (v[0] * c - v[1] * si) * k, h / 2 - (d * sp + v[2] * cp) * k, (d * cp - v[2] * sp) * k];
   };
+  const turned = (n: V3): V3 => {
+    const d = n[0] * si + n[1] * c;
+    return [n[0] * c - n[1] * si, -(d * sp + n[2] * cp), d * cp - n[2] * sp];
+  };
+  const word = (rgb: V3, by: number) =>
+    ((255 << 24) | (Math.min(255, rgb[2] * by) << 16) | (Math.min(255, rgb[1] * by) << 8) | Math.min(255, rgb[0] * by)) >>> 0;
+
+  for (const f of s.faces) {
+    const n = turned(f.n);
+    if (n[2] > -1e-3) continue; // turned away, or seen edge on
+    // light from above the viewer's left shoulder, so every side can be told apart
+    const colour = word(f.rgb, 0.6 + 0.46 * Math.max(0, -0.38 * n[0] - 0.62 * n[1] - 0.68 * n[2]));
+    const rings = f.rings.map((r) => r.map(view));
+    const o = rings[0][0], gx = -n[0] / n[2], gy = -n[1] / n[2];
+    let y0 = Infinity, y1 = -Infinity;
+    for (const r of rings) for (const v of r) { y0 = Math.min(y0, v[1]); y1 = Math.max(y1, v[1]); }
+    for (let y = Math.max(0, Math.ceil(y0 - 0.5)); y <= Math.min(h - 1, Math.floor(y1 - 0.5)); y++) {
+      const cy = y + 0.5, xs: number[] = [];
+      for (const r of rings)
+        for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+          const u = r[i], v = r[j];
+          if (u[1] > cy !== v[1] > cy) xs.push(u[0] + ((cy - u[1]) * (v[0] - u[0])) / (v[1] - u[1]));
+        }
+      xs.sort((m, q) => m - q);
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        const x1 = Math.min(w - 1, Math.floor(xs[i + 1] - 0.5));
+        for (let x = Math.max(0, Math.ceil(xs[i] - 0.5)); x <= x1; x++) {
+          const z = o[2] + gx * (x + 0.5 - o[0]) + gy * (cy - o[1]), at = y * w + x;
+          if (z < depth[at]) { depth[at] = z; out[at] = colour; }
+        }
+      }
+    }
+  }
+  const near = Math.max(1.5 * line, 0.006 * s.r * k); // lines lie on their faces: let them win
+  for (const e of s.edges) {
+    if (!e.n.some((n) => turned(n)[2] < -1e-3)) continue;
+    const u = view(e.a), v = view(e.b), colour = word(e.rgb, 1);
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(v[0] - u[0]), Math.abs(v[1] - u[1]))));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, z = u[2] + (v[2] - u[2]) * t - near;
+      const x0 = Math.round(u[0] + (v[0] - u[0]) * t - line / 2), y0 = Math.round(u[1] + (v[1] - u[1]) * t - line / 2);
+      for (let y = Math.max(0, y0); y < Math.min(h, y0 + line); y++)
+        for (let x = Math.max(0, x0); x < Math.min(w, x0 + line); x++)
+          if (z < depth[y * w + x]) out[y * w + x] = colour;
+    }
+  }
 }

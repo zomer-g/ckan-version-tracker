@@ -19,6 +19,7 @@ APP_TABLES = frozenset({
     "activity_log",
     "api_access_log",
     "building_model_jobs",
+    "building_model_parcels",
     "building_model_plans",
     "building_model_spend",
     "building_models",

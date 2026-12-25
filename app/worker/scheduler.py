@@ -1132,6 +1132,22 @@ async def init_scheduler() -> None:
                                 run["key"], ds.ckan_name, run["interval"], summary)
                     break          # one run per dataset per tick
 
+    # Building models and the parcels they stand on, for נדל"ן לעם. Nothing to
+    # do on most ticks: one indexed query for models without links.
+    async def building_model_links_job() -> None:
+        from app.services import building_model_links
+        await building_model_links.link_pending()
+
+    scheduler.add_job(
+        building_model_links_job,
+        trigger=IntervalTrigger(
+            minutes=2, start_date=datetime.now(timezone.utc) + timedelta(seconds=90)),
+        id="building_model_links",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=60,
+    )
+
     scheduler.add_job(
         sampling_schedule_job,
         trigger=IntervalTrigger(
