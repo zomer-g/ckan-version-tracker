@@ -8,11 +8,13 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { buildingModels, type BuildingFloor, type NadlanBuildingModel } from "../../api/client";
+import { modelOptions, modelSummary, planFiles } from "../../utils/buildingModelNames";
 import BuildingModelView from "../BuildingModelView";
 import ModelPlans from "../ModelPlans";
 import NadlanTile, { Ltr } from "./NadlanTile";
 
 export function BuildingModelPicker({ models }: { models: NadlanBuildingModel[] }) {
+  // The building under the clicked point comes first, so it is the one shown.
   const [id, setId] = useState(models[0].id);
   const m = models.find((x) => x.id === id) ?? models[0];
   const [got, setGot] = useState<{ id: string; floors: BuildingFloor[] | null } | null>(null);
@@ -32,7 +34,7 @@ export function BuildingModelPicker({ models }: { models: NadlanBuildingModel[] 
         <label className="text-sm" style={{ display: "flex", gap: "0.6rem", alignItems: "center", marginBottom: "0.6rem", flexWrap: "wrap" }}>
           בניין ({models.length} בחלקה)
           <select value={m.id} onChange={(e) => setId(e.target.value)} style={{ flex: "1 1 14rem", minWidth: 0 }}>
-            {models.map((x) => <option key={x.id} value={x.id}>{x.name}{x.year ? `, ${x.year}` : ""}</option>)}
+            {modelOptions(models).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
           </select>
         </label>
       )}
@@ -56,7 +58,7 @@ export function BuildingModelPicker({ models }: { models: NadlanBuildingModel[] 
 export default function BuildingModelsTile({ models, opened }: { models: NadlanBuildingModel[]; opened: boolean }) {
   const [open, setOpen] = useState(opened);
   useEffect(() => { if (opened) setOpen(true); }, [opened]);
-  const files = models.reduce((n, m) => n + m.plans.length, 0);
+  const files = planFiles(models);
   return (
     <NadlanTile
       title={models.length > 1 ? "מודלים תלת-ממדיים של הבניינים" : "מודל תלת-ממדי של הבניין"}
@@ -67,7 +69,7 @@ export default function BuildingModelsTile({ models, opened }: { models: NadlanB
       expandLabel="המודל והתוכניות"
       detail={<BuildingModelPicker models={models} />}
     >
-      <div className="nadlan-tile-clamp">{models.map((m) => m.name).join(" · ")}</div>
+      <div className="nadlan-tile-clamp">{modelSummary(models)}</div>
       <div className="text-muted">{files === 1 ? "קובץ תוכנית אחד להורדה" : `${files.toLocaleString("he-IL")} קובצי תוכנית להורדה`}</div>
     </NadlanTile>
   );
