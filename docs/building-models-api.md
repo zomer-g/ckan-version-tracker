@@ -6,8 +6,10 @@ omap.org.il ("מפה לעם") draws the same models from here.
 
 - Tables (schema `app`, alembic 088): `building_plans` (one file of a building
   file), `building_models` (`body` is the whole model), `building_model_plans`
-  (which plan, which pages). In the SQL console: the views `over_building_models`,
-  `over_building_plans`, `over_building_model_plans`, published rows only.
+  (which plan, which pages), `building_model_parcels` (alembic 090, see "Parcels").
+  In the SQL console: the views `over_building_models`,
+  `over_building_plans`, `over_building_model_plans`,
+  `over_building_model_parcels`, published rows only.
 - Files are in R2 at `building-plans/<sha256[:2]>/<sha256>.<ext>`, so the same file
   is stored once.
 - There are **no versions**: a PUT replaces the model for good. It is checked first
@@ -19,12 +21,26 @@ omap.org.il ("מפה לעם") draws the same models from here.
 
 | | |
 |---|---|
-| `GET /api/building-models?city=&q=&limit=&offset=` | published models, counts by city |
-| `GET /api/building-models/{id}` | one model with its plans |
+| `GET /api/building-models?city=&q=&gush=&helka=&lat=&lon=&radius_m=&limit=&offset=` | published models, counts by city |
+| `GET /api/building-models/{id}` | one model with its plans and parcels |
+| `GET /api/building-models/{id}/geojson` | its floors as a WGS84 file |
 | `GET /api/building-models/plans/{plan_id}/download` | 302 to the file |
 | `GET /api/building-models/export` | all models, whole; send `If-None-Match`, 304 while unchanged |
 
-Send no API key when reading: a key without the `models` scope is refused here (403).
+Reading needs no API key. A valid key of any scope reads too, at its own rate
+(`api_keys.READ_FOR_ALL`); writing takes the `models` scope.
+
+The same models, with their plan files, are in נדל"ן לעם: `building_models` on every
+property (`/api/nadlan/*`, `docs/nadlan.md`), `/api/nadlan/parcel/{g}/{h}/models`,
+the parcel card, and the MCP tool `building_models` on `/nadlan/mcp`.
+
+## Parcels
+
+`app/services/building_model_links.py` lays the outline of the floors above the ground
+on the parcel layer and keeps every parcel that holds at least a tenth of it, with
+`share`. The scheduler looks for models without links every two minutes (a PUT clears
+them) and links every model again after 30 days. A building on land with no
+registered parcel has no link; a point lookup still finds it by its outline.
 
 ## Writing (API key with scope `models`)
 

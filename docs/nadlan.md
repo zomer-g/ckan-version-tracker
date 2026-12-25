@@ -562,7 +562,7 @@ built on and every query imports rather than retypes.
 `GET /api/nadlan/lookup` takes whichever identity the caller holds (`lat`+`lon`,
 `city`+`street`+`number`, `zip`, `gush`+`helka`, or free-text `q`) and returns
 whichever parts `fields=` asks for: `identity, point, zip, streets, addresses,
-stat_area, deals, geometry, sources, match`, or `all`. Two rules that are load
+stat_area, deals, building_models, geometry, sources, match`, or `all`. Two rules that are load
 bearing:
 
 * **An explicit identifier beats `q`.** A caller that named a גוש and a חלקה has
@@ -698,7 +698,7 @@ every parcel takes the nearest centroid within 30 m and says `near_m`),
 `building` (the gazetteer fields), `deals` (the 15 newest deals, the yearly
 median normalised price per sqm of the parcel's home deals over ten years from
 `over_re_ppsqm`, and the three-year median for the parcel, its 2022 א"ס and its
-settlement) and `area` (the א"ס block plus crime). A section that fails is
+settlement), `area` (the א"ס block plus crime) and `building_models` (below). A section that fails is
 `null` and named in `unavailable`. Cached in memory per parcel for six hours,
 `Cache-Control: public, max-age=21600`, 60/minute plus the nadlan bucket.
 
@@ -1007,3 +1007,15 @@ checked on a live parcel: that each layer's `idx` table has a `geom` (a layer
 without one reports `available: false`), and that police area codes match the
 2022 division (if they follow 2011, the area count is 0 and the cube says so in
 its notes).
+
+## 3D models of the buildings (`building_models`)
+
+Every property carries the models of the buildings that stand on it
+(`/projects/models`, `docs/building-models-api.md`): name, building file, year, `share`
+(the part of the building inside this parcel), links to the page, the API and the
+GeoJSON file, and `plans`, every permit plan file with its `download_url`. `[]` means
+there are none, null that they were not asked for or could not be read. The outlines
+are not in the envelope: `GET /api/nadlan/parcel/{gush}/{helka}/models?floors=true`,
+or `api_url`. A point lookup marks the building under the point `at_point`, puts it
+first, and repeats it at the top level of the answer (`building_models`), which is how
+a building on land with no registered parcel is still found.

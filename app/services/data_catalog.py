@@ -339,6 +339,7 @@ _OVER_TITLES = {
     "over_building_models": "מודלים של בניינים: המודלים שבאתר, לפי תוכניות היתר",
     "over_building_plans": "מודלים של בניינים: קובצי התוכניות, עם קישור להורדה",
     "over_building_model_plans": "מודלים של בניינים: איזה מודל נבנה מאיזו תוכנית ומאיזה עמוד",
+    "over_building_model_parcels": "מודלים של בניינים: על איזה גוש וחלקה עומד כל בניין",
     # OpenStreetMap layers (app/services/osm_layers.py).
     "over_osm_loads": "OpenStreetMap: יומן הטעינות השבועיות (תאריך הקובץ ומספר השורות בכל טבלה)",
 }

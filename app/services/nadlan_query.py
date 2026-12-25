@@ -24,7 +24,7 @@ import logging
 import time
 from urllib.parse import quote
 
-from app.services import append_store, nadlan_text
+from app.services import append_store, building_model_links, nadlan_text
 from app.services.append_store import _qi
 from app.services import postgis_schema
 from app.services.index_mirror import GEOM_SRID
@@ -767,7 +767,9 @@ async def property_envelope(parcels: list[dict], *, addresses: list[dict] | None
                             include_addresses: bool = True,
                             with_geometry: bool = False,
                             with_stat_area: bool = True,
-                            with_deals: bool = True) -> list[dict]:
+                            with_deals: bool = True,
+                            with_models: bool = True,
+                            point: tuple[float, float] | None = None) -> list[dict]:
     """Turn parcel rows into the full cross-source answer.
 
     One shape for all four entry modes: identity in every codespace, one block
@@ -778,7 +780,12 @@ async def property_envelope(parcels: list[dict], *, addresses: list[dict] | None
     ``stat_area`` and ``deals`` are on by default because they are what a caller
     asking about a point actually wants, and both are index-backed reads over a
     capped result set. They are still switchable: a caller that only needs the
-    identity should not pay for either."""
+    identity should not pay for either.
+
+    ``building_models`` are the 3D models of the buildings standing on the parcel,
+    each with its permit plan files to download (/projects/models); ``[]`` when
+    there are none, None when they could not be read. ``point`` (lat, lon) puts the
+    building the caller pointed at first."""
     if not parcels:
         return []
     keys = [p["parcel_key"] for p in parcels]
@@ -793,16 +800,18 @@ async def property_envelope(parcels: list[dict], *, addresses: list[dict] | None
     # Best-effort, and deliberately not fatal: both corpora are tracked
     # datasets like any other, so a deployment that does not track one — or one
     # mid-reseed — must still answer the four identity sources rather than 500.
-    areas, deals = await asyncio.gather(
+    areas, deals, models = await asyncio.gather(
         stat_areas(keys) if with_stat_area else _none(),
         deal_summaries(parcels) if with_deals else _none(),
+        building_model_links.for_parcels(keys, point) if with_models else _none(),
         return_exceptions=True,
     )
-    for name, value in (("stat_area", areas), ("deals", deals)):
+    for name, value in (("stat_area", areas), ("deals", deals), ("building_models", models)):
         if isinstance(value, BaseException):
             logger.warning("nadlan: %s lookup unavailable: %s", name, value)
     areas = areas if isinstance(areas, dict) else {}
     deals = deals if isinstance(deals, dict) else {}
+    models = models if isinstance(models, dict) else {}
     deals_src = await nadlan_index.deals_table() if with_deals else None
 
     gaz = {g["parcel_key"]: g for g in await _fetch(
@@ -912,6 +921,7 @@ async def property_envelope(parcels: list[dict], *, addresses: list[dict] | None
             # ``deals`` attaches on גוש+חלקה and therefore inherits gp_ambiguous.
             "stat_area": areas.get(pk),
             "deals": deals.get(pk),
+            "building_models": models.get(pk),
             "match": {"method": "gp_key" if g else None,
                       "confidence": confidence, "notes": notes},
             "geometry": geoms.get(pk),
@@ -926,7 +936,7 @@ async def property_envelope(parcels: list[dict], *, addresses: list[dict] | None
 # than silently ignored, because a typo that quietly drops a block is the worst
 # failure mode an API like this has.
 FIELDS = ("identity", "point", "zip", "streets", "addresses", "stat_area",
-          "deals", "geometry", "sources", "match")
+          "deals", "building_models", "geometry", "sources", "match")
 # Everything except the polygon: it is the one part that reads the 4.58 GB
 # source table, so it is always asked for explicitly.
 DEFAULT_FIELDS = tuple(f for f in FIELDS if f != "geometry")
@@ -953,7 +963,7 @@ def project_property(prop: dict, fields: set[str]) -> dict:
         out["identity"]["streets"] = ident["streets"]
     if "addresses" in fields:
         out["identity"]["addresses"] = ident["addresses"]
-    for key in ("stat_area", "deals", "geometry", "sources", "match"):
+    for key in ("stat_area", "deals", "building_models", "geometry", "sources", "match"):
         if key in fields:
             out[key] = prop[key]
     return out

@@ -24,6 +24,7 @@ import {
   nadlan, type NadlanAddress, type NadlanDeal, type NadlanProperty, type NadlanSourceBlock,
   type NadlanSourceRows,
 } from "../../api/client";
+import BuildingModelsTile from "./BuildingModels";
 import NadlanCubes from "./NadlanCubes";
 import NadlanTile, { Ltr, TileTable, type TileLink } from "./NadlanTile";
 import { DEAL_HEADER_TITLES, declaredDiffers, portionLabel } from "../../utils/dealFields";
@@ -587,6 +588,9 @@ export default function NadlanResultCard({
           the property is opened — every source and every information cube,
           each a tile of the same shape. */}
       <div className="nadlan-tiles">
+        {property.building_models && property.building_models.length > 0 && (
+          <BuildingModelsTile models={property.building_models} opened={expanded} />
+        )}
         {property.deals && <DealsTile property={property} />}
         {property.stat_area && <StatAreaTile area={property.stat_area} property={property} />}
         {expanded && Object.entries(property.sources)

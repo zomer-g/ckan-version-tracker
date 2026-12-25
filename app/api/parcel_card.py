@@ -20,6 +20,9 @@ an answer that caches. Sections, each ``null`` when its source has nothing:
   neighbourhood, the areas within a kilometre, its settlement, its
   socio-economic cluster and the country, with a trend (services/crime_index).
 
+* ``building_models``: the 3D models of the buildings on the parcel, each with its
+  permit plan files (/projects/models), the clicked building first.
+
 A section that fails is ``null`` and named in ``unavailable``; the rest still
 answers. Cached in memory per parcel for six hours and sent with
 ``Cache-Control`` for the same; a point is resolved to its parcel first, so
@@ -37,7 +40,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.api.nadlan import NADLAN_PER_CALLER
 from app.rate_limit import limiter
-from app.services import crime_index, nadlan_query, postgis_schema, price_map_index
+from app.services import building_model_links, crime_index, nadlan_query, postgis_schema, price_map_index
 from app.services.nadlan_index import STAT_AREA_SRC, _t
 
 logger = logging.getLogger(__name__)
@@ -211,7 +214,7 @@ def parcel_section(env: dict, near_m: float | None) -> dict:
     }
 
 
-async def build_card(env: dict, near_m: float | None) -> dict:
+async def build_card(env: dict, near_m: float | None, models: list | None = None) -> dict:
     deals, area = await asyncio.gather(deals_section(env), area_section(env),
                                        return_exceptions=True)
     unavailable = []
@@ -219,11 +222,14 @@ async def build_card(env: dict, near_m: float | None) -> dict:
         if isinstance(v, BaseException):
             logger.warning("parcel card: %s failed: %s", name, v)
             unavailable.append(name)
+    if models is None:
+        unavailable.append("building_models")
     return {
         "parcel": parcel_section(env, near_m),
         "building": building_section(env),
         "deals": None if isinstance(deals, BaseException) else deals,
         "area": None if isinstance(area, BaseException) else area,
+        "building_models": models,
         "unavailable": unavailable,
         "processed": True,
         "caveats": CAVEATS,
@@ -268,12 +274,20 @@ async def nadlan_card(
                           ensure_ascii=False).encode("utf-8")
         return _respond(body)
     p = parcels[0]
-    key = f"{p['parcel_key']}/{datetime.date.today():%Y%m%d}/{near_m}"
+    # Read before the cache: a new model shows at once, not six hours later.
+    point = (lat, lon) if gush is None or helka is None else None
+    try:
+        models = (await building_model_links.for_parcels([p["parcel_key"]], point))[p["parcel_key"]]
+    except Exception as e:  # noqa: BLE001 — the rest of the card still answers
+        logger.warning("parcel card: building models failed: %s", e)
+        models = None
+    stamp = "|".join(f"{m['id']}@{m['updated_at']}{m.get('at_point', '')}" for m in models or [])
+    key = f"{p['parcel_key']}/{datetime.date.today():%Y%m%d}/{near_m}/{models is None}/{stamp}"
     hit = _cache.get(key)
     if hit and time.monotonic() - hit[0] < _TTL:
         return _respond(hit[1])
-    env = (await nadlan_query.property_envelope([p], with_geometry=True))[0]
-    card = await build_card(env, near_m)
+    env = (await nadlan_query.property_envelope([p], with_geometry=True, with_models=False))[0]
+    card = await build_card(env, near_m, models)
     body = json.dumps(card, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
     if len(_cache) >= _CACHE_MAX:
         for k in sorted(_cache, key=lambda k: _cache[k][0])[: _CACHE_MAX // 4]:

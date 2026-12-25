@@ -464,7 +464,7 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
           { name: "zip", desc: "מיקוד, 5 או 7 ספרות" },
           { name: "city / street / number", desc: "כתובת" },
           { name: "q", desc: "טקסט חופשי — נקודה, מיקוד או \"גוש 6319 חלקה 225\". נופל אחורה לכתובת מפורשת" },
-          { name: "fields", desc: 'אילו חלקים להחזיר, מופרדים בפסיק, או all: identity, point, zip, streets, addresses, stat_area, deals, geometry, sources, match. ברירת המחדל היא הכול למעט geometry — הוא הקריאה היחידה שנוגעת בטבלת החלקות (4.58 GB)' },
+          { name: "fields", desc: 'אילו חלקים להחזיר, מופרדים בפסיק, או all: identity, point, zip, streets, addresses, stat_area, deals, building_models, geometry, sources, match. ברירת המחדל היא הכול למעט geometry — הוא הקריאה היחידה שנוגעת בטבלת החלקות (4.58 GB)' },
           { name: "limit", desc: "מספר חלקות בתשובה (1-200, ברירת מחדל 50)" },
         ],
         example: "/api/nadlan/lookup?lat=32.0682&lon=34.7847&fields=identity,zip,stat_area,deals",
@@ -517,9 +517,54 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
         example: "/api/nadlan/parcel/6638/372/registers?rows=3",
       },
       {
+        path: "/api/nadlan/parcel/{gush}/{helka}/models",
+        description: "המודלים התלת-ממדיים של הבניינים שעל החלקה, וקובצי תוכניות ההיתר של כל אחד עם קישור להורדה. אותה רשימה מופיעה בכל תשובה של נדל\"ן לעם בשדה building_models. share: איזה חלק מהבניין נמצא בחלקה.",
+        params: [{ name: "floors", desc: "true מצרף את המודל עצמו: קומות, מתארים וגבהים" }],
+        example: "/api/nadlan/parcel/7245/22/models",
+      },
+      {
         path: "/api/nadlan/parcel/{gush}/{helka}/source/{source}",
         description: "השורות המקוריות של מקור אחד לחלקה, כפי שפורסמו (processed=false), בעמודים: gazetteer, parcels, postal או stat_area.",
         example: "/api/nadlan/parcel/6319/225/source/gazetteer?limit=50",
+      },
+    ],
+  },
+  {
+    id: "building-models",
+    title: "מודלים של בניינים ותוכניות ההיתר שלהם",
+    note: "מודלי נפח של בניינים שנקראו מתוכניות היתר בתיקי הבניין העירוניים, וקובצי התוכניות עצמם, תמיד עם קישור להורדה. כתובת בסיס: /api/building-models. · הקריאה פתוחה לכולם, בלי מפתח. · מתאר כל קומה (f[].r) הוא במטרים מזרחה וצפונה מהנקודה at (אורך, רוחב ב-WGS84); b ו-t הם תחתית וראש הקומה במטרים מקו האפס של התוכנית, ו-zero הוא גובה קו האפס מעל פני הים. · המודל נבנה לפי תוכנית ואינו מדידה של מה שנבנה. הקישור לגוש ולחלקה מתעדכן בתוך דקות מפרסום המודל.",
+    endpoints: [
+      {
+        path: "/api/building-models",
+        description: "רשימת המודלים בעמודים, עם מספר התוכניות של כל אחד ומספר המודלים בכל עיר (cities).",
+        params: [
+          { name: "city", desc: "jerusalem | telaviv | haifa | beersheva" },
+          { name: "q", desc: "מילים משם הבניין או מספר התיק" },
+          { name: "gush / helka", desc: "רק בניינים שעומדים על החלקה" },
+          { name: "lat / lon / radius_m", desc: "רק בניינים במרחק הזה מהנקודה (ברירת מחדל 100, עד 5,000 מ׳)" },
+          { name: "limit / offset", desc: "עימוד (limit 1-200, ברירת מחדל 60)" },
+        ],
+        example: "/api/building-models?city=telaviv&limit=10",
+      },
+      {
+        path: "/api/building-models/{id}",
+        description: "בניין אחד: המודל המלא (model), התוכניות שלפיהן נבנה (plans, עם העמודים שמהם נקרא וקישור להורדה), החלקות שעליהן הוא עומד (parcels) והקישור לתיק בארכיון.",
+        example: "/api/building-models/tlv-00080160",
+      },
+      {
+        path: "/api/building-models/{id}/geojson",
+        description: "המודל כקובץ GeoJSON ב-WGS84: פוליגון לכל קומה, עם גובה תחתית וראש.",
+        example: "/api/building-models/tlv-00080160/geojson",
+      },
+      {
+        path: "/api/building-models/plans/{plan_id}/download",
+        description: "קובץ התוכנית המקורי. התשובה היא הפניה (302) לקובץ; הכתובת המלאה נמצאת ב-download_url של כל תוכנית.",
+        example: "/api/building-models/plans/a46f92f2-93c0-455d-9323-f602b2aaa497/download",
+      },
+      {
+        path: "/api/building-models/export",
+        description: "כל המודלים יחד, בקובץ אחד. שלחו If-None-Match עם ה-ETag הקודם: 304 כל עוד לא השתנה דבר.",
+        example: "/api/building-models/export",
       },
     ],
   },
@@ -813,7 +858,7 @@ const MCP_SERVERS: {
     path: "/nadlan/mcp",
     purpose:
       "שואלים בשפה חופשית על נכס — \"מה יש בגוש 6319 חלקה 225\", \"מה הכתובת הזו\" — ומקבלים את כל צורות הזיהוי האחרות: גוש, חלקה ותת-גוש, יישוב ומחוז, כתובות ומיקודים, הנקודה על המפה, האזור הסטטיסטי (א\"ס) עם אוכלוסייה ומדד חברתי-כלכלי, וסיכום עסקאות מיסוי מקרקעין. השרת יודע את המלכודות שמפילות תשובה שנראית נכונה: צמד גוש-חלקה עמום, שיוך כתובת שהוא ספציאלי ולא השוואת מחרוזות, ומדד חברתי-כלכלי שמתפרסם על חלוקת אזורים אחרת.",
-    tools: ["lookup_property", "search", "parcel_deals", "parcel_tenders", "parcel_layers", "parcel_registers", "parcel_layer", "layer_catalog", "parcel_source", "suggest_streets", "parcel_geometry", "coverage_stats"],
+    tools: ["lookup_property", "search", "parcel_deals", "parcel_tenders", "parcel_layers", "parcel_registers", "parcel_layer", "building_models", "layer_catalog", "parcel_source", "suggest_streets", "parcel_geometry", "coverage_stats"],
   },
   {
     key: "deals",

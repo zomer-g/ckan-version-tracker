@@ -52,7 +52,7 @@ class ApiKeyMiddleware:
                 scope, receive, send)
 
         state["api_actor"] = ("api_key", str(principal.id), principal.label)
-        if not principal.allows_path(path):
+        if not principal.allows_path(path, scope.get("method", "")):
             allowed = ", ".join(sorted(principal.scopes))
             return await _refuse(
                 403, f"מפתח ה-API הזה אינו מורשה ל-{path.split('/')[2] if path.count('/') > 1 else path}. "

@@ -154,7 +154,7 @@ def test_card_survives_a_failing_section(monkeypatch):
         return {"code": 1}
     monkeypatch.setattr(pc, "deals_section", boom)
     monkeypatch.setattr(pc, "area_section", area)
-    card = asyncio.run(pc.build_card(ENV, 12.5))
+    card = asyncio.run(pc.build_card(ENV, 12.5, []))
     assert card["deals"] is None and card["unavailable"] == ["deals"]
     assert card["area"] == {"code": 1} and card["parcel"]["near_m"] == 12.5
     json.dumps(card, ensure_ascii=False)

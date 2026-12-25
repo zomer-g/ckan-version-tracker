@@ -14,6 +14,8 @@ Endpoints (all public, rate-limited):
     GET /api/nadlan/parcel/{gush}/{helka}      by גוש/חלקה (?suffix=)
     GET /api/nadlan/parcel/{g}/{h}/geometry    the polygon, as GeoJSON
     GET /api/nadlan/parcel/{g}/{h}/deals       that parcel's מיסוי מקרקעין deals
+    GET /api/nadlan/parcel/{g}/{h}/models      the 3D models of the buildings on
+                                               it, with their permit plan files
     GET /api/nadlan/point?lat=&lon=&radius_m=  by map point / radius
     GET /api/nadlan/zip/{zip}                  by מיקוד (5 or 7 digits)
     GET /api/nadlan/address?city=&street=&…    by כתובת
@@ -45,7 +47,7 @@ import asyncpg
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 
 from app.rate_limit import NADLAN_PER_HOUR, limiter
-from app.services import (nadlan_layers, nadlan_query, nadlan_search, nadlan_sources,
+from app.services import (building_model_links, nadlan_layers, nadlan_query, nadlan_search, nadlan_sources,
                           nadlan_text)
 
 logger = logging.getLogger(__name__)
@@ -91,6 +93,8 @@ CAVEATS = [
     "האזור הסטטיסטי נקבע לפי מרכז החלקה בתוך שכבת האזורים הסטטיסטיים של הלמ\"ס "
     "לשנת 2022; המדד החברתי-כלכלי מתפרסם רק על חלוקת 2011, ולכן הוא מחושב בנפרד "
     "ומסומן בשנת החלוקה שלו.",
+    "מודל של בניין מוצג בחלקה שבה עומד לפחות עשירית משטחו. הוא נבנה לפי תוכנית ההיתר "
+    "ואינו מדידה של מה שנבנה, ומיקומו עשוי לסטות במטרים אחדים.",
 ]
 
 
@@ -105,6 +109,14 @@ async def _require_ready() -> None:
         raise HTTPException(
             status_code=503,
             detail="נדל\"ן לעם עדיין לא נבנה (האינדקס המוצלב טרם הופק).")
+
+
+async def _models_at(lat: float, lon: float) -> list[dict] | None:
+    try:
+        return await building_model_links.at_point(lat, lon)
+    except Exception as e:  # noqa: BLE001 — the parcels still answer
+        logger.warning("nadlan: building models at a point unavailable: %s", e)
+        return None
 
 
 def _envelope(mode: str, parsed: dict, data: list, **extra) -> dict:
@@ -186,6 +198,26 @@ async def nadlan_parcel_deals(
             "data": data, "count": len(data), "total": total,
             "limit": limit, "offset": offset, "processed": True,
             "caveats": CAVEATS}
+
+
+@router.get("/parcel/{gush}/{helka}/models")
+@limiter.limit("60/minute")
+@limiter.shared_limit(NADLAN_PER_CALLER, scope="nadlan")
+async def nadlan_parcel_models(
+    request: Request,
+    gush: int = Path(..., ge=1, le=99_999_999),
+    helka: int = Path(..., ge=0, le=99_999_999),
+    suffix: int | None = Query(None, ge=0, le=999, description="תת-גוש"),
+    floors: bool = Query(False, description="לצרף את המודל עצמו: קומות, מתארים וגבהים"),
+):
+    """The 3D models of the buildings on this parcel, each with its permit plan
+    files and a link to download every one. The same models the envelope carries
+    in ``building_models``; ``floors`` adds the geometry."""
+    await _require_ready()
+    parcel = await _parcel_or_404(gush, helka, suffix)
+    key = parcel["parcel_key"]
+    data = (await building_model_links.for_parcels([key], floors=floors))[key]
+    return {"parcel_key": key, "data": data, "count": len(data), "processed": True}
 
 
 @router.get("/parcel/{gush}/{helka}/source/{source}")
@@ -468,7 +500,8 @@ async def nadlan_point(
     await _require_ready()
     parcels, used = await nadlan_query.by_point_or_near(lat, lon, radius_m, limit)
     data = await nadlan_query.property_envelope(
-        parcels, with_geometry=geometry, with_stat_area=stat_area, with_deals=deals)
+        parcels, with_geometry=geometry, with_stat_area=stat_area, with_deals=deals,
+        point=(lat, lon))
     # Open ground: nothing under the point and nothing within the fallback
     # either. Say what was tried — an empty list on a map reads as a broken map.
     extra = {} if data else {"miss": {
@@ -481,9 +514,10 @@ async def nadlan_point(
               "מוסדרת נמצאים ביניהן. נסו נקודה קרובה יותר לבינוי, או רדיוס גדול יותר."),
         "radius_tried_m": used or (radius_m or nadlan_query.POINT_FALLBACK_RADIUS_M),
     }}
+    # The building under the point, also where no parcel is registered.
     return _envelope("point", {"lat": lat, "lon": lon, "radius_m": radius_m,
                                "radius_used": used, "widened": used > radius_m},
-                     data, **extra)
+                     data, building_models=await _models_at(lat, lon), **extra)
 
 
 @router.get("/zip/{zip_code}")
@@ -611,7 +645,8 @@ async def nadlan_search_route(
 
 # ── one endpoint for all of it ────────────────────────────────────────────────
 async def _by_mode(mode: str, parsed: dict, radius_m: float, limit: int,
-                   geometry: bool, stat_area: bool, deals: bool) -> list[dict]:
+                   geometry: bool, stat_area: bool, deals: bool,
+                   models: bool = True) -> list[dict]:
     """Run whichever mode the caller's parameters chose.
 
     The four modes reach the database differently and then converge on ONE
@@ -635,7 +670,8 @@ async def _by_mode(mode: str, parsed: dict, radius_m: float, limit: int,
         return []
     return await nadlan_query.property_envelope(
         parcels[:limit], addresses=addrs, with_geometry=geometry,
-        with_stat_area=stat_area, with_deals=deals)
+        with_stat_area=stat_area, with_deals=deals, with_models=models,
+        point=(parsed["lat"], parsed["lon"]) if mode == "point" else None)
 
 
 @router.get("/lookup")
@@ -716,6 +752,8 @@ async def nadlan_lookup(
     data = await _by_mode(mode, parsed, radius_m, limit,
                           geometry="geometry" in wanted,
                           stat_area="stat_area" in wanted,
-                          deals="deals" in wanted)
+                          deals="deals" in wanted, models="building_models" in wanted)
+    extra = ({"building_models": await _models_at(parsed["lat"], parsed["lon"])}
+             if mode == "point" and "building_models" in wanted else {})
     return _envelope(mode, {**parsed, "fields": sorted(wanted)},
-                     [nadlan_query.project_property(d, wanted) for d in data])
+                     [nadlan_query.project_property(d, wanted) for d in data], **extra)

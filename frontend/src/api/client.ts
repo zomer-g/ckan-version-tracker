@@ -3560,6 +3560,8 @@ export interface NadlanProperty {
    *  switched them off or the parcel has nothing in them. */
   stat_area: NadlanStatArea | null;
   deals: NadlanDealSummary | null;
+  /** The 3D models of the buildings on the parcel; null when not read. */
+  building_models?: NadlanBuildingModel[] | null;
   sources: {
     parcels: NadlanSourceBlock;
     gazetteer: NadlanSourceBlock;
@@ -3623,6 +3625,8 @@ export interface NadlanEnvelope {
   alternatives?: { mode: string; parsed: Record<string, unknown> }[];
   hint?: string;
   miss?: NadlanMiss;
+  /** Point lookups: the models whose outline covers the point, parcel or not. */
+  building_models?: NadlanBuildingModel[] | null;
 }
 
 /** One reading of what was typed into the general search box. */
@@ -5057,11 +5061,37 @@ export interface BuildingPlanFile {
   download_url: string;
 }
 
+/** A model as a נדל"ן לעם property carries it: everything but the outlines. */
+export interface NadlanBuildingModel {
+  id: string;
+  name: string;
+  city: string;
+  city_name: string;
+  tik: string;
+  year: number | null;
+  lon: number;
+  lat: number;
+  archive: string;
+  source_url: string;
+  missing_plan: string | null;
+  updated_at: string | null;
+  page_url: string;
+  api_url: string;
+  geojson_url: string;
+  /** The part of the building's outline inside this parcel, 0 to 1. */
+  share?: number;
+  /** The searched point is on this very building. */
+  at_point?: boolean;
+  plans: BuildingPlanFile[];
+}
+
 export interface BuildingModelDetail extends BuildingModelRow {
   archive: string;
   source_url: string;
   missing_plan: string | null;
   model: { id: string; name: string; tik: string; at: number[]; zero: number; url?: string; f: BuildingFloor[] };
+  geojson_url: string;
+  parcels: { parcel_key: string; gush: number; gush_suffix: number; helka: number; share: number; nadlan_url: string }[];
   plans: BuildingPlanFile[];
 }
 

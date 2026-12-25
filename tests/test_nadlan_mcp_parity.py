@@ -23,6 +23,7 @@ PARITY = {
     "/api/nadlan/parcel/{gush}/{helka}/geometry": "parcel_geometry",
     "/api/nadlan/parcel/{gush}/{helka}/deals": "parcel_deals",
     "/api/nadlan/parcel/{gush}/{helka}/source/{source}": "parcel_source",
+    "/api/nadlan/parcel/{gush}/{helka}/models": "building_models",
     "/api/nadlan/layers": "layer_catalog",
     "/api/nadlan/parcel/{gush}/{helka}/layers": "parcel_layers",
     "/api/nadlan/parcel/{gush}/{helka}/registers": "parcel_registers",
@@ -36,6 +37,8 @@ PARITY = {
     "/api/nadlan/lookup": "lookup_property",
     "/api/nadlan/layer/{cube_id}/features": "features_in_bbox",
     "/api/nadlan/ownership/features": "features_in_bbox",
+    # The same features, cut for drawing.
+    "/api/nadlan/layer/{cube_id}/tiles/{z}/{x}/{y}.mvt": "features_in_bbox",
 }
 
 _PARCEL = {"parcel_key": "6319-0-225", "gush": 6319, "gush_suffix": 0, "parcel": 225,
@@ -176,3 +179,19 @@ def test_lookup_can_include_the_polygon_and_explains_an_address_miss(monkeypatch
                                        "include_geometry": True})
     assert seen["with_geometry"] is True
     assert out["miss"] == {"reason": "street_unknown"}
+
+
+def test_building_models_by_parcel_and_by_point(monkeypatch):
+    from app.services import building_model_links as L
+
+    async def _for(keys, point=None, floors=False):
+        return {k: [{"id": "p-1"}] for k in keys}
+
+    async def _at(lat, lon):
+        return [{"id": "p-2"}]
+    monkeypatch.setattr(L, "for_parcels", _for)
+    monkeypatch.setattr(L, "at_point", _at)
+    assert _call("building_models", {"gush": 6319, "helka": 225})[0]["building_models"] == [{"id": "p-1"}]
+    assert _call("building_models", {"lat": 31.7, "lon": 35.2})[0]["building_models"] == [{"id": "p-2"}]
+    with pytest.raises(ValueError):
+        _call("building_models", {"gush": 6319})

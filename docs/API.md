@@ -783,6 +783,21 @@ curl https://www.over.org.il/api/buildings/floors/15/19549/13297.geojson
 
 ---
 
+## Building models and permit plans: `/api/building-models`
+
+Volume models of buildings, read from the permit plans in municipal building files,
+and the plan files themselves. Open to everyone, no key needed.
+
+- `GET /api/building-models?city=&q=&gush=&helka=&lat=&lon=&radius_m=&limit=&offset=`
+- `GET /api/building-models/{id}`: the whole model, `plans` (each with
+  `download_url`), `parcels` (gush, helka, share)
+- `GET /api/building-models/{id}/geojson`: a WGS84 polygon per floor
+- `GET /api/building-models/plans/{plan_id}/download`: 302 to the file
+- `GET /api/building-models/export`: all of them; send `If-None-Match`
+
+By parcel: `GET /api/nadlan/parcel/{gush}/{helka}/models`, and `building_models` in
+every נדל"ן לעם answer. Details: [building-models-api.md](building-models-api.md).
+
 ## Recipes
 
 ### "Give me datasets tagged X **and** Y"

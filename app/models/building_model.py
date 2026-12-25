@@ -67,6 +67,24 @@ class BuildingModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_by: Mapped[str | None] = mapped_column(String(255))
+    # The outer outlines on the ground, [[lng, lat], ...] each (services/building_models.footprint).
+    footprint: Mapped[list | None] = mapped_column(JSONB)
+    # When its parcels were last looked up; NULL: waiting (services/building_model_links).
+    parcels_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BuildingModelParcel(Base):
+    """A parcel the model stands on. Derived, see services/building_model_links."""
+    __tablename__ = "building_model_parcels"
+
+    model_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("building_models.id", ondelete="CASCADE"), primary_key=True)
+    parcel_key: Mapped[str] = mapped_column(String(40), primary_key=True, index=True)
+    gush: Mapped[int] = mapped_column(Integer, nullable=False)
+    gush_suffix: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    helka: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The part of the building's outline that is inside this parcel, 0 to 1.
+    share: Mapped[float] = mapped_column(Float, nullable=False)
 
 
 class BuildingModelPlan(Base):
