@@ -261,6 +261,10 @@ async def add_plan(request: Request, body: PlanIn, key=Depends(require_models_ke
                    db: AsyncSession = Depends(get_db)) -> dict:
     """Register one file. ``upload`` is null when its bytes are already stored,
     else PUT the file to ``upload.url`` with ``upload.headers`` and call complete."""
+    return await register_plan(db, body)
+
+
+async def register_plan(db: AsyncSession, body: PlanIn) -> dict:
     row = (await db.execute(select(BuildingPlan).where(
         BuildingPlan.city == body.city, BuildingPlan.tik == body.tik,
         BuildingPlan.sha256 == body.sha256))).scalar_one_or_none()
@@ -296,7 +300,11 @@ async def add_plan(request: Request, body: PlanIn, key=Depends(require_models_ke
 async def complete_plan(request: Request, plan_id: str, key=Depends(require_models_key),
                         db: AsyncSession = Depends(get_db)) -> dict:
     """Read the stored file back and mark it ready only when it is the one registered."""
-    pid = _uuid(plan_id)
+    return await verify_plan(db, _uuid(plan_id))
+
+
+async def verify_plan(db: AsyncSession, pid: uuid.UUID) -> dict:
+    plan_id = str(pid)
     p = await db.get(BuildingPlan, pid)
     if p is None:
         raise HTTPException(404, "not found")

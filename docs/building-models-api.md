@@ -46,3 +46,36 @@ Cities and the start of their ids: `jerusalem` `p-` / `r-`, `telaviv` `tlv-`, `h
 
 `scripts/push_building_models.py` does all of it from a manifest, checks everything
 before sending, and may be stopped and run again.
+
+## New models on request: the queue
+
+A visitor of omap.org.il asks for a model, its owner approves, and the building file
+goes into this queue. The worker is `omap_models.py` in GOVSCRAPER (it needs PyMuPDF,
+memory and the archive); nothing of it runs here. Tables `building_model_jobs` and
+`building_model_spend` (schema `app`, alembic 089), code `app/api/building_jobs.py`.
+
+States: `wait`, `busy`, `mark` (a person frames on coarse previews what may go to the
+language model), `wait`, `busy`, `answer` (the numbers), or `failed` with `err` in Hebrew.
+
+**The map site**, an API key with scope `models`, under `/api/building-jobs`:
+
+| | |
+|---|---|
+| `PUT /{id}` | `{city, tik, context}`; id is the request's, 16 hex digits. `context` is the site's own and the worker never sees it. Only Jerusalem for now |
+| `GET /{id}` | state, note, documents, cost, plan ids; with `answer` also `answer`, `crops`, `context` |
+| `GET /{id}/sheets` | the previews |
+| `POST /{id}/marks` | `{marks, scale, ask}`; `ask` is the model, prompt and schema. Starts the paid step |
+| `POST /{id}/refuse` | no model could be made from the answer; the sheets can be marked again |
+| `DELETE /{id}` | the job and its previews. The spending and a stored plan file stay |
+| `GET /budget` | caps, what was spent, seconds since a worker asked for work |
+
+Then `PUT /api/building-models/{id}` publishes the model with the job's plan ids.
+
+**The worker**, the fleet's key, under `/api/worker/building-jobs`: `GET waiting`,
+`POST claim`, and with the job's `lease` `{id}/beat|fail|sheets|plans|plans/{plan}/complete|reserve|settle|result`.
+
+- 15 minutes of silence end a lease: reading is tried again (3 times), a paid step never.
+- No price is reserved, and no answer taken, before the plan file is stored.
+- Caps in USD: `MODELGEN_USD_BUILDING` 0.5, `MODELGEN_USD_DAY` 2, `MODELGEN_USD_MONTH` 15. Every call counts
+  at its highest possible price until it is settled.
+- A job nobody touched for 90 days is deleted.

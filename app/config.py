@@ -526,6 +526,12 @@ class Settings(BaseSettings):
 
     worker_api_key: str = ""  # API key for govil-scraper worker
 
+    # Ceilings (USD) on what the building-models worker may spend on the language
+    # model, counted at each call's highest price (app/api/building_jobs.py).
+    modelgen_usd_building: float = 0.5
+    modelgen_usd_day: float = 2.0
+    modelgen_usd_month: float = 15.0
+
     # LLM keys for the natural-language CBS search endpoint (POST /api/cbs/ask —
     # app/api/cbs_ask.py). The provider is chosen by whichever key is set:
     # DeepSeek is preferred (cheaper), then Anthropic. Both empty ⇒ the endpoint
