@@ -399,3 +399,12 @@ def test_buried_floors_and_balconies_do_not_place_a_building():
     m = {**MODEL, "f": [{"k": "basement", "b": -6, "t": 0, "r": [big]}, {"k": "balcony", "b": 3, "t": 4, "r": [big]},
                         *MODEL["f"], {**MODEL["f"][0], "b": 3.3, "t": 6}]}
     assert B.footprint(m) == B.footprint(MODEL) and len(B.footprint(m)) == 1
+
+
+def test_the_western_negev_is_a_place_of_its_own():
+    roof = {"k": "roof", "b": 3.3, "t": 3.6, "a": 100, "r": [SQUARE]}        # the kibbutz houses have sloping roofs
+    m = {**MODEL, "id": "neg-beeri-1", "at": [34.4925, 31.4242], "f": [*MODEL["f"], roof]}
+    B.check_model("negev", m)
+    for bad in ({"id": "b7-1"}, {"at": [34.79, 31.25]}):
+        with pytest.raises(B.BadModel):
+            B.check_model("negev", {**m, **bad})

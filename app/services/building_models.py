@@ -25,12 +25,15 @@ CITIES: dict[str, City] = {
                   "הארכיון ההנדסי של עיריית חיפה"),
     "beersheva": City("באר שבע", ("b7-",), (34.70, 31.18, 34.88, 31.32),
                       "הארכיון ההנדסי של עיריית באר שבע"),
+    # Not a city but the area of one planning committee: Be'eri and its neighbours.
+    "negev": City("הנגב המערבי", ("neg-",), (34.20, 31.10, 34.75, 31.62),
+                  "הוועדה המקומית לתכנון ובנייה נגב מערבי"),
 }
 #: Cities whose models may be published without a plan file, with the reason said.
 MAY_MISS_PLAN = {"jerusalem"}
 
 STATUSES = ("draft", "published", "removed")
-KINDS = {"basement", "ground", "upper", "roof_room", "balcony"}
+KINDS = {"basement", "ground", "upper", "roof_room", "roof", "balcony"}   # roof: a step of a sloping roof
 #: ext -> (content type, the bytes such a file starts with)
 FILE_TYPES = {
     "pdf": ("application/pdf", b"%PDF"),
@@ -148,7 +151,7 @@ def plan_filename(tik: str, doc_no: str | None, ext: str) -> str:
 # ── on the map ───────────────────────────────────────────────────────────────
 
 KIND_NAMES = {"basement": "מרתף", "ground": "קומת קרקע", "upper": "קומה",
-              "roof_room": "גג", "balcony": "מרפסת"}
+              "roof_room": "גג", "roof": "גג משופע", "balcony": "מרפסת"}
 MAX_PRINTS = 200
 
 

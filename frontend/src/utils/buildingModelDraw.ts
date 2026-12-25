@@ -13,7 +13,7 @@ export interface Scene { faces: Face[]; edges: Edge[]; rXY: number; r: number }
 
 const HUE: Record<string, V3> = {
   basement: [120, 113, 108], ground: [214, 178, 130], upper: [226, 204, 170],
-  roof_room: [186, 146, 110], balcony: [198, 188, 172],
+  roof_room: [186, 146, 110], roof: [186, 146, 110], balcony: [198, 188, 172],
 };
 /** Two walls that turn less than this between them are one curved wall. */
 const SHARP = Math.cos((25 * Math.PI) / 180);
