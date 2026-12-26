@@ -157,6 +157,68 @@ async def ensure_index(table: str, columns: list[str], *,
     return {"table": table, "index": name, "created": True, "columns": columns}
 
 
+# An append table holding a גוש/חלקה register but no index to look a parcel up
+# by. append_nadlan_gov_full (1.3 M rows) was one: every lookup of a parcel in
+# it, from its rows page or the /data console, read all of it — about 30 full
+# reads an hour on 2026-12-21. Small tables are left alone: a scan of them is
+# cheap and stays in memory.
+CADASTRAL_MIN_ROWS = 100_000
+_CADASTRAL_SQL = """
+    SELECT c.relname AS table, h.attname AS helka
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute g ON g.attrelid = c.oid AND g.attname = 'gush' AND NOT g.attisdropped
+      JOIN LATERAL (
+        SELECT a.attname FROM pg_attribute a
+         WHERE a.attrelid = c.oid AND NOT a.attisdropped
+           AND a.attname IN ('chelka', 'helka')
+         ORDER BY a.attname LIMIT 1
+      ) h ON true
+     WHERE n.nspname = 'public' AND c.relkind = 'r'
+       AND c.relname LIKE 'append\\_%'
+       AND c.reltuples >= $1
+       AND NOT EXISTS (
+         SELECT 1 FROM pg_index i
+          WHERE i.indrelid = c.oid AND i.indkey[0] = g.attnum AND i.indpred IS NULL)
+     ORDER BY c.reltuples DESC
+"""
+
+
+async def ensure_cadastral_indexes(*, apply: bool = True,
+                                   min_rows: int = CADASTRAL_MIN_ROWS) -> dict:
+    """A (gush, chelka) index on every large append table that has the two
+    columns and no index led by gush. Two catalog reads when there is nothing
+    to do. CONCURRENTLY, because the table may be written by a poll meanwhile;
+    a build that fails leaves an INVALID index, dropped here before the next
+    try so it never counts as present."""
+    if not append_store.is_configured():
+        return {"made": [], "failed": [], "todo": []}
+    pool = await append_store.get_pool()
+    made: list[str] = []
+    failed: list[str] = []
+    async with pool.acquire() as conn:
+        todo = [dict(r) for r in await conn.fetch(_CADASTRAL_SQL, float(min_rows))]
+        if not apply:
+            return {"made": made, "failed": failed, "todo": todo}
+        for t in todo:
+            table, helka = t["table"], t["helka"]
+            name = append_store._index_name(table, "gush_" + helka + "_idx")
+            try:
+                if await conn.fetchval(
+                        "SELECT 1 FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid "
+                        "WHERE ic.relname = $1 AND NOT i.indisvalid", name):
+                    await conn.execute(f"DROP INDEX CONCURRENTLY IF EXISTS public.{_qi(name)}")
+                await conn.execute(
+                    f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_qi(name)} "
+                    f"ON public.{_qi(table)} (gush, {_qi(helka)})", timeout=1800)
+                made.append(name)
+                logger.info("cadastral index: %s on %s(gush, %s)", name, table, helka)
+            except Exception as e:  # noqa: BLE001 — one table must not stop the rest
+                failed.append(f"{table}: {e}")
+                logger.warning("cadastral index on %s failed: %s", table, e)
+    return {"made": made, "failed": failed, "todo": todo}
+
+
 # The columns an append table adds; never part of what makes a row's CONTENT.
 # `first_seen` and the source's own sampling stamp are both dates ABOUT the row
 # rather than facts IN it, and row_hash is derived.

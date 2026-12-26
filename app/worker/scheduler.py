@@ -631,6 +631,15 @@ async def init_scheduler() -> None:
                 logger.warning("michrazim indexes: %s", res)
         except Exception:  # noqa: BLE001
             logger.exception("michrazim indexes check failed")
+        # Any other large append table that is a גוש/חלקה register with no
+        # index to find a parcel by (append_repair.ensure_cadastral_indexes).
+        try:
+            from app.services import append_repair as _append_repair
+            res = await _append_repair.ensure_cadastral_indexes()
+            if res["made"] or res["failed"]:
+                logger.warning("cadastral indexes: %s", res)
+        except Exception:  # noqa: BLE001
+            logger.exception("cadastral indexes check failed")
 
     # The נדל"ן לעם crosswalk of the layers too large for the idx mirror: the
     # first build of the next layer in settings.nadlan_layer_links_autobuild,
