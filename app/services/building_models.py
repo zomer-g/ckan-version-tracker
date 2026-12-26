@@ -68,6 +68,7 @@ KINDS = {"basement", "ground", "upper", "roof_room", "roof", "balcony"}   # roof
 FILE_TYPES = {
     "pdf": ("application/pdf", b"%PDF"),
     "dwfx": ("model/vnd.dwfx+xps", b"PK\x03\x04"),
+    "dwf": ("model/vnd.dwf", b"(DWF V"),
     "tif": ("image/tiff", b""),
     "jpg": ("image/jpeg", b"\xff\xd8\xff"),
 }

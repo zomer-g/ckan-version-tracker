@@ -22,6 +22,7 @@ export default function ModelPlans({ plans, missing }: { plans: BuildingPlanFile
             <div className="text-sm text-muted">
               {[p.doc_no && `מסמך ${p.doc_no}`, p.doc_date, p.role, pagesText(p.used_pages, p.pages)].filter(Boolean).join(" · ")}
             </div>
+            {/^dwfx?$/.test(p.ext) && <div className="text-sm text-muted">קובץ שרטוט של Autodesk. נפתח באתר Autodesk Viewer או בתוכנה Design Review.</div>}
           </div>
           <a href={p.download_url} className="btn-secondary" rel="nofollow"
             style={{ display: "inline-flex", alignItems: "center", padding: "0.4rem 1rem", textDecoration: "none" }}>
