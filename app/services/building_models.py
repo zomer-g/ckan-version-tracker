@@ -47,7 +47,9 @@ class Place:
 PLACES: dict[str, Place] = {
     "beeri": Place("בארי", "negev", "neg-beeri-"),
     "nir-oz": Place("ניר עוז", "negev", "neg-nir-oz-"),
+    "kfar-aza": Place("כפר עזה", "negev", "neg-kfar-aza-"),
     "netiv-haasara": Place("נתיב העשרה", "hof-ashkelon", "hof-netiv-haasara-"),
+    "zikim": Place("זיקים", "hof-ashkelon", "hof-zikim-"),
 }
 
 

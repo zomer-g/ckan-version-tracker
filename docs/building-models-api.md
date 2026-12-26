@@ -59,10 +59,10 @@ An admin creates the key in the admin page, API tab. It is sent as `X-API-Key`.
 4. `DELETE /api/building-models/{id}?city=` takes a model off the site. A PUT brings it back.
 
 Cities and the start of their ids: `jerusalem` `p-` / `r-`, `telaviv` `tlv-`, `haifa`
-`hfa-`, `beersheva` `b7-`, `negev` (the Western Negev planning committee: Be'eri, Nir Oz) `neg-`, `hof-ashkelon` (the Hof Ashkelon planning committee: Netiv HaAsara) `hof-`. Outside Jerusalem `model.url` (the building file's page) is required.
+`hfa-`, `beersheva` `b7-`, `negev` (the Western Negev planning committee: Be'eri, Nir Oz, Kfar Aza) `neg-`, `hof-ashkelon` (the Hof Ashkelon planning committee: Netiv HaAsara, Zikim) `hof-`. Outside Jerusalem `model.url` (the building file's page) is required.
 
 Settlements inside a committee's area are in `PLACES` (`app/services/building_models.py`), known by the start
-of the id (`neg-beeri-`, `neg-nir-oz-`, `hof-netiv-haasara-`): the list answers `places` beside `cities`, each row has
+of the id (`neg-beeri-`, `neg-nir-oz-`, `neg-kfar-aza-`, `hof-netiv-haasara-`, `hof-zikim-`): the list answers `places` beside `cities`, each row has
 `place` and `place_name`, and `?city=` takes a settlement too. Uploads still name the committee.
 
 `scripts/push_building_models.py` does all of it from a manifest, checks everything
