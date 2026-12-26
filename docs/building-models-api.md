@@ -51,7 +51,8 @@ An admin creates the key in the admin page, API tab. It is sent as `X-API-Key`.
    and `upload`: null when the bytes are already stored, else PUT the file to
    `upload.url` with exactly `upload.headers`.
 2. `POST /api/building-models/plans/{id}/complete`: the server reads the file back
-   and accepts it only when size, sha256 and type match.
+   and accepts it only when size, sha256 and type match. `ext` is one of `pdf`,
+   `dwf`, `dwfx`, `tif`, `jpg`.
 3. `PUT /api/building-models/{id}` with
    `{city, model, plans: [{plan_id, pages, role}], status, missing_plan}`.
    Leave `pages` out when the exact page is not known; never guess it.

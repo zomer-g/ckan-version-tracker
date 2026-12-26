@@ -214,6 +214,21 @@ def test_a_file_that_did_not_arrive_whole_is_not_accepted(client, store, stored,
     assert put(client, plans=[d["id"]]).status_code == 422
 
 
+def test_a_dwf_plan_is_kept_and_served_as_dwf(client, store):
+    pid = add_plan(client, store, b"(DWF V06.20)PK\x03\x04" + b"x" * 500, ext="dwf", doc_no="460996")
+    assert put(client, plans=[pid]).status_code == 200
+    plan = client.get(f"/api/building-models/{MODEL['id']}").json()["plans"][0]
+    assert plan["ext"] == "dwf"
+    r = client.get(f"/api/building-models/plans/{pid}/download", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"].endswith(".dwf"), r.text
+
+
+def test_a_pdf_named_dwf_is_refused(client, store):
+    d = client.post("/api/building-models/plans", json=plan_body(ext="dwf"), headers=WRITE).json()
+    store.files[d["upload"]["url"].split("store.test/")[1]] = PDF
+    assert client.post(f"/api/building-models/plans/{d['id']}/complete", headers=WRITE).status_code == 422
+
+
 def test_a_page_of_html_is_not_a_plan(client, store):
     data = b"<html>blocked</html>" * 20
     d = client.post("/api/building-models/plans", json=plan_body(data), headers=WRITE).json()
