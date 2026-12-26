@@ -458,6 +458,17 @@ def test_settlements_of_a_committee_are_places():
     assert B.place_of("jerusalem", "p-1") == ("jerusalem", "ירושלים")
 
 
+def test_ramat_gan_is_taken_in(client, store):
+    url = "https://handasa.ramat-gan.muni.il/tikbinyan/#building/1"
+    pid = add_plan(client, store, city="ramatgan", tik="1")
+    row = {**MODEL, "id": "rg-1", "name": "מגדל", "tik": "1", "at": [34.803, 32.084], "url": url}
+    r = put(client, row, [pid], "ramatgan")
+    assert r.status_code == 200, r.text
+    one = client.get("/api/building-models", params={"city": "ramatgan"}).json()
+    assert one["total"] == 1 and one["items"][0]["place_name"] == "רמת גן"
+    assert put(client, {**row, "at": [34.99, 32.79]}, [pid], "ramatgan").status_code == 422
+
+
 def test_kfar_aza_and_zikim_are_taken_in(client, store):
     for city, i, place, name, at in (("negev", "neg-kfar-aza-1", "kfar-aza", "כפר עזה", [34.535, 31.484]),
                                      ("hof-ashkelon", "hof-zikim-1", "zikim", "זיקים", [34.522, 31.609])):
