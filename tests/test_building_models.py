@@ -458,6 +458,17 @@ def test_settlements_of_a_committee_are_places():
     assert B.place_of("jerusalem", "p-1") == ("jerusalem", "ירושלים")
 
 
+def test_kfar_aza_and_zikim_are_taken_in(client, store):
+    for city, i, place, name, at in (("negev", "neg-kfar-aza-1", "kfar-aza", "כפר עזה", [34.535, 31.484]),
+                                     ("hof-ashkelon", "hof-zikim-1", "zikim", "זיקים", [34.522, 31.609])):
+        url = "https://ngm.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1"
+        pid = add_plan(client, store, city=city, tik="1")
+        r = put(client, {**MODEL, "id": i, "name": "מבנה", "tik": "1", "at": at, "url": url}, [pid], city)
+        assert r.status_code == 200, r.text
+        one = client.get("/api/building-models", params={"city": place}).json()
+        assert one["total"] == 1 and one["items"][0]["place_name"] == name
+
+
 def test_the_list_shows_settlements_beside_the_committees(client, store):
     url = "https://ngm.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1"
     pid = add_plan(client, store, city="negev", tik="1")
