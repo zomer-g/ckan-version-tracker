@@ -469,6 +469,17 @@ def test_ramat_gan_is_taken_in(client, store):
     assert put(client, {**row, "at": [34.99, 32.79]}, [pid], "ramatgan").status_code == 422
 
 
+def test_givatayim_is_taken_in(client, store):
+    url = "https://handasi.complot.co.il/gtm/building-search.min.htm#building/1"
+    pid = add_plan(client, store, city="givatayim", tik="1")
+    row = {**MODEL, "id": "gv-1", "name": "מגדל", "tik": "1", "at": [34.7988, 32.0802], "url": url}
+    r = put(client, row, [pid], "givatayim")
+    assert r.status_code == 200, r.text
+    one = client.get("/api/building-models", params={"city": "givatayim"}).json()
+    assert one["total"] == 1 and one["items"][0]["place_name"] == "גבעתיים"
+    assert put(client, {**row, "at": [34.99, 32.79]}, [pid], "givatayim").status_code == 422
+
+
 def test_kfar_aza_and_zikim_are_taken_in(client, store):
     for city, i, place, name, at in (("negev", "neg-kfar-aza-1", "kfar-aza", "כפר עזה", [34.535, 31.484]),
                                      ("hof-ashkelon", "hof-zikim-1", "zikim", "זיקים", [34.522, 31.609])):
