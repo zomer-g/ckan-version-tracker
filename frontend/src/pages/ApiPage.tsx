@@ -538,7 +538,7 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
         path: "/api/building-models",
         description: "רשימת המודלים בעמודים, עם מספר התוכניות של כל אחד ומספר המודלים בכל עיר (cities).",
         params: [
-          { name: "city", desc: "jerusalem | telaviv | haifa | beersheva | negev (הנגב המערבי)" },
+          { name: "city", desc: "jerusalem | telaviv | haifa | beersheva | negev (הנגב המערבי) | hof-ashkelon (חוף אשקלון)" },
           { name: "q", desc: "מילים משם הבניין או מספר התיק" },
           { name: "gush / helka", desc: "רק בניינים שעומדים על החלקה" },
           { name: "lat / lon / radius_m", desc: "רק בניינים במרחק הזה מהנקודה (ברירת מחדל 100, עד 5,000 מ׳)" },

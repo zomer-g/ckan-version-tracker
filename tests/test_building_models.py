@@ -423,3 +423,13 @@ def test_the_mcp_tool_names_every_place():
     from app.mcp.nadlan_server import TOOLS
     text = next(t["description"] for t in TOOLS if t["name"] == "building_models")
     assert all(c.name in text for c in B.CITIES.values())
+
+
+def test_hof_ashkelon_is_a_place_of_its_own():
+    m = {**MODEL, "id": "hof-netiv-haasara-1", "at": [34.5392, 31.5723]}
+    B.check_model("hof-ashkelon", m)
+    for bad in ({"id": "neg-1"}, {"at": [34.4925, 31.4242]}):
+        with pytest.raises(B.BadModel):
+            B.check_model("hof-ashkelon", {**m, **bad})
+    with pytest.raises(B.BadModel):
+        B.check_model("negev", m)
