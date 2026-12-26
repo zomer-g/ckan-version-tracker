@@ -433,3 +433,27 @@ def test_hof_ashkelon_is_a_place_of_its_own():
             B.check_model("hof-ashkelon", {**m, **bad})
     with pytest.raises(B.BadModel):
         B.check_model("negev", m)
+
+
+def test_settlements_of_a_committee_are_places():
+    assert all(p.city in B.CITIES and p.prefix.startswith(B.CITIES[p.city].prefixes) for p in B.PLACES.values())
+    assert not set(B.PLACES) & set(B.CITIES)
+    assert B.place_of("negev", "neg-nir-oz-1-2") == ("nir-oz", "ניר עוז")
+    assert B.place_of("negev", "neg-elsewhere-1") == ("negev", "הנגב המערבי")
+    assert B.place_of("jerusalem", "p-1") == ("jerusalem", "ירושלים")
+
+
+def test_the_list_shows_settlements_beside_the_committees(client, store):
+    url = "https://ngm.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1"
+    pid = add_plan(client, store, city="negev", tik="1")
+    for i, name in (("neg-beeri-1", "חדר האוכל"), ("neg-beeri-2", "מבנה"), ("neg-nir-oz-1", "מרפאה"), ("neg-other-1", "אחר")):
+        r = put(client, {**MODEL, "id": i, "name": name, "tik": "1", "at": [34.4, 31.31], "url": url}, [pid], "negev")
+        assert r.status_code == 200, r.text
+    d = client.get("/api/building-models").json()
+    assert d["cities"] == [{"id": "negev", "name": "הנגב המערבי", "n": 4}]
+    assert {p["id"]: (p["name"], p["n"]) for p in d["places"]} == {
+        "negev": ("הנגב המערבי", 1), "beeri": ("בארי", 2), "nir-oz": ("ניר עוז", 1)}
+    one = client.get("/api/building-models", params={"city": "nir-oz"}).json()
+    assert one["total"] == 1 and one["items"][0]["place_name"] == "ניר עוז" and one["items"][0]["city"] == "negev"
+    assert client.get("/api/building-models", params={"city": "negev"}).json()["total"] == 4
+    assert client.get("/api/building-models", params={"city": "beeri", "q": "מרפאה"}).json()["total"] == 0

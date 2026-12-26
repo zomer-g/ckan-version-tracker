@@ -38,6 +38,8 @@ export default function ModelsPage() {
     setParams(p);
   };
   const all = data?.cities.reduce((a, c) => a + c.n, 0) ?? 0;
+  // A link to a whole committee's area (negev, hof-ashkelon) keeps its own line in the list.
+  const places = data ? [...data.places, ...data.cities.filter((c) => c.id === city && !data.places.some((p) => p.id === city))] : [];
   const pages = data ? Math.ceil(data.total / PAGE) : 0;
 
   return (
@@ -45,7 +47,7 @@ export default function ModelsPage() {
       <div className="page-header">
         <h1>מודלים של בניינים ותוכניות היתר</h1>
         <p className="text-muted" style={{ marginTop: "0.35rem", lineHeight: 1.7, maxWidth: "52rem" }}>
-          מודלים תלת-ממדיים של בניינים, שנבנו לפי תוכניות ההיתר שבארכיוני הבניין העירוניים. לכל בניין
+          מודלים תלת-ממדיים של בניינים, שנבנו לפי תוכניות ההיתר שבארכיוני הבניין של הערים ושל ועדות התכנון. לכל בניין
           אפשר להוריד את התוכניות ואת המודל. זה מודל נפח לפי התוכנית ולא מדידה של מה שנבנה, וייתכנו
           בו טעויות. את כל המודלים רואים גם ב<a href="https://omap.org.il/?bm=on:1" target="_blank"
           rel="noopener noreferrer">מפה לעם<span className="sr-only"> (נפתח בחלון חדש)</span></a>.
@@ -55,10 +57,10 @@ export default function ModelsPage() {
       <form className="flex mb-2" role="search" style={{ gap: "0.5rem", alignItems: "end", flexWrap: "wrap" }}
         onSubmit={(e) => { e.preventDefault(); go({ q: text.trim() }); }}>
         <label className="text-sm" style={{ display: "grid", gap: "0.25rem" }}>
-          עיר
+          עיר או יישוב
           <select value={city} onChange={(e) => go({ city: e.target.value })}>
-            <option value="">כל הערים{all ? ` (${all.toLocaleString("he-IL")})` : ""}</option>
-            {data?.cities.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.n.toLocaleString("he-IL")})</option>)}
+            <option value="">כל המקומות{all ? ` (${all.toLocaleString("he-IL")})` : ""}</option>
+            {places.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.n.toLocaleString("he-IL")})</option>)}
           </select>
         </label>
         <label className="text-sm" style={{ display: "grid", gap: "0.25rem", flex: "1 1 14rem" }}>
@@ -82,7 +84,7 @@ export default function ModelsPage() {
               <li key={m.id} className="card" style={{ padding: "0.8rem 1rem" }}>
                 <Link to={`/projects/models/${m.id}`} style={{ fontWeight: 600 }}>{m.name}</Link>
                 <div className="text-sm text-muted" style={{ marginTop: "0.3rem" }}>
-                  {m.city_name}, תיק <bdi>{m.tik}</bdi>
+                  {m.place_name}, תיק <bdi>{m.tik}</bdi>
                   {m.year ? `, ${m.year}` : ""}
                   {" · "}
                   {m.plans === 0 ? "בלי קובץ תוכנית" : m.plans === 1 ? "תוכנית אחת" : `${m.plans} תוכניות`}

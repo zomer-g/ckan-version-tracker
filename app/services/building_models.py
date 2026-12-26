@@ -25,13 +25,40 @@ CITIES: dict[str, City] = {
                   "הארכיון ההנדסי של עיריית חיפה"),
     "beersheva": City("באר שבע", ("b7-",), (34.70, 31.18, 34.88, 31.32),
                       "הארכיון ההנדסי של עיריית באר שבע"),
-    # Not a city but the area of one planning committee: Be'eri and its neighbours.
+    # Not a city but the area of one planning committee: Be'eri, Nir Oz and their neighbours.
     "negev": City("הנגב המערבי", ("neg-",), (34.20, 31.10, 34.75, 31.62),
                   "הוועדה המקומית לתכנון ובנייה נגב מערבי"),
     # The next committee to the north: Netiv HaAsara and its neighbours.
     "hof-ashkelon": City("חוף אשקלון", ("hof-",), (34.45, 31.50, 34.72, 31.76),
                          "הוועדה המקומית לתכנון ובנייה חוף אשקלון"),
 }
+
+
+@dataclass(frozen=True)
+class Place:
+    name: str
+    city: str
+    prefix: str        # of its model ids
+
+
+#: The settlements inside a committee's area. Readers look for a settlement, not
+#: for a planning committee, so the lists show these; a model is still stored
+#: under its committee (``city``), whose archive holds its plans.
+PLACES: dict[str, Place] = {
+    "beeri": Place("בארי", "negev", "neg-beeri-"),
+    "nir-oz": Place("ניר עוז", "negev", "neg-nir-oz-"),
+    "netiv-haasara": Place("נתיב העשרה", "hof-ashkelon", "hof-netiv-haasara-"),
+}
+
+
+def place_of(city: str, model_id: str) -> tuple[str, str]:
+    """(id, name) of the settlement a model stands in, else of its city."""
+    for k, p in PLACES.items():
+        if p.city == city and model_id.startswith(p.prefix):
+            return k, p.name
+    return city, CITIES[city].name
+
+
 #: Cities whose models may be published without a plan file, with the reason said.
 MAY_MISS_PLAN = {"jerusalem"}
 

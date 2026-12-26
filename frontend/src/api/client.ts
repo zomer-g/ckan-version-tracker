@@ -5031,6 +5031,9 @@ export interface BuildingModelRow {
   id: string;
   city: string;
   city_name: string;
+  /** The settlement inside a planning committee's area, else the city. */
+  place: string;
+  place_name: string;
   name: string;
   tik: string;
   year: number | null;
@@ -5042,6 +5045,7 @@ export interface BuildingModelRow {
 export interface BuildingModelList {
   total: number;
   cities: { id: string; name: string; n: number }[];
+  places: { id: string; name: string; n: number }[];
   items: (BuildingModelRow & { plans: number })[];
 }
 

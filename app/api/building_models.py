@@ -128,7 +128,8 @@ class ModelIn(BaseModel):
 
 def _row_view(m: BuildingModel) -> dict:
     return {
-        "id": m.id, "city": m.city, "city_name": B.CITIES[m.city].name, "name": m.name,
+        "id": m.id, "city": m.city, "city_name": B.CITIES[m.city].name,
+        "place": B.place_of(m.city, m.id)[0], "place_name": B.place_of(m.city, m.id)[1], "name": m.name,
         "tik": m.tik, "year": m.year, "lng": m.lng, "lat": m.lat,
         "updated_at": m.updated_at.isoformat() if m.updated_at else None,
     }
@@ -140,7 +141,7 @@ def _row_view(m: BuildingModel) -> dict:
 @limiter.limit("60/minute")
 async def list_models(
     request: Request,
-    city: str | None = Query(None),
+    city: str | None = Query(None, description="a city, or a settlement of ``places``"),
     q: str | None = Query(None, max_length=100),
     gush: int | None = Query(None, ge=1, le=99_999_999),
     helka: int | None = Query(None, ge=0, le=99_999_999, description="with gush"),
@@ -151,9 +152,10 @@ async def list_models(
     offset: int = Query(0, ge=0, le=100_000),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Published models by name, with the count of each city.
+    """Published models by name, with the count of each city and of each place.
 
-    Narrowed by city, by words of the name or the building file, by the parcel
+    ``places`` is ``cities`` with a planning committee's area split into its
+    settlements. Narrowed by city or settlement, by words of the name or the building file, by the parcel
     (``gush``, ``helka``) a building stands on, or by distance from a point."""
     if (lat is None) != (lon is None):
         raise HTTPException(422, "lat and lon go together")
@@ -161,8 +163,14 @@ async def list_models(
         raise HTTPException(422, "helka needs gush")
     where = [BuildingModel.status == "published"]
     counts = (await db.execute(
-        select(BuildingModel.city, func.count()).where(*where).group_by(BuildingModel.city))).all()
-    if city:
+        select(BuildingModel.city, func.count(),
+               *(func.count().filter(BuildingModel.id.startswith(p.prefix, autoescape=True))
+                 for p in B.PLACES.values()))
+        .where(*where).group_by(BuildingModel.city))).all()
+    if city in B.PLACES:
+        where += [BuildingModel.city == B.PLACES[city].city,
+                  BuildingModel.id.startswith(B.PLACES[city].prefix, autoescape=True)]
+    elif city:
         where.append(BuildingModel.city == city)
     for word in (q or "").split()[:6]:
         w = "%" + word.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
@@ -182,10 +190,18 @@ async def list_models(
     rows = (await db.execute(
         select(BuildingModel, plans).where(*where)
         .order_by(BuildingModel.name, BuildingModel.id).limit(limit).offset(offset))).all()
-    by = dict(counts)
+    by = {c: n for c, n, *_ in counts}
+    at = dict(by)
+    for c, _, *inside in counts:
+        for (k, p), n in zip(B.PLACES.items(), inside):
+            if p.city == c:
+                at[k] = n
+                at[c] -= n
+    names = {**B.CITIES, **B.PLACES}
     return {
         "total": total,
         "cities": [{"id": k, "name": c.name, "n": by[k]} for k, c in B.CITIES.items() if by.get(k)],
+        "places": [{"id": k, "name": p.name, "n": at[k]} for k, p in names.items() if at.get(k)],
         "items": [{**_row_view(m), "plans": n} for m, n in rows],
     }
 

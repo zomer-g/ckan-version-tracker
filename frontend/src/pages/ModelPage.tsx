@@ -41,12 +41,12 @@ export default function ModelPage() {
     <div className="container mt-3" style={{ maxWidth: "60rem" }}>
       <nav aria-label="מיקום באתר" className="text-sm">
         <Link to="/projects/models">מודלים של בניינים</Link>{" › "}
-        <Link to={`/projects/models?city=${m.city}`}>{m.city_name}</Link>
+        <Link to={`/projects/models?city=${m.place}`}>{m.place_name}</Link>
       </nav>
       <div className="page-header">
         <h1>{m.name}</h1>
         <p className="text-muted">
-          {m.city_name}, תיק <bdi>{m.tik}</bdi>{m.year ? `, שנת ${m.year}` : ""}. גובה הבניין לפי התוכנית:{" "}
+          {m.place_name}, תיק <bdi>{m.tik}</bdi>{m.year ? `, שנת ${m.year}` : ""}. גובה הבניין לפי התוכנית:{" "}
           {top.toLocaleString("he-IL", { maximumFractionDigits: 1 })} מטר מעל קו האפס שלה.
         </p>
       </div>
