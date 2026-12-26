@@ -397,7 +397,7 @@ async def _lookup_dynamic(path: str):
         # /projects/models/<id>: a building model and its plan files
         if len(parts) == 3 and parts[:2] == ["projects", "models"]:
             from app.models.building_model import BuildingModel
-            from app.services.building_models import CITIES
+            from app.services.building_models import place_of
             m = (
                 await db.execute(
                     select(BuildingModel.name, BuildingModel.city, BuildingModel.tik)
@@ -406,7 +406,7 @@ async def _lookup_dynamic(path: str):
             ).first()
             if m is None:
                 return _NOT_FOUND
-            text = (f"מודל תלת-ממדי של {m.name}, {CITIES[m.city].name}, לפי תוכניות ההיתר "
+            text = (f"מודל תלת-ממדי של {m.name}, {place_of(m.city, parts[2])[1]}, לפי תוכניות ההיתר "
                     f"בתיק הבניין {m.tik}, עם התוכניות להורדה.")
             return PageMeta(
                 title=f"{m.name}: מודל ותוכניות", description=_clean(text), canonical_path=path,
