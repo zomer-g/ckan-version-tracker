@@ -82,7 +82,7 @@ language model), `wait`, `busy`, `answer` (the numbers), or `failed` with `err` 
 
 | | |
 |---|---|
-| `PUT /{id}` | `{city, tik, context}`; id is the request's, 16 hex digits. `context` is the site's own and the worker never sees it. Only Jerusalem for now |
+| `PUT /{id}` | `{city, tik, context}`; id is the request's, 16 hex digits. `context` is the site's own and the worker never sees it. Any city; outside Jerusalem the worker usually reads the drawing from its inbox folder, and the plan's source is the document's own address in the archive |
 | `GET /{id}` | state, note, documents, cost, plan ids; with `answer` also `answer`, `crops`, `context` |
 | `GET /{id}/sheets` | the previews |
 | `POST /{id}/marks` | `{marks, scale, ask}`; `ask` is the model, prompt and schema. Starts the paid step |

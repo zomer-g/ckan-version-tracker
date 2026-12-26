@@ -140,9 +140,9 @@ async def ask_for(request: Request, body: JobIn, job_id: str, db: AsyncSession =
     if not re.match(ID, job_id):
         raise HTTPException(422, "id: 16 hex digits")
     if body.city not in J.TIK:
-        raise HTTPException(422, "ה-worker עוד לא יודע להוריד מהארכיון של העיר הזו.")
+        raise HTTPException(422, "העיר הזו לא מוכרת.")
     if not J.TIK[body.city].match(body.tik):
-        raise HTTPException(422, "צריך את מספר תיק הבניין, למשל 2016/0223.00.")
+        raise HTTPException(422, "צריך את מספר תיק הבניין" + (", למשל 2016/0223.00." if body.city == "jerusalem" else "."))
     if len(json.dumps(body.context)) > 60_000:
         raise HTTPException(413, "context is too large")
     old = await _job(db, job_id)
@@ -335,8 +335,8 @@ async def plan(job_id: str, body: PlanFile, db: AsyncSession = Depends(get_db)) 
         raise HTTPException(422, "bad document")
     d = j.doc[body.doc]
     try:
-        p = M.PlanIn(city=j.city, tik=j.tik, source_id=J.DOC[j.city].match(d["url"])[1],
-                     source_url=B.source_url(j.city, {"tik": j.tik}), name=d["name"] or None,
+        p = M.PlanIn(city=j.city, tik=j.tik, source_id=J.source_id(j.city, d["url"]),
+                     source_url=B.source_url(j.city, {"tik": j.tik}) or d["url"], name=d["name"] or None,
                      doc_date=d["date"][:20] or None, ext=body.ext, pages=body.pages,
                      size=body.size, sha256=body.sha256)
     except ValueError as e:

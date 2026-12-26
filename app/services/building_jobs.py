@@ -13,10 +13,28 @@ TRIES = 3              # times a drawing is read before giving up
 KEEP_DAYS = 90         # a job nobody touched
 MAX_SHEETS, MAX_PIC, MAX_MARKS, MAX_CALL_USD, MAX_CROPS = 24, 700_000, 24, .3, 14
 
-#: Cities whose archive the worker can read: how their file numbers and documents look.
-TIK = {"jerusalem": re.compile(r"^\d{4}/\d{4,5}\.\d{2}$", re.ASCII)}
-DOC = {"jerusalem": re.compile(
-    r"^https://jerarchivews\.jerusalem\.muni\.il/api/items/([A-Za-z0-9{}-]{8,60})$", re.ASCII)}
+_FILE_NO = re.compile(r"^(?=.*\d)[0-9A-Za-z][0-9A-Za-z./-]{2,39}$", re.ASCII)
+
+
+def _host(name: str) -> re.Pattern:
+    return re.compile(rf"^https://{name}/[!-;=?-~]{{4,500}}$", re.ASCII)
+
+
+#: How each city's file numbers and documents look. The worker reads Jerusalem's archive
+#: by itself; for the others a person or a session usually puts the files in its inbox
+#: (docs/omap-models.md in GOVSCRAPER), and the address says where each one came from.
+TIK = {"jerusalem": re.compile(r"^\d{4}/\d{4,5}\.\d{2}$", re.ASCII),
+       **{c: _FILE_NO for c in ("telaviv", "haifa", "beersheva", "ramatgan", "negev", "hof-ashkelon")}}
+DOC = {
+    "jerusalem": re.compile(
+        r"^https://jerarchivews\.jerusalem\.muni\.il/api/items/([A-Za-z0-9{}-]{8,60})$", re.ASCII),
+    "telaviv": _host(r"handasa\.tel-aviv\.gov\.il"),
+    "haifa": _host(r"handasi\.complot\.co\.il"),
+    "beersheva": _host(r"(?:handasi\.complot|archive\.gis-net)\.co\.il"),
+    "ramatgan": _host(r"(?:handasi\.complot|archive\.gis-net)\.co\.il"),
+    "negev": _host(r"ngm\.bartech-net\.co\.il"),
+    "hof-ashkelon": _host(r"hoa\.bartech-net\.co\.il"),
+}
 
 
 class BadJob(ValueError):
@@ -35,7 +53,14 @@ def check_docs(city: str, docs) -> list[dict]:
     for d in docs:
         if not isinstance(d, dict) or not DOC[city].match(str(d.get("url") or "")):
             raise BadJob("bad document")
-    return [{k: str(d.get(k) or "")[:120] for k in ("url", "name", "date", "fmt")} for d in docs]
+    return [{"url": d["url"]} | {k: str(d.get(k) or "")[:120] for k in ("name", "date", "fmt")} for d in docs]
+
+
+def source_id(city: str, url: str) -> str | None:
+    """The document's number in its archive: Jerusalem's from its address, elsewhere a GUID when there is one."""
+    m = DOC[city].match(url) if city == "jerusalem" else re.search(
+        r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", url)
+    return m[m.re.groups] if m else None
 
 
 def check_sheets(sheets) -> list[dict]:

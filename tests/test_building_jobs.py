@@ -27,6 +27,7 @@ from app.models.building_model import (BuildingModel, BuildingModelParcel,  # no
                                        BuildingModelPlan, BuildingPlan)
 from app.rate_limit import limiter  # noqa: E402
 from app.services import api_keys as K  # noqa: E402
+from app.services import building_jobs as J  # noqa: E402
 from tests.test_building_models import MODEL, PDF, WRITE, Storage  # noqa: E402
 
 ID, S, W = "a1b2c3d4e5f60718", "/api/building-jobs/", "/api/worker/building-jobs/"
@@ -219,7 +220,7 @@ def test_a_plan_of_another_building_is_not_taken(world):
 
 
 def test_doors(world):
-    for body, status in (({**JOB, "city": "haifa"}, 422), ({**JOB, "tik": "2016/223"}, 422)):
+    for body, status in (({**JOB, "city": "eilat"}, 422), ({**JOB, "tik": "2016/223"}, 422)):
         world.site("PUT", ID, body, status)
     world.site("PUT", "nope", JOB, 422)
     for h, want in (({}, 403), ({"X-API-Key": "over_site"}, 403), (FLEET, 403)):
@@ -230,3 +231,42 @@ def test_doors(world):
         assert world.c.get(W + "waiting", headers=h).status_code in (401, 403)
         for p in ("claim", f"{ID}/beat", f"{ID}/sheets", f"{ID}/plans", f"{ID}/reserve", f"{ID}/result"):
             assert world.c.post(W + p, json={}, headers=h).status_code in (401, 403), p
+
+
+GUID = "40EE8938-3A66-4235-BE04-2CEAEBFD9D52"
+COMPLOT = ("https://handasi.complot.co.il/magicscripts/mgrqispi.dll?appname=cixpa&prgname=GetDocumentIFN&siteid=16"
+           f"&guid=%7B{GUID}%7D&arguments=siteid,guid")
+
+
+@pytest.mark.parametrize("city,tik,url,sid", [
+    ("haifa", "20070423", COMPLOT, GUID),
+    ("beersheva", "10040160", f"https://archive.gis-net.co.il/Beer-Sheva/Pirsumim/1/{GUID.lower()}.jpg", GUID.lower()),
+    ("negev", "151534", "https://ngm.bartech-net.co.il/DocumentViewer?Number_Drawing=720047&pageId=14009", None)])
+def test_another_city(world, city, tik, url, sid):
+    """A long address is kept whole, and the plan names the archive it came from."""
+    world.site("PUT", ID, {**JOB, "city": city, "tik": tik})
+    L = {"lease": world.work("claim")["job"]["lease"]}
+    world.work(f"{ID}/sheets", {**L, "sheets": [SHEET], "doc": [{**DOC[0], "url": url}]})
+    assert world.site("GET", ID)["doc"][0]["url"] == url
+    world.site("POST", f"{ID}/marks", MARKS)
+    job = world.work("claim")["job"]
+    assert (job["city"], job["doc"][0]["url"]) == (city, url)
+    pid = world.plan({"lease": job["lease"]})
+    p = world.c.get(f"/api/building-models/plans/{pid}", headers=WRITE)
+    if p.status_code == 200:
+        assert p.json()["source_url"] == url
+    assert J.source_id(city, url) == sid
+
+
+@pytest.mark.parametrize("city,url", [
+    ("haifa", "https://evil.example/handasi.complot.co.il/x.pdf"), ("haifa", "https://handasi.complot.co.il.evil.example/abcd"),
+    ("haifa", "http://handasi.complot.co.il/abcd"), ("haifa", 'https://handasi.complot.co.il/ab"<b>cd'),
+    ("telaviv", COMPLOT), ("jerusalem", COMPLOT)])
+def test_a_document_only_from_its_own_citys_archive(city, url):
+    with pytest.raises(J.BadJob):
+        J.check_docs(city, [{"url": url}])
+
+
+def test_file_numbers():
+    assert J.TIK["telaviv"].match("00030130") and J.TIK["jerusalem"].match("2016/0223.00")
+    assert not J.TIK["haifa"].match("../..") and not J.TIK["haifa"].match("a b1") and not J.TIK["jerusalem"].match("20070423")
