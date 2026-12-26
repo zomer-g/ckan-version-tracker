@@ -9,6 +9,8 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 // One building: its model, the plans it was read from (always to download) and
 // its file in the official archive.
 
+const REPORT_EMAIL = "guy@z-g.co.il";
+
 export default function ModelPage() {
   const { modelId = "" } = useParams();
   const [m, setM] = useState<BuildingModelDetail | null>(null);
@@ -79,6 +81,11 @@ export default function ModelPage() {
         מקור: <a href={m.source_url} target="_blank" rel="noopener noreferrer">
           {m.model.url && m.city === "jerusalem" ? "מינהל התכנון" : m.archive}, {m.model.url && m.city === "jerusalem" ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi>
           <span className="sr-only"> (נפתח בחלון חדש)</span></a>
+      </p>
+      {/* The address is written out too: a mailto link does nothing where no mail program is set. */}
+      <p>
+        <a href={`mailto:${REPORT_EMAIL}?subject=${encodeURIComponent(`טעות במודל בניין: ${m.name} (${m.id})`)}`}>
+          דיווח על טעות או בקשת הסרה</a>, במייל אל <bdi style={{ whiteSpace: "nowrap" }}>{REPORT_EMAIL}</bdi>
       </p>
     </div>
   );
