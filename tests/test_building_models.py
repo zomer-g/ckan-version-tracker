@@ -481,6 +481,23 @@ def test_givatayim_is_taken_in(client, store):
     assert put(client, {**row, "at": [34.99, 32.79]}, [pid], "givatayim").status_code == 422
 
 
+def test_towns_of_single_buildings_are_taken_in(client, store):
+    for city, i, name, at, url, system in (
+            ("nof-hagalil", "il-nof-hagalil-1", "נוף הגליל", [35.31, 32.701], "https://nzr.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1", "bartech"),
+            ("beit-shemesh", "il-beit-shemesh-1", "בית שמש", [34.993, 31.7475], "https://www.handasabs.org.il/iturbakashot/#request/1", "complot"),
+            ("betar-illit", "il-betar-illit-1", "ביתר עילית", [35.1167, 31.7046], "https://betar-illit.complot.co.il/iturbakashot/#request/1", "complot")):
+        pid = add_plan(client, store, city=city, tik="1")
+        row = {**MODEL, "id": i, "name": "בניין", "tik": "1", "at": at, "url": url}
+        assert put(client, row, [pid], city).status_code == 200
+        one = client.get("/api/building-models", params={"city": city}).json()
+        assert one["total"] == 1 and one["items"][0]["place_name"] == name
+        assert client.get("/api/building-models", params={"committee": city, "system": system}).json()["total"] == 1
+        assert put(client, {**row, "at": [34.80, 32.08]}, [pid], city).status_code == 422       # not in that town
+        assert put(client, {**row, "id": "il-elsewhere-1"}, [pid], city).status_code == 422
+    ids = [p for c in B.CITIES.values() for p in c.prefixes]
+    assert not [(a, b) for a in ids for b in ids if a != b and a.startswith(b)]
+
+
 def test_kfar_aza_and_zikim_are_taken_in(client, store):
     for city, i, place, name, at in (("negev", "neg-kfar-aza-1", "kfar-aza", "כפר עזה", [34.535, 31.484]),
                                      ("hof-ashkelon", "hof-zikim-1", "zikim", "זיקים", [34.522, 31.609])):

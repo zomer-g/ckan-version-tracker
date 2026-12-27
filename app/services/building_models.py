@@ -50,6 +50,19 @@ CITIES: dict[str, City] = {
                      "חוף אשקלון", "bartech"),
 }
 
+#: Towns with a building or a few, taken one by one from the requests on the map (omap.org.il).
+#: A further town is one row here: (id, name, box, system, archive hosts that are not the company's own).
+#: Its models' ids start with ``il-<id>-`` and its planning committee carries the town's name.
+_TOWNS = (
+    ("nof-hagalil", "נוף הגליל", (35.28, 32.67, 35.37, 32.76), "bartech", ()),
+    ("beit-shemesh", "בית שמש", (34.95, 31.67, 35.03, 31.79), "complot", ("www.handasabs.org.il",)),
+    ("ashkelon", "אשקלון", (34.50, 31.60, 34.65, 31.73), "complot", ()),
+    ("dimona", "דימונה", (34.98, 31.02, 35.08, 31.10), "complot", ()),
+    ("betar-illit", "ביתר עילית", (35.09, 31.68, 35.14, 31.72), "complot", ()),
+)
+CITIES |= {k: City(name, (f"il-{k}-",), box, f"ארכיון הוועדה המקומית לתכנון ובנייה {name}", name, system, hosts)
+           for k, name, box, system, hosts in _TOWNS}
+
 
 @dataclass(frozen=True)
 class Place:
