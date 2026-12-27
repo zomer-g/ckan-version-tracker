@@ -25,7 +25,7 @@ export function modelOptions(models: Named[]): { id: string; label: string }[] {
     for (const file of files) {
       [...file].sort(byId).forEach((m, i) => shared.push({
         id: m.id,
-        label: `${name}${m.year ? `, ${m.year}` : ""}, תיק ${m.tik}${file.length > 1 ? ` (${i + 1} מתוך ${file.length})` : ""}`,
+        label: `${name}${m.year ? `, ${m.year}` : ""}, ${m.tik ? `תיק ${m.tik}` : "בלי תוכנית"}${file.length > 1 ? ` (${i + 1} מתוך ${file.length})` : ""}`,
       }));
     }
   }

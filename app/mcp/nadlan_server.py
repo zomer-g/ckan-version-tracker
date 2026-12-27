@@ -545,7 +545,7 @@ async def _tool_building_models(request, db, user, a) -> tuple[dict, int]:
     else:
         raise ValueError("נדרשים gush ו-helka, או lat ו-lon")
     return {**SOURCE_NOTE, "query": where, "building_models": data,
-            "note": "מודל נפח לפי תוכנית, לא מדידה של מה שנבנה. הצמידו לתשובה את "
+            "note": "מודל נפח, לא מדידה של מה שנבנה. לכל מודל note משלו: יש מודלים שנבנו בלי תוכנית (no_plan), ואמרו זאת. הצמידו לתשובה את "
                     "page_url ואת download_url של התוכניות."}, len(data)
 
 

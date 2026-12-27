@@ -400,7 +400,8 @@ async def _lookup_dynamic(path: str):
             from app.services.building_models import place_of
             m = (
                 await db.execute(
-                    select(BuildingModel.name, BuildingModel.city, BuildingModel.tik)
+                    select(BuildingModel.name, BuildingModel.city, BuildingModel.tik,
+                           BuildingModel.missing_plan)
                     .where(BuildingModel.id == parts[2], BuildingModel.status == "published")
                 )
             ).first()
@@ -408,8 +409,10 @@ async def _lookup_dynamic(path: str):
                 return _NOT_FOUND
             text = (f"מודל תלת-ממדי של {m.name}, {place_of(m.city, parts[2])[1]}, לפי תוכניות ההיתר "
                     f"בתיק הבניין {m.tik}, עם התוכניות להורדה.")
+            if not m.tik:
+                text = f"מודל תלת-ממדי של {m.name}, {place_of(m.city, parts[2])[1]}. {m.missing_plan}"
             return PageMeta(
-                title=f"{m.name}: מודל ותוכניות", description=_clean(text), canonical_path=path,
+                title=f"{m.name}: מודל" + (" ותוכניות" if m.tik else ""), description=_clean(text), canonical_path=path,
                 body_html=_wrap(f"<h1>{_e(m.name)}</h1><p>{_e(text)}</p>"
                                 + _a("/projects/models", "כל המודלים")))
 

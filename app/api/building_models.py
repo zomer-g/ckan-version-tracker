@@ -7,16 +7,19 @@ Read side (public). מפה לעם (omap.org.il) draws the models from ``/export`
 * ``GET /api/building-models/{id}``                   one model with its plans and parcels
 * ``GET /api/building-models/{id}/geojson``           its floors as a WGS84 file
 * ``GET /api/building-models/plans/{id}/download``    302 to the plan file
+* ``GET /api/building-models/files``                  building files whose plans are kept, still with no model
 
 Write side, only with an API key of scope ``models``:
 
 * ``POST /api/building-models/plans``                 register a file; answers a PUT address
 * ``POST /api/building-models/plans/{id}/complete``   check the stored bytes (size, sha256)
+* ``POST /api/building-models/files``                 publish a building file for its plans, model or not
+* ``DELETE /api/building-models/files``               take it off the site
 * ``PUT  /api/building-models/{id}``                  add or replace a model and its plans
 * ``DELETE /api/building-models/{id}``                take a model off the site
 
 Two rules: a model is published only with a plan file anyone can download
-(MAY_MISS_PLAN names the exception), and there is one copy of each model, so PUT
+(may_miss_plan names the exceptions), and there is one copy of each model, so PUT
 replaces it for good and checks it first. Contract: docs/building-models-api.md.
 """
 import asyncio
@@ -30,13 +33,13 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db, release_connection
-from app.models.building_model import (BuildingModel, BuildingModelParcel, BuildingModelPlan,
-                                       BuildingPlan)
+from app.models.building_model import (BuildingFile, BuildingModel, BuildingModelParcel,
+                                       BuildingModelPlan, BuildingPlan)
 from app.rate_limit import limiter
 from app.services import building_model_links as links
 from app.services import building_models as B
@@ -126,11 +129,22 @@ class ModelIn(BaseModel):
     missing_plan: str | None = Field(None, max_length=300)
 
 
+class FileIn(BaseModel):
+    city: str
+    tik: str = Field(..., min_length=1, max_length=40)
+    name: str = Field(..., min_length=1, max_length=300, pattern=r"^[^<>]*$")
+    place: str | None = None
+    at: tuple[float, float] | None = None
+    gush: int | None = Field(None, ge=1, le=99_999_999)
+    helka: int | None = Field(None, ge=0, le=99_999_999)
+    source_url: str = Field(..., max_length=600)
+
+
 def _row_view(m: BuildingModel) -> dict:
     return {
         "id": m.id, "city": m.city, "city_name": B.CITIES[m.city].name,
         "place": B.place_of(m.city, m.id)[0], "place_name": B.place_of(m.city, m.id)[1], "name": m.name,
-        "tik": m.tik, "year": m.year, "lng": m.lng, "lat": m.lat,
+        "no_plan": not m.tik, "tik": m.tik, "year": m.year, "lng": m.lng, "lat": m.lat,
         "updated_at": m.updated_at.isoformat() if m.updated_at else None,
     }
 
@@ -247,17 +261,76 @@ def _uuid(v: str) -> uuid.UUID:
         raise HTTPException(404, "not found") from None
 
 
+#: A plan that a published model was read from.
+_MODELLED = (select(BuildingModelPlan.model_id)
+             .join(BuildingModel, BuildingModel.id == BuildingModelPlan.model_id)
+             .where(BuildingModelPlan.plan_id == BuildingPlan.id,
+                    BuildingModel.status == "published").exists())
+#: The ready plans of a building file that no published model was read from.
+_WAITING = (BuildingPlan.city == BuildingFile.city, BuildingPlan.tik == BuildingFile.tik,
+            BuildingPlan.ready.is_(True), ~_MODELLED)
+
+
+@router.get("/files")
+@limiter.limit("60/minute")
+async def list_files(
+    request: Request,
+    city: str | None = Query(None, description="a city, or a settlement of ``places``"),
+    q: str | None = Query(None, max_length=100),
+    gush: int | None = Query(None, ge=1, le=99_999_999),
+    helka: int | None = Query(None, ge=0, le=99_999_999, description="with gush"),
+    limit: int = Query(60, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=100_000),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Building files with plans to download that no model was made of yet."""
+    if helka is not None and gush is None:
+        raise HTTPException(422, "helka needs gush")
+    where = [select(BuildingPlan.id).where(*_WAITING).exists()]
+    counts = (await db.execute(select(BuildingFile.place, func.count()).where(*where)
+                               .group_by(BuildingFile.place))).all()
+    if city:
+        where.append(or_(BuildingFile.place == city, BuildingFile.city == city))
+    for word in (q or "").split()[:6]:
+        w = "%" + word.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
+        where.append(or_(BuildingFile.name.ilike(w, escape="\\"),
+                         BuildingFile.tik.ilike(w, escape="\\")))
+    if gush is not None:
+        where.append(BuildingFile.gush == gush)
+    if helka is not None:
+        where.append(BuildingFile.helka == helka)
+    total = (await db.execute(select(func.count()).select_from(BuildingFile).where(*where))).scalar_one()
+    page = (select(BuildingFile.city, BuildingFile.tik).where(*where)
+            .order_by(BuildingFile.name, BuildingFile.city, BuildingFile.tik)
+            .limit(limit).offset(offset).subquery())
+    rows = (await db.execute(
+        select(BuildingFile, BuildingPlan)
+        .join(page, (page.c.city == BuildingFile.city) & (page.c.tik == BuildingFile.tik))
+        .join(BuildingPlan, and_(*_WAITING))
+        .order_by(BuildingFile.name, BuildingFile.city, BuildingFile.tik,
+                  BuildingPlan.doc_no, BuildingPlan.id))).all()
+    names, by, items = {**B.CITIES, **B.PLACES}, dict(counts), {}
+    for f, p in rows:
+        items.setdefault((f.city, f.tik), {
+            "city": f.city, "city_name": B.CITIES[f.city].name, "place": f.place,
+            "place_name": names[f.place].name, "tik": f.tik, "name": f.name, "lng": f.lng, "lat": f.lat,
+            "gush": f.gush, "helka": f.helka, "archive": B.CITIES[f.city].archive,
+            "source_url": f.source_url, "plans": []})["plans"].append(B.plan_view(p, None))
+    return {"total": total,
+            "places": [{"id": k, "name": v.name, "n": by[k]} for k, v in names.items() if by.get(k)],
+            "items": list(items.values())}
+
+
 @router.get("/plans/{plan_id}/download")
 @limiter.limit("60/minute")
 async def download_plan(request: Request, plan_id: str, db: AsyncSession = Depends(get_db)):
-    """The plan file, straight from storage. Only of a published model."""
+    """The plan file, straight from storage. Only of a published model or building file."""
     p = (await db.execute(
         select(BuildingPlan).where(
             BuildingPlan.id == _uuid(plan_id), BuildingPlan.ready.is_(True),
-            select(BuildingModelPlan.model_id)
-            .join(BuildingModel, BuildingModel.id == BuildingModelPlan.model_id)
-            .where(BuildingModelPlan.plan_id == BuildingPlan.id,
-                   BuildingModel.status == "published").exists()))).scalar_one_or_none()
+            or_(_MODELLED, select(BuildingFile.tik).where(
+                BuildingFile.city == BuildingPlan.city,
+                BuildingFile.tik == BuildingPlan.tik).exists())))).scalar_one_or_none()
     if p is None:
         raise HTTPException(404, "not found")
     url = await storage_client.presign_download(
@@ -292,7 +365,7 @@ async def get_model(request: Request, model_id: str, db: AsyncSession = Depends(
         .where(BuildingModelPlan.model_id == m.id, BuildingPlan.ready.is_(True))
         .order_by(BuildingModelPlan.position))).all()
     return {**_row_view(m), "archive": B.CITIES[m.city].archive, "source_url": m.source_url,
-            "missing_plan": m.missing_plan, "model": m.body,
+            "missing_plan": m.missing_plan, "note": B.PLAN_NOTE if m.tik else m.missing_plan, "model": m.body,
             "parcels": await links.parcels_of(db, m.id),
             "geojson_url": f"/api/building-models/{m.id}/geojson",
             "plans": [B.plan_view(p, link) for p, link in rows]}
@@ -382,6 +455,57 @@ async def verify_plan(db: AsyncSession, pid: uuid.UUID) -> dict:
     return {"id": plan_id, "ready": True}
 
 
+@router.post("/files")
+@limiter.limit("60/minute")
+async def put_file(request: Request, body: FileIn, key=Depends(require_models_key),
+                   db: AsyncSession = Depends(get_db)) -> dict:
+    """Publish a building file, or replace what is said about it. Its plans come first."""
+    c = B.CITIES.get(body.city)
+    if c is None:
+        raise HTTPException(422, f"city must be one of {', '.join(B.CITIES)}")
+    place = body.place or body.city
+    if place != body.city and (place not in B.PLACES or B.PLACES[place].city != body.city):
+        raise HTTPException(422, "place is not a settlement of this city")
+    if body.at and not (c.box[0] <= body.at[0] <= c.box[2] and c.box[1] <= body.at[1] <= c.box[3]):
+        raise HTTPException(422, f"at: not a [lng, lat] point in {c.name}")
+    if not B.https(body.source_url):
+        raise HTTPException(422, "source_url must be an https address")
+    n = (await db.execute(select(func.count()).select_from(BuildingPlan).where(
+        BuildingPlan.city == body.city, BuildingPlan.tik == body.tik,
+        BuildingPlan.ready.is_(True)))).scalar_one()
+    if not n:
+        raise HTTPException(422, "upload a plan of this building file first")
+    f = await db.get(BuildingFile, (body.city, body.tik), with_for_update=True)
+    created = f is None
+    if f is None:
+        f = BuildingFile(city=body.city, tik=body.tik)
+        db.add(f)
+    f.name, f.place, f.gush, f.helka = body.name.strip(), place, body.gush, body.helka
+    f.lng, f.lat = body.at or (None, None)
+    f.source_url, f.updated_at = body.source_url, datetime.now(timezone.utc)
+    f.updated_by = f"api-key:{key.label}"[:255]
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "another request is writing this building file; try again") from None
+    return {"city": body.city, "tik": body.tik, "created": created, "plans": n}
+
+
+@router.delete("/files")
+@limiter.limit("30/minute")
+async def remove_file(request: Request, city: str = Query(...), tik: str = Query(...),
+                      key=Depends(require_models_key), db: AsyncSession = Depends(get_db)) -> dict:
+    """Off the site. The stored plans stay, open only through a model read from them."""
+    f = await db.get(BuildingFile, (city, tik))
+    if f is None:
+        raise HTTPException(404, "not found")
+    await db.delete(f)
+    await db.commit()
+    logger.info("building file %s %s removed by %s", city, tik, key.label)
+    return {"city": city, "tik": tik, "status": "removed"}
+
+
 @router.put("/{model_id}")
 @limiter.limit("60/minute")
 async def put_model(request: Request, model_id: str, body: ModelIn,
@@ -410,9 +534,11 @@ async def put_model(request: Request, model_id: str, body: ModelIn,
     if ready != set(ids):
         raise HTTPException(422, "a plan is unknown, of another city, or not fully uploaded")
     missing = (body.missing_plan or "").strip() or None
+    if B.no_plan(body.model):
+        missing = B.model_note(body.model)
     if ids and missing:
         raise HTTPException(422, "missing_plan does not go with plans")
-    if body.status == "published" and not ids and not (missing and body.city in B.MAY_MISS_PLAN):
+    if body.status == "published" and not ids and not B.may_miss_plan(body.city, body.model, missing):
         raise HTTPException(422, "a model is published only with a plan file to download")
 
     m = await db.get(BuildingModel, model_id, with_for_update=True)

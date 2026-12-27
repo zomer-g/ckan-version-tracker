@@ -18,6 +18,7 @@ APP_SEARCH_PATH = "app, public"
 APP_TABLES = frozenset({
     "activity_log",
     "api_access_log",
+    "building_files",
     "building_model_jobs",
     "building_model_parcels",
     "building_model_plans",

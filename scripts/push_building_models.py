@@ -10,7 +10,11 @@ server. MANIFEST.json, with paths relative to its own folder:
         "plans": [{"path": "plans/hfa-1/a.pdf", "source_url": "https://...", "doc_no": "12",
                    "source_id": ..., "name": ..., "doc_date": "31/10/2019", "pages": 4,
                    "used_pages": [2], "role": "תוכנית קומה, חתך", "tik": <the model's when left out>}],
-        "missing_plan": "<why, only for a Jerusalem model with no file>"}]}
+        "missing_plan": "<why, only for a Jerusalem model with no file>"}],
+     "files": [{"tik": ..., "name": ..., "source_url": "https://...", "place": ..., "at": [lng, lat],
+                "gush": ..., "helka": ..., "plans": [as above]}]}
+
+``files`` are building files with no model yet: their plans are kept and open to all.
 
 Safe to stop and run again: a file the server already holds is not sent twice,
 and a model is written only after all its files were verified there. A failure
@@ -30,6 +34,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.services import building_models as B  # noqa: E402
 
+FILE = ("tik", "name", "place", "at", "gush", "helka", "source_url")
 FIELDS = ("doc_no", "source_id", "source_url", "name", "doc_date", "pages")
 
 
@@ -105,23 +110,35 @@ class Client:
             "city": city, "model": m, "plans": links, "missing_plan": item.get("missing_plan")})
 
 
+    def file(self, city: str, root: Path, item: dict) -> dict:
+        for p in item["plans"]:
+            self.plan(city, item["tik"], root, p)
+        return self.call("POST", "/files", json={"city": city, **{k: item.get(k) for k in FILE}})
+
+
+def label(item: dict) -> str:
+    return str((item.get("model") or {}).get("id") or item.get("tik"))
+
+
 def problems(city: str, root: Path, items: list[dict]) -> list[str]:
     """Everything that can be found wrong before anything is sent."""
     out, seen = [], set()
     for item in items:
-        m = item.get("model") or {}
-        name = str(m.get("id"))
-        try:
-            B.check_model(city, m)
-            if not B.source_url(city, m):
-                raise B.BadModel("url: the building file's https page is missing")
-        except B.BadModel as e:
-            out.append(f"{name}: {e}")
+        m, name = item.get("model") or {}, label(item)
+        if "model" in item:
+            try:
+                B.check_model(city, m)
+                if not B.source_url(city, m):
+                    raise B.BadModel("url: the building file's https page is missing")
+            except B.BadModel as e:
+                out.append(f"{name}: {e}")
+        elif not (city in B.CITIES and item.get("tik") and item.get("name") and B.https(item.get("source_url"))):
+            out.append(f"{name}: a building file needs tik, name and source_url")
         if name in seen:
             out.append(f"{name}: twice in the manifest")
         seen.add(name)
         plans = item.get("plans") or []
-        if not plans and not (item.get("missing_plan") and city in B.MAY_MISS_PLAN):
+        if not plans and not ("model" in item and B.may_miss_plan(city, m, item.get("missing_plan"))):
             out.append(f"{name}: no plan file")
         for p in plans:
             path = root / str(p.get("path"))
@@ -147,14 +164,14 @@ def main(argv=None) -> int:
     a.add_argument("--parallel", type=int, default=3)
     o = a.parse_args(argv)
     d = json.loads(o.manifest.read_text(encoding="utf-8"))
-    city, root, items = d["city"], o.manifest.resolve().parent, d["models"]
+    city, root, items = d["city"], o.manifest.resolve().parent, [*d.get("models", []), *d.get("files", [])]
     if o.only:
-        items = [i for i in items if i["model"]["id"] in set(o.only.split(","))]
+        items = [i for i in items if label(i) in set(o.only.split(","))]
     bad = problems(city, root, items)
     for line in bad:
         print("BAD ", line)
     files = {root / p["path"] for i in items for p in i.get("plans") or []}
-    print(f"{len(items)} models, {len(files)} files, "
+    print(f"{sum('model' in i for i in items)} models, {sum('model' not in i for i in items)} building files, {len(files)} files, "
           f"{sum(f.stat().st_size for f in files if f.is_file()) / 1e9:.2f} GB, {len(bad)} problems")
     if bad or o.dry_run:
         return 1 if bad else 0
@@ -166,10 +183,10 @@ def main(argv=None) -> int:
 
     def one(item):
         try:
-            c.model(city, root, item)
+            c.model(city, root, item) if "model" in item else c.file(city, root, item)
             return None
         except (Refused, OSError) as e:
-            return f"{item['model']['id']}: {e}"
+            return f"{label(item)}: {e}"
 
     failed = []
     with ThreadPoolExecutor(max(1, min(o.parallel, 6))) as pool:
