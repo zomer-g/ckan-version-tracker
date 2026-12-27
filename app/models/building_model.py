@@ -90,6 +90,21 @@ class BuildingModel(Base):
     footprint: Mapped[list | None] = mapped_column(JSONB)
     # When its parcels were last looked up; NULL: waiting (services/building_model_links).
     parcels_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The catalogue (services/building_model_catalog): a key of its FACETS each, never free text.
+    place: Mapped[str | None] = mapped_column(String(24))
+    basis: Mapped[str | None] = mapped_column(String(16))
+    system: Mapped[str | None] = mapped_column(String(16))
+    permit: Mapped[str | None] = mapped_column(String(16))
+    # A building can have several uses: " home office_trade ", a space around each.
+    uses: Mapped[str | None] = mapped_column(String(200))
+    period: Mapped[str | None] = mapped_column(String(16))
+    storeys: Mapped[str | None] = mapped_column(String(16))
+    plan_file: Mapped[str | None] = mapped_column(String(16))
+    # The words it is found by, and what its uploader stated instead of the rules.
+    search: Mapped[str | None] = mapped_column(String(2000))
+    stated: Mapped[dict | None] = mapped_column(JSONB)
+    # The version of the rules the row was filled by; another one or NULL: waiting.
+    catalog_rules: Mapped[int | None] = mapped_column(Integer)
 
 
 class BuildingModelParcel(Base):

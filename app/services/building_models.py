@@ -14,27 +14,40 @@ class City:
     prefixes: tuple[str, ...]                 # of its model ids
     box: tuple[float, float, float, float]    # west, south, east, north
     archive: str
+    committee: str                 # its planning committee's name; one city here is one committee
+    # Whose software runs that archive (building_model_catalog.FACETS["system"]), and the archive's
+    # hosts when they are not the company's own. Both seen on the committee's site, 2026-12-27.
+    system: str
+    hosts: tuple[str, ...] = ()
 
 
 CITIES: dict[str, City] = {
     "jerusalem": City("ירושלים", ("p-", "r-"), (35.08, 31.70, 35.28, 31.89),
-                      "ארכיון תיקי הבניין של עיריית ירושלים"),
+                      "ארכיון תיקי הבניין של עיריית ירושלים",
+                     "ירושלים", "own", ("ykpubdata.jerusalem.muni.il", "jerarchivews.jerusalem.muni.il")),
     "telaviv": City("תל אביב", ("tlv-",), (34.73, 32.02, 34.86, 32.15),
-                    "הארכיון ההנדסי של עיריית תל אביב-יפו"),
+                    "הארכיון ההנדסי של עיריית תל אביב-יפו",
+                     "תל אביב יפו", "own", ("handasa.tel-aviv.gov.il",)),
     "haifa": City("חיפה", ("hfa-",), (34.93, 32.74, 35.10, 32.88),
-                  "הארכיון ההנדסי של עיריית חיפה"),
+                  "הארכיון ההנדסי של עיריית חיפה",
+                     "חיפה", "complot"),
     "beersheva": City("באר שבע", ("b7-",), (34.70, 31.18, 34.88, 31.32),
-                      "הארכיון ההנדסי של עיריית באר שבע"),
+                      "הארכיון ההנדסי של עיריית באר שבע",
+                     "באר שבע", "complot"),
     "ramatgan": City("רמת גן", ("rg-",), (34.79, 32.03, 34.86, 32.11),
-                     "הארכיון ההנדסי של עיריית רמת גן"),
+                     "הארכיון ההנדסי של עיריית רמת גן",
+                     "רמת גן", "complot", ("handasa.ramat-gan.muni.il",)),
     "givatayim": City("גבעתיים", ("gv-",), (34.79, 32.05, 34.83, 32.09),
-                      "הארכיון ההנדסי של עיריית גבעתיים"),
+                      "הארכיון ההנדסי של עיריית גבעתיים",
+                     "גבעתיים", "complot"),
     # Not a city but the area of one planning committee: Be'eri, Nir Oz and their neighbours.
     "negev": City("הנגב המערבי", ("neg-",), (34.20, 31.10, 34.75, 31.62),
-                  "הוועדה המקומית לתכנון ובנייה נגב מערבי"),
+                  "הוועדה המקומית לתכנון ובנייה נגב מערבי",
+                     "נגב מערבי", "bartech"),
     # The next committee to the north: Netiv HaAsara and its neighbours.
     "hof-ashkelon": City("חוף אשקלון", ("hof-",), (34.45, 31.50, 34.72, 31.76),
-                         "הוועדה המקומית לתכנון ובנייה חוף אשקלון"),
+                         "הוועדה המקומית לתכנון ובנייה חוף אשקלון",
+                     "חוף אשקלון", "bartech"),
 }
 
 

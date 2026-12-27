@@ -27,7 +27,7 @@ omap.org.il ("מפה לעם") draws the same models from here.
 
 | | |
 |---|---|
-| `GET /api/building-models?city=&q=&gush=&helka=&lat=&lon=&radius_m=&limit=&offset=` | published models, counts by city |
+| `GET /api/building-models?q=&basis=&place=&committee=&system=&use=&permit=&period=&storeys=&plan_file=&city=&gush=&helka=&lat=&lon=&radius_m=&limit=&offset=` | published models, with the counts of every category (see "Categories") |
 | `GET /api/building-models/{id}` | one model with its plans and parcels |
 | `GET /api/building-models/{id}/geojson` | its floors as a WGS84 file |
 | `GET /api/building-models/plans/{plan_id}/download` | 302 to the file |
@@ -40,6 +40,36 @@ Reading needs no API key. A valid key of any scope reads too, at its own rate
 The same models, with their plan files, are in נדל"ן לעם: `building_models` on every
 property (`/api/nadlan/*`, `docs/nadlan.md`), `/api/nadlan/parcel/{g}/{h}/models`,
 the parcel card, and the MCP tool `building_models` on `/nadlan/mcp`.
+
+## Categories
+
+Fixed lists with Hebrew labels, `FACETS` in `app/services/building_model_catalog.py` (rules, no database);
+filters, counts and the backfill are in `app/services/building_model_filters.py`. Columns: alembic 092, also at
+the end of the view `over_building_models`.
+
+| | from | values |
+|---|---|---|
+| `basis` | `noplan`, `vol`, the address of the plan | `permit_plan` `mavat_plan` `plan_and_map` `no_plan` `unknown` |
+| `place` | the id and the city | the cities and settlements |
+| `committee` | the city | the cities, each one planning committee |
+| `system` | the address of the plan, else the city's archive | `complot` `bartech` `own` `mavat` `none` `unknown` |
+| `use` (several) | words of the name | `home` `education` `religion` `health` `culture` `office_trade` `hotel` `industry` `farm` `government` `transport` `shelter` `unknown` |
+| `permit` | the file's status `st` (Jerusalem only today) | `issued` `draft` `in_process` `closed` `not_a_request` `unknown` |
+| `period` | `year`, of the file or the plan and not of the building | `to_1969` `1970s` `1980s` `1990s` `2000s` `2010s` `from_2020` `unknown` |
+| `storeys` | `floors` | `1` `2` `3_5` `6_10` `11_20` `from_21` `unknown` |
+| `plan_file` | the linked plans | `attached` `not_attached` `no_plan` |
+
+- What the data does not say is `unknown`, never a guess. `no_plan` says how the model was made; it does **not** say
+  that the building has no permit, and no text on the site may say so.
+- A parameter takes one value or several (`use=home,hotel`: either). Different categories narrow each other. A value
+  that is not in the list is a 422 that names the list.
+- The answer has `facets` (`id`, `name`, `values` with `id`, `name`, `n`), where the counts of a category follow every
+  other choice but not its own; `chosen`; and `tags` on every row.
+- `q` finds words of the name, the address, the file number (with or without signs), the committee, the settlement and
+  the archive, and a parcel ("גוש 30127 חלקה 5" or "30127/5"). Quotes, prefixes and common forms do not matter.
+- `city` takes a settlement or a committee, as before the categories.
+- **Backfill**: the scheduler fills every row whose `catalog_rules` is not `RULES`, from about a minute and a half after
+  a start. After changing a rule raise `RULES` and deploy. It leaves `updated_at` alone, so the export's ETag stays.
 
 ## Parcels
 
@@ -63,6 +93,11 @@ An admin creates the key in the admin page, API tab. It is sent as `X-API-Key`.
 3. `PUT /api/building-models/{id}` with
    `{city, model, plans: [{plan_id, pages, role}], status, missing_plan}`.
    Leave `pages` out when the exact page is not known; never guess it.
+   Add `catalog: {basis, system, use: [...], permit, period, storeys}` with what is known of the categories. It is
+   optional: a missing one is derived by the rules, so that older uploaders go on working, and the answer's `unknown`
+   lists what stayed unknown (`tags` has the rest). A wrong key or value is a 422. What was stated wins over the rules
+   and stays when a later PUT has no `catalog`; `catalog: {}` takes it back. `place`, `committee` and `plan_file` always
+   follow from the id, the city and the plans, and cannot be stated.
 4. `POST /api/building-models/files` with `{city, tik, name, source_url, place, at, gush, helka}` (the first four are
    required) publishes a building file for its plans; `DELETE /api/building-models/files?city=&tik=` takes it off.
 5. `DELETE /api/building-models/{id}?city=` takes a model off the site. A PUT brings it back.
@@ -75,7 +110,8 @@ of the id (`neg-beeri-`, `neg-nir-oz-`, `neg-kfar-aza-`, `hof-netiv-haasara-`, `
 `place` and `place_name`, and `?city=` takes a settlement too. Uploads still name the committee.
 
 `scripts/push_building_models.py` does all of it from a manifest, checks everything
-before sending, and may be stopped and run again.
+before sending, and may be stopped and run again. An item of the manifest may have `catalog` beside `model`; the script
+prints how many models have a category that is not known.
 
 ## New models on request: the queue
 
