@@ -16,6 +16,12 @@ omap.org.il ("מפה לעם") draws the same models from here.
   (`app/services/building_models.check_model`) and nothing changes when a check fails.
 - A model is published only with a plan file to download. Jerusalem models that were
   on the map before may be published without one, with `missing_plan` saying why.
+- So may a model built without any plan, in any place: `noplan: 1`, an empty `tik`, and `vol.outline` and
+  `vol.heights` must each be `[words, https address]` (`services/building_models.no_plan`). It has `no_plan` true and
+  a `note` that names both sources (written by the server, kept in `missing_plan`); the pages show it in bold.
+- **Building files** (`building_files`, alembic 091, view `over_building_files`): a building file published for its
+  plans, before any model. It needs one ready plan of the same `city` and `tik`; its plans can be downloaded. The list
+  leaves out plans a published model was read from, so a building file goes from it by itself once it is modelled.
 
 ## Reading (public)
 
@@ -25,6 +31,7 @@ omap.org.il ("מפה לעם") draws the same models from here.
 | `GET /api/building-models/{id}` | one model with its plans and parcels |
 | `GET /api/building-models/{id}/geojson` | its floors as a WGS84 file |
 | `GET /api/building-models/plans/{plan_id}/download` | 302 to the file |
+| `GET /api/building-models/files?city=&q=&gush=&helka=&limit=&offset=` | building files with plans and no model yet; `city` takes a settlement too |
 | `GET /api/building-models/export` | all models, whole; send `If-None-Match`, 304 while unchanged |
 
 Reading needs no API key. A valid key of any scope reads too, at its own rate
@@ -56,7 +63,9 @@ An admin creates the key in the admin page, API tab. It is sent as `X-API-Key`.
 3. `PUT /api/building-models/{id}` with
    `{city, model, plans: [{plan_id, pages, role}], status, missing_plan}`.
    Leave `pages` out when the exact page is not known; never guess it.
-4. `DELETE /api/building-models/{id}?city=` takes a model off the site. A PUT brings it back.
+4. `POST /api/building-models/files` with `{city, tik, name, source_url, place, at, gush, helka}` (the first four are
+   required) publishes a building file for its plans; `DELETE /api/building-models/files?city=&tik=` takes it off.
+5. `DELETE /api/building-models/{id}?city=` takes a model off the site. A PUT brings it back.
 
 Cities and the start of their ids: `jerusalem` `p-` / `r-`, `telaviv` `tlv-`, `haifa`
 `hfa-`, `beersheva` `b7-`, `ramatgan` `rg-`, `givatayim` `gv-`, `negev` (the Western Negev planning committee: Be'eri, Nir Oz, Kfar Aza) `neg-`, `hof-ashkelon` (the Hof Ashkelon planning committee: Netiv HaAsara, Zikim) `hof-`. Outside Jerusalem `model.url` (the building file's page) is required.

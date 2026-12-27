@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from app.api import building_models as A  # noqa: E402
 from app.api_key_middleware import ApiKeyMiddleware  # noqa: E402
 from app.database import APP_TABLES, Base, get_db  # noqa: E402
-from app.models.building_model import (BuildingModel, BuildingModelParcel,  # noqa: E402
+from app.models.building_model import (BuildingFile, BuildingModel, BuildingModelParcel,  # noqa: E402
                                        BuildingModelPlan, BuildingPlan)
 from app.rate_limit import limiter  # noqa: E402
 from app.services import api_keys as K  # noqa: E402
@@ -74,7 +74,7 @@ def client(store, monkeypatch):
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all, tables=[
                 BuildingPlan.__table__, BuildingModel.__table__, BuildingModelPlan.__table__,
-                BuildingModelParcel.__table__])
+                BuildingModelParcel.__table__, BuildingFile.__table__])
     asyncio.run(setup())
 
     async def _db():
@@ -505,3 +505,97 @@ def test_the_list_shows_settlements_beside_the_committees(client, store):
     assert one["total"] == 1 and one["items"][0]["place_name"] == "ניר עוז" and one["items"][0]["city"] == "negev"
     assert client.get("/api/building-models", params={"city": "negev"}).json()["total"] == 4
     assert client.get("/api/building-models", params={"city": "beeri", "q": "מרפאה"}).json()["total"] == 0
+
+
+# ── built without a plan ─────────────────────────────────────────────────────
+
+SEEN = {**MODEL, "id": "neg-beeri-1-2", "tik": "", "at": [34.49, 31.42], "zero": 86.6, "noplan": 1,
+        "url": "https://mg1.gis-net.co.il/NegevMaaraviGis/",
+        "vol": {"outline": ["מפת הוועדה", "https://mg1.gis-net.co.il/"], "heights": ["בניין דומה", "https://www.govmap.gov.il/"]}}
+
+
+def test_a_model_without_a_plan_says_so_and_names_its_sources(client):
+    assert put(client, SEEN, city="negev").status_code == 200
+    d = client.get(f"/api/building-models/{SEEN['id']}").json()
+    assert d["no_plan"] and d["plans"] == [] and "מפת הוועדה" in d["note"] and "בניין דומה" in d["note"]
+    assert client.get(f"/api/building-models/{SEEN['id']}/geojson").json()["note"] == d["note"]
+    assert client.get("/api/building-models?city=beeri").json()["items"][0]["no_plan"]
+
+
+@pytest.mark.parametrize("change", [
+    {"vol": None}, {"vol": {"outline": SEEN["vol"]["outline"]}}, {"noplan": None}, {"tik": None}, {"tik": "20100"},
+    {"vol": {**SEEN["vol"], "heights": ["ראינו", "http://x.test"]}}])
+def test_without_a_plan_and_without_sources_it_is_refused(client, change):
+    assert put(client, {**SEEN, **change}, city="negev", missing_plan="x").status_code == 422
+
+
+# ── building files with no model yet ─────────────────────────────────────────
+
+FILE = {"city": "jerusalem", "tik": MODEL["tik"], "name": "בית ספר יסודי, רחביה", "gush": 30025, "helka": 210,
+        "source_url": "https://ykpubdata.jerusalem.muni.il/"}
+FILES = "/api/building-models/files"
+
+
+def test_a_building_file_opens_its_plans_until_a_model_takes_them(client, store):
+    assert client.post(FILES, json=FILE, headers=WRITE).status_code == 422   # no plan yet
+    pid = add_plan(client, store)
+    get = lambda: client.get(f"/api/building-models/plans/{pid}/download", follow_redirects=False).status_code  # noqa: E731
+    assert get() == 404
+    r = client.post(FILES, json=FILE, headers=WRITE)
+    assert r.status_code == 200 and r.json()["plans"] == 1
+    assert get() == 302
+    d = client.get(FILES).json()
+    assert d["total"] == 1 and d["places"] == [{"id": "jerusalem", "name": "ירושלים", "n": 1}]
+    assert d["items"][0]["plans"][0]["id"] == pid and d["items"][0]["helka"] == 210
+    for query, n in (("q=רחביה 1987", 1), ("q=חיפה", 0), ("city=haifa", 0), ("gush=30025&helka=210", 1), ("gush=1", 0)):
+        assert client.get(f"{FILES}?{query}").json()["total"] == n, query
+    assert put(client, plans=[pid]).status_code == 200
+    assert client.get(FILES).json()["total"] == 0 and get() == 302
+    client.delete(f"/api/building-models/{MODEL['id']}?city=jerusalem", headers=WRITE)
+    assert client.get(FILES).json()["total"] == 1
+    assert client.request("DELETE", FILES, params={"city": "jerusalem", "tik": MODEL["tik"]}, headers=WRITE).status_code == 200
+    assert client.get(FILES).json()["total"] == 0 and get() == 404
+
+
+@pytest.mark.parametrize("change", [{"city": "x"}, {"place": "beeri"}, {"at": [34.0, 31.7]}, {"source_url": "http://a.test"},
+                                    {"name": "<b>"}, {"name": ""}])
+def test_a_wrong_building_file_is_refused(client, store, change):
+    add_plan(client, store)
+    assert client.post(FILES, json={**FILE, **change}, headers=WRITE).status_code == 422
+
+
+def test_only_a_models_key_writes_building_files(client):
+    assert client.post(FILES, json=FILE).status_code == 403
+    assert client.request("DELETE", FILES, params={"city": "jerusalem", "tik": "1"}).status_code == 403
+
+
+def test_pages_of_building_files(client, store):
+    for i in range(3):
+        for j in range(2):
+            add_plan(client, store, PDF + bytes([i, j]), tik=f"T{i}")
+        assert client.post(FILES, json={**FILE, "tik": f"T{i}", "name": f"בניין {i}"}, headers=WRITE).status_code == 200
+    d = client.get(f"{FILES}?limit=2&offset=1").json()
+    assert d["total"] == 3 and [x["name"] for x in d["items"]] == ["בניין 1", "בניין 2"]
+    assert [len(x["plans"]) for x in d["items"]] == [2, 2]
+
+
+def _summary_without_the_body():
+    """The parcel card reads the rows without ``body``."""
+    m = BuildingModel(id=SEEN["id"], city="negev", name="מבנה", tik="", lng=34.49, lat=31.42,
+                      source_url=SEEN["url"], missing_plan=B.model_note(SEEN))
+    d = L.summary(m)
+    assert "בניין דומה" in d["note"]
+    return d
+
+
+def test_the_script_sends_building_files_and_models_without_a_plan(client, store, tmp_path):
+    (tmp_path / "a.pdf").write_bytes(PDF)
+    item = {**FILE, "plans": [{"path": "a.pdf", "source_url": FILE["source_url"]}]}
+    assert push.problems("jerusalem", tmp_path, [item]) == []
+    assert push.problems("jerusalem", tmp_path, [{**item, "plans": []}]) == [f"{FILE['tik']}: no plan file"]
+    assert push.problems("negev", tmp_path, [{"model": SEEN}]) == []
+    assert _summary_without_the_body()["no_plan"]
+    c = push.Client("http://t", "over_models", _through(client), wait=lambda s: None)
+    add_plan(client, store)
+    assert c.file("jerusalem", tmp_path, item)["plans"] == 1
+    assert client.get(FILES).json()["total"] == 1

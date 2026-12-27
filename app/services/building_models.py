@@ -68,6 +68,21 @@ def place_of(city: str, model_id: str) -> tuple[str, str]:
 #: Cities whose models may be published without a plan file, with the reason said.
 MAY_MISS_PLAN = {"jerusalem"}
 
+
+def no_plan(m: dict) -> bool:
+    """Built without any plan, and the model itself says where its outline and
+    its heights came from, each as [words, https address]. Its ``tik`` is empty,
+    which is how the rows that do not carry the body know it."""
+    v = m.get("vol")
+    return m.get("noplan") == 1 and m.get("tik") == "" and isinstance(v, dict) and all(
+        isinstance(s, list) and len(s) == 2 and isinstance(s[0], str) and s[0].strip()
+        and len(s[0]) <= 600 and not re.search(r"[<>]", s[0]) and https(s[1])
+        for s in (v.get("outline"), v.get("heights")))
+
+
+def may_miss_plan(city: str, m: dict, why: str | None) -> bool:
+    return no_plan(m) or bool(why and city in MAY_MISS_PLAN)
+
 STATUSES = ("draft", "published", "removed")
 KINDS = {"basement", "ground", "upper", "roof_room", "roof", "balcony"}   # roof: a step of a sloping roof
 #: ext -> (content type, the bytes such a file starts with)
@@ -123,7 +138,9 @@ def check_model(city: str, m: dict) -> None:
     if not valid_id(city, m.get("id")):
         raise BadModel(f"id: must start with {' or '.join(c.prefixes)}")
     _text(m.get("name"), "name", 300)
-    _text(m.get("tik"), "tik", 40)
+    if m.get("noplan") and not no_plan(m):
+        raise BadModel("noplan: tik must be empty, and vol must name the source of the outline and of the heights")
+    _text(m.get("tik"), "tik", 40, required=not no_plan(m))
     for k in ("more", "tag", "st"):
         _text(m.get(k), k, 4000, required=False)
     at = m.get("at")
@@ -176,6 +193,17 @@ def source_url(city: str, m: dict) -> str | None:
         return ("https://ykpubdata.jerusalem.muni.il/#/Details?TikNum="
                 f"{m['tik']}&SystemCode=26400046&Page=ArchivInfo")
     return None
+
+
+PLAN_NOTE = "מודל נפח לפי תוכנית הבניין, לא מדידה של מה שנבנה. ייתכנו טעויות."
+
+
+def model_note(m: dict) -> str:
+    """What the page says of the model. Kept in ``missing_plan`` when there is no plan."""
+    if no_plan(m):
+        return ("המודל לא נבנה לפי תוכנית. מתאר הבניין: " + m["vol"]["outline"][0].strip(". ")
+                + ". הגובה: " + m["vol"]["heights"][0].strip(". ") + ". זו הערכה, וייתכנו טעויות.")
+    return PLAN_NOTE
 
 
 def object_key(sha256: str, ext: str) -> str:
@@ -245,7 +273,7 @@ def geojson(m: dict, source: str) -> dict:
     """The floors as WGS84 polygons, heights in metres from the plan's 0.00."""
     return {
         "type": "FeatureCollection", "name": m["name"], "source": source,
-        "note": "מודל נפח לפי תוכנית הבניין, לא מדידה של מה שנבנה. ייתכנו טעויות.",
+        "note": model_note(m),
         "features": [{
             "type": "Feature",
             "properties": {"id": m["id"], "name": m["name"], "tik": m["tik"],
@@ -258,11 +286,11 @@ def geojson(m: dict, source: str) -> dict:
 
 
 def plan_view(p, link) -> dict:
-    """A plan file (BuildingPlan) as one model (its BuildingModelPlan) uses it."""
+    """A plan file (BuildingPlan) as one model (its BuildingModelPlan, or None) uses it."""
     return {
         "id": str(p.id), "tik": p.tik, "doc_no": p.doc_no, "name": p.name,
         "doc_date": p.doc_date, "ext": p.ext, "pages": p.pages, "size": p.size,
         "sha256": p.sha256, "source_url": p.source_url,
-        "used_pages": link.pages, "role": link.role,
+        "used_pages": link and link.pages, "role": link and link.role,
         "download_url": f"/api/building-models/plans/{p.id}/download",
     }

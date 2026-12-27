@@ -5035,6 +5035,8 @@ export interface BuildingModelRow {
   place: string;
   place_name: string;
   name: string;
+  /** Built without any plan: tik is empty and `note` names the sources. */
+  no_plan: boolean;
   tik: string;
   year: number | null;
   lng: number;
@@ -5078,6 +5080,8 @@ export interface NadlanBuildingModel {
   archive: string;
   source_url: string;
   missing_plan: string | null;
+  no_plan: boolean;
+  note: string;
   updated_at: string | null;
   page_url: string;
   api_url: string;
@@ -5093,13 +5097,42 @@ export interface BuildingModelDetail extends BuildingModelRow {
   archive: string;
   source_url: string;
   missing_plan: string | null;
+  note: string;
   model: { id: string; name: string; tik: string; at: number[]; zero: number; url?: string; f: BuildingFloor[] };
   geojson_url: string;
   parcels: { parcel_key: string; gush: number; gush_suffix: number; helka: number; share: number; nadlan_url: string }[];
   plans: BuildingPlanFile[];
 }
 
+/** A building file whose plans are kept, with no model of it yet. */
+export interface BuildingFileRow {
+  city: string;
+  city_name: string;
+  place: string;
+  place_name: string;
+  tik: string;
+  name: string;
+  lng: number | null;
+  lat: number | null;
+  gush: number | null;
+  helka: number | null;
+  archive: string;
+  source_url: string;
+  plans: BuildingPlanFile[];
+}
+
+export interface BuildingFileList {
+  total: number;
+  places: { id: string; name: string; n: number }[];
+  items: BuildingFileRow[];
+}
+
 export const buildingModels = {
+  files: (o: { city?: string; q?: string; limit?: number; offset?: number }) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(o)) if (v) p.set(k, String(v));
+    return request<BuildingFileList>(`/building-models/files?${p}`);
+  },
   list: (o: { city?: string; q?: string; limit?: number; offset?: number }) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(o)) if (v) p.set(k, String(v));

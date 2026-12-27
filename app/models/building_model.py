@@ -7,6 +7,7 @@
                   מפה לעם draws, kept whole. One copy only, no versions: a
                   correction replaces it.
 ``BuildingModelPlan`` which plans a model was read from, and which pages.
+``BuildingFile``  a building file whose plans are kept and open to all, model or not.
 
 See app/api/building_models.py and app/services/building_models.py.
 """
@@ -47,6 +48,25 @@ class BuildingPlan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
 
 
+class BuildingFile(Base):
+    """A building file (city, tik) published for its plans. A model of it may come later."""
+    __tablename__ = "building_files"
+
+    city: Mapped[str] = mapped_column(String(24), primary_key=True)
+    tik: Mapped[str] = mapped_column(String(40), primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    # A settlement of services/building_models.PLACES, else the city.
+    place: Mapped[str] = mapped_column(String(24), nullable=False)
+    lng: Mapped[float | None] = mapped_column(Float)
+    lat: Mapped[float | None] = mapped_column(Float)
+    gush: Mapped[int | None] = mapped_column(Integer)
+    helka: Mapped[int | None] = mapped_column(Integer)
+    source_url: Mapped[str] = mapped_column(String(600), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(255))
+
+
 class BuildingModel(Base):
     __tablename__ = "building_models"
 
@@ -60,9 +80,8 @@ class BuildingModel(Base):
     source_url: Mapped[str] = mapped_column(String(600), nullable=False)
     # draft | published | removed
     status: Mapped[str] = mapped_column(String(12), nullable=False, default="draft")
-    # Why a published model has no plan file. Only for models that were on the
-    # map before plans were kept (services/building_models.MAY_MISS_PLAN).
-    missing_plan: Mapped[str | None] = mapped_column(String(300))
+    # Why a published model has no plan file (services/building_models.may_miss_plan).
+    missing_plan: Mapped[str | None] = mapped_column(String(1500))
     body: Mapped[dict] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)

@@ -48,13 +48,14 @@ export default function ModelPage() {
       <div className="page-header">
         <h1>{m.name}</h1>
         <p className="text-muted">
-          {m.place_name}, תיק <bdi>{m.tik}</bdi>{m.year ? `, שנת ${m.year}` : ""}. גובה הבניין לפי התוכנית:{" "}
-          {top.toLocaleString("he-IL", { maximumFractionDigits: 1 })} מטר מעל קו האפס שלה.
+          {m.place_name}{m.tik && <>, תיק <bdi>{m.tik}</bdi></>}{m.year ? `, שנת ${m.year}` : ""}.{" "}
+          {m.no_plan ? "גובה הבניין, לפי הערכה:" : "גובה הבניין לפי התוכנית:"}{" "}
+          {top.toLocaleString("he-IL", { maximumFractionDigits: 1 })} מטר מעל {m.no_plan ? "הקרקע" : "קו האפס שלה"}.
         </p>
       </div>
 
       <BuildingModelView floors={m.model.f} name={m.name} />
-      <p className="text-sm text-muted">מודל נפח לפי תוכנית הבניין, לא מדידה של מה שנבנה. ייתכנו טעויות.</p>
+      {m.no_plan ? <p><strong>{m.note}</strong></p> : <p className="text-sm text-muted">{m.note}</p>}
       <div className="flex" style={{ gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
         <a href={m.geojson_url} download rel="nofollow" className="btn-primary"
           style={{ display: "inline-flex", alignItems: "center", padding: "0.5rem 1.1rem", textDecoration: "none" }}>
@@ -75,11 +76,11 @@ export default function ModelPage() {
         </p>
       )}
 
-      <h2 style={{ marginTop: "1.75rem" }}>התוכניות</h2>
-      <ModelPlans plans={m.plans} missing={m.missing_plan} />
+      <h2 style={{ marginTop: "1.75rem" }}>{m.no_plan ? "המקורות" : "התוכניות"}</h2>
+      {!m.no_plan && <ModelPlans plans={m.plans} missing={m.missing_plan} />}
       <p>
         מקור: <a href={m.source_url} target="_blank" rel="noopener noreferrer">
-          {m.model.url && m.city === "jerusalem" ? "מינהל התכנון" : m.archive}, {m.model.url && m.city === "jerusalem" ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi>
+          {m.model.url && m.city === "jerusalem" ? "מינהל התכנון" : m.archive}, {m.no_plan ? "מפת הוועדה" : <>{m.model.url && m.city === "jerusalem" ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi></>}
           <span className="sr-only"> (נפתח בחלון חדש)</span></a>
       </p>
       {/* The address is written out too: a mailto link does nothing where no mail program is set. */}

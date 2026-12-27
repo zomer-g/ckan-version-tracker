@@ -40,14 +40,16 @@ export function BuildingModelPicker({ models }: { models: NadlanBuildingModel[] 
       )}
       {now?.floors ? <BuildingModelView key={m.id} floors={now.floors} name={m.name} height="min(24rem, 55vh)" />
         : <p className="text-sm text-muted" role="status">{now ? "המודל לא נטען. נסו שוב בעוד רגע." : "טוען את המודל…"}</p>}
-      <p className="text-sm text-muted">מודל נפח לפי תוכנית הבניין, לא מדידה של מה שנבנה. ייתכנו טעויות.</p>
-      <h5 style={{ margin: "0.9rem 0 0.5rem", fontSize: "0.95rem" }}>התוכניות שלפיהן נבנה</h5>
-      <ModelPlans plans={m.plans} missing={m.missing_plan} />
+      {m.no_plan ? <p><strong>{m.note}</strong></p> : <>
+        <p className="text-sm text-muted">{m.note}</p>
+        <h5 style={{ margin: "0.9rem 0 0.5rem", fontSize: "0.95rem" }}>התוכניות שלפיהן נבנה</h5>
+        <ModelPlans plans={m.plans} missing={m.missing_plan} />
+      </>}
       <div className="flex text-sm" style={{ gap: "0.4rem 1rem", flexWrap: "wrap", marginTop: "0.8rem" }}>
         <Link to={`/projects/models/${m.id}`}>עמוד הבניין</Link>
         <a href={`/api/building-models/${m.id}/geojson`} download rel="nofollow">הורדת המודל (GeoJSON)</a>
         <a href={m.source_url} target="_blank" rel="noopener noreferrer">
-          מקור: {m.archive}, <bdi>{m.tik}</bdi><span className="sr-only"> (נפתח בחלון חדש)</span>
+          מקור: {m.archive}{m.no_plan ? " (מפת הוועדה)" : <>, <bdi>{m.tik}</bdi></>}<span className="sr-only"> (נפתח בחלון חדש)</span>
         </a>
       </div>
     </div>
@@ -70,7 +72,7 @@ export default function BuildingModelsTile({ models, opened }: { models: NadlanB
       detail={<BuildingModelPicker models={models} />}
     >
       <div className="nadlan-tile-clamp">{modelSummary(models)}</div>
-      <div className="text-muted">{files === 1 ? "קובץ תוכנית אחד להורדה" : `${files.toLocaleString("he-IL")} קובצי תוכנית להורדה`}</div>
+      <div className="text-muted">{files === 0 ? "נבנה בלי תוכנית" : files === 1 ? "קובץ תוכנית אחד להורדה" : `${files.toLocaleString("he-IL")} קובצי תוכנית להורדה`}</div>
     </NadlanTile>
   );
 }
