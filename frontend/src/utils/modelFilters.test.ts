@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { added, chosenOf, count, listUrl, toggled, withChosen } from "./modelFilters";
+import { added, chosenOf, count, isMavat, listUrl, toggled, withChosen } from "./modelFilters";
 
 const at = (s: string) => new URLSearchParams(s);
 
@@ -30,5 +30,14 @@ describe("choosing", () => {
   });
   it("a tag that is already chosen stays chosen", () => {
     expect(added({ use: ["home"] }, "use", "home")).toEqual({ use: ["home"] });
+  });
+});
+
+describe("isMavat", () => {
+  it("goes by the address", () => {
+    expect(isMavat("https://mavat.iplan.gov.il/SV4/1/1/310")).toBe(true);
+    expect(isMavat("https://archive-binyan.tel-aviv.gov.il/x?u=https://mavat.iplan.gov.il/")).toBe(false);
+    expect(isMavat("https://mavat.iplan.gov.il.example.com/")).toBe(false);
+    expect(isMavat(null)).toBe(false);
   });
 });

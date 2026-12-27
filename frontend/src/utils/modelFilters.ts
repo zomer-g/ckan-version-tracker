@@ -38,3 +38,6 @@ export const listUrl = (p: URLSearchParams): string => {
   const s = p.toString().replace(/%2C/g, ",");
   return `/projects/models${s ? `?${s}` : ""}`;
 };
+
+/** A plan of the planning administration, in any city: told by its address alone. */
+export const isMavat = (url: string | null | undefined): boolean => /^https:\/\/mavat\.iplan\.gov\.il(\/|$)/i.test(url ?? "");

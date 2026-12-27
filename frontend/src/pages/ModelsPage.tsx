@@ -109,7 +109,7 @@ export default function ModelsPage() {
               <li key={m.id} className="card" style={{ padding: "0.8rem 1rem" }}>
                 <Link to={`/projects/models/${m.id}`} style={{ fontWeight: 600 }}>{m.name}</Link>
                 <div className="text-sm text-muted" style={{ marginTop: "0.3rem" }}>
-                  {m.place_name}{m.tik && <>, תיק <bdi>{m.tik}</bdi></>}
+                  {m.place_name}{m.tik && <>, {m.tags.some((t) => t.facet === "system" && t.value === "mavat") ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi></>}
                   {m.year ? `, ${m.year}` : ""}
                   {" · "}
                   {m.no_plan ? "נבנה בלי תוכנית" : m.plans === 0 ? "בלי קובץ תוכנית" : m.plans === 1 ? "תוכנית אחת" : `${m.plans} תוכניות`}

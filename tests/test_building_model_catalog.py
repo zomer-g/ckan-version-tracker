@@ -245,3 +245,15 @@ def test_the_migration_makes_every_column_the_catalogue_writes():
         size = re.search(r"\((\d+)\)", kind)
         assert not size or table[name].type.length == int(size[1]), name
     assert B.CITIES.keys() == C.FACETS["committee"][1].keys()
+
+
+def test_a_mavat_plan_is_told_by_its_address_in_every_city(client, store):  # noqa: F811
+    for city in B.CITIES:
+        d = C.derive(city, MAVAT)
+        assert (d["basis"], d["system"]) == ("mavat_plan", "mavat"), city
+    m = {**MAVAT, "id": "tlv-507-0271700", "tik": "507-0271700", "src_name": "מינהל התכנון", "at": [34.79, 32.07]}
+    r = put(client, m, plans=[add_plan(client, store, city="telaviv", tik=m["tik"])], city="telaviv")
+    assert r.status_code == 200, r.text
+    assert ids(client, basis="mavat_plan", committee="telaviv", place="telaviv") == {m["id"]}
+    assert ids(client, q="507-0271700") == {m["id"]}
+    assert client.get(f"{LIST}/{m['id']}").json()["source_url"] == MAVAT["url"]

@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { buildingModels, BuildingModelDetail } from "../api/client";
 import BuildingModelView from "../components/BuildingModelView";
 import { ModelTags } from "../components/ModelFilters";
+import { isMavat } from "../utils/modelFilters";
 import ModelPlans from "../components/ModelPlans";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
@@ -38,6 +39,7 @@ export default function ModelPage() {
     );
   if (!m) return <div className="container mt-3"><p className="text-muted" aria-live="polite">טוען…</p></div>;
 
+  const mavat = isMavat(m.source_url);
   const top = Math.max(...m.model.f.map((f) => f.t));
 
   return (
@@ -49,7 +51,7 @@ export default function ModelPage() {
       <div className="page-header">
         <h1>{m.name}</h1>
         <p className="text-muted">
-          {m.place_name}{m.tik && <>, תיק <bdi>{m.tik}</bdi></>}{m.year ? `, שנת ${m.year}` : ""}.{" "}
+          {m.place_name}{m.tik && <>, {mavat ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi></>}{m.year ? `, שנת ${m.year}` : ""}.{" "}
           {m.no_plan ? "גובה הבניין, לפי הערכה:" : "גובה הבניין לפי התוכנית:"}{" "}
           {top.toLocaleString("he-IL", { maximumFractionDigits: 1 })} מטר מעל {m.no_plan ? "הקרקע" : "קו האפס שלה"}.
         </p>
@@ -82,7 +84,7 @@ export default function ModelPage() {
       {!m.no_plan && <ModelPlans plans={m.plans} missing={m.missing_plan} />}
       <p>
         מקור: <a href={m.source_url} target="_blank" rel="noopener noreferrer">
-          {m.model.url && m.city === "jerusalem" ? "מינהל התכנון" : m.archive}, {m.no_plan ? "מפת הוועדה" : <>{m.model.url && m.city === "jerusalem" ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi></>}
+          {mavat ? "מינהל התכנון" : m.archive}, {m.no_plan ? "מפת הוועדה" : <>{mavat ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi></>}
           <span className="sr-only"> (נפתח בחלון חדש)</span></a>
       </p>
       {/* The address is written out too: a mailto link does nothing where no mail program is set. */}
