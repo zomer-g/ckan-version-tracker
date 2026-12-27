@@ -2618,6 +2618,16 @@ a.tag-chip:hover {
   color: var(--danger);
 }
 
+/* The small picture on a building model's card (components/ModelPicture.tsx). */
+.model-picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 0.6rem;
+  border-radius: 6px;
+  background: var(--surface-2, var(--surface));
+}
+
 /* The building models' filters (components/ModelFilters.tsx). */
 .model-filters,
 #model-more-filters:not([hidden]) {

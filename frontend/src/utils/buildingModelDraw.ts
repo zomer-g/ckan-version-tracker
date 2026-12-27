@@ -1,4 +1,4 @@
-import type { BuildingFloor } from "../api/client";
+import type { BuildingFloor, ModelSketch } from "../api/client";
 
 // A building model drawn in software on a plain canvas: parallel projection and a
 // depth buffer, so it is right from every side, from above and from below, and
@@ -23,10 +23,11 @@ const area = (r: number[][]) =>
   r.reduce((a, p, i) => { const q = r[(i + 1) % r.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0);
 
 export function buildScene(floors: BuildingFloor[]): Scene {
-  // Floors that lie wholly under the ground are left out, unless there is nothing else.
-  const shown = floors.filter((f) => f.t > 0);
+  // Basements are left out, unless there is nothing else. Other floors under the plan's
+  // 0.00 stay: on a slope it is the street's level, with storeys in the open below it.
+  const shown = floors.filter((f) => f.k !== "basement" || f.t > 0);
   const use = (shown.length ? shown : floors)
-    .map((f) => ({ ...f, b: shown.length ? Math.max(f.b, 0) : f.b }));
+    .map((f) => ({ ...f, b: shown.length && f.k === "basement" ? Math.max(f.b, 0) : f.b }));
   const pts = use.flatMap((f) => f.r[0]);
   const mid = (v: number[]) => (v.reduce((a, b) => Math.min(a, b), Infinity) + v.reduce((a, b) => Math.max(a, b), -Infinity)) / 2;
   const cx = mid(pts.map((p) => p[0])), cy = mid(pts.map((p) => p[1]));
@@ -72,18 +73,29 @@ export const fixedScale = (s: Scene, w: number, h: number) =>
   Math.min(w / (2 * s.rXY), h / (2 * s.r)) * PAD;
 
 /** Draws into `out` (RGBA words, clear where there is no building). `turn` goes
- *  round the building; `tilt` is 90 straight from above, 0 level, -90 from below. */
+ *  round the building; `tilt` is 90 straight from above, 0 level, -90 from below.
+ *  `fit` is for a picture that does not turn. */
 export function render(s: Scene, turn: number, tilt: number, w: number, h: number,
-  out: Uint32Array, depth: Float32Array, line = 1) {
+  out: Uint32Array, depth: Float32Array, line = 1, fit = false) {
   out.fill(0);
   depth.fill(Infinity);
   const a = (turn * Math.PI) / 180, p = (tilt * Math.PI) / 180;
   const c = Math.cos(a), si = Math.sin(a), cp = Math.cos(p), sp = Math.sin(p);
-  const k = fixedScale(s, w, h);
+  let k = fixedScale(s, w, h), ox = w / 2, oy = h / 2;
+  if (fit) {
+    // a still picture: as large as this one angle lets it be, and in the middle
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const e of s.edges) for (const v of [e.a, e.b]) {
+      const x = v[0] * c - v[1] * si, y = -((v[0] * si + v[1] * c) * sp + v[2] * cp);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    k = Math.min(w / (x1 - x0 || 1), h / (y1 - y0 || 1)) * 0.9;
+    ox -= ((x0 + x1) / 2) * k; oy -= ((y0 + y1) / 2) * k;
+  }
   // to the right, down the screen, away from the viewer: all in pixels
   const view = (v: V3): V3 => {
     const d = v[0] * si + v[1] * c;
-    return [w / 2 + (v[0] * c - v[1] * si) * k, h / 2 - (d * sp + v[2] * cp) * k, (d * cp - v[2] * sp) * k];
+    return [ox + (v[0] * c - v[1] * si) * k, oy - (d * sp + v[2] * cp) * k, (d * cp - v[2] * sp) * k];
   };
   const turned = (n: V3): V3 => {
     const d = n[0] * si + n[1] * c;
@@ -131,4 +143,18 @@ export function render(s: Scene, turn: number, tilt: number, w: number, h: numbe
           if (z < depth[y * w + x]) out[y * w + x] = colour;
     }
   }
+}
+
+const KINDS = ["basement", "ground", "upper", "roof_room", "roof", "balcony"];
+/** The small shape of the list (app/services/building_model_sketch.py) as floors. Equal storeys
+ *  come as one: they are parted again, but never more finely than `lines` over the whole height,
+ *  or a tower in a small picture would be all lines. */
+export function sketchFloors(s: ModelSketch, lines = 24): BuildingFloor[] {
+  const top = Math.max(1, ...s.f.map((f) => f[2])) - Math.min(0, ...s.f.map((f) => f[1]));
+  return s.f.flatMap(([k, b, t, n, rings]) => {
+    const parts = Math.max(1, Math.min(n, Math.round(((t - b) / top) * lines))), step = (t - b) / parts;
+    const r = rings.map((q) => Array.from({ length: q.length / 2 }, (_, i) => [q[2 * i] * s.u, q[2 * i + 1] * s.u]));
+    return Array.from({ length: parts }, (_, i) =>
+      ({ k: KINDS[k] ?? "upper", b: (b + i * step) * s.u, t: (b + (i + 1) * step) * s.u, r }));
+  });
 }

@@ -550,6 +550,7 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
           { name: "plan_file", desc: "קובץ התוכנית: attached | not_attached | no_plan" },
           { name: "gush / helka", desc: "רק בניינים שעומדים על החלקה" },
           { name: "lat / lon / radius_m", desc: "רק בניינים במרחק הזה מהנקודה (ברירת מחדל 100, עד 5,000 מ׳)" },
+          { name: "sketch", desc: "1 מוסיף לכל מודל צורה מוקטנת של הבניין (sketch), לציור תמונה קטנה" },
           { name: "limit / offset", desc: "עימוד (limit 1-200, ברירת מחדל 60)" },
         ],
         example: "/api/building-models?committee=telaviv&use=education,culture&limit=10",

@@ -27,7 +27,7 @@ omap.org.il ("מפה לעם") draws the same models from here.
 
 | | |
 |---|---|
-| `GET /api/building-models?q=&basis=&place=&committee=&system=&use=&permit=&period=&storeys=&plan_file=&city=&gush=&helka=&lat=&lon=&radius_m=&limit=&offset=` | published models, with the counts of every category (see "Categories") |
+| `GET /api/building-models?q=&basis=&place=&committee=&system=&use=&permit=&period=&storeys=&plan_file=&city=&gush=&helka=&lat=&lon=&radius_m=&sketch=&limit=&offset=` | published models, with the counts of every category (see "Categories"). `sketch=1` adds to each a small shape of the building to draw a picture from: `{u: metres in a unit, f: [[kind, base, top, storeys, [[x, y, x, y, ...]]], ...]}`, kinds 0 to 5: basement, ground, upper, roof_room, roof, balcony |
 | `GET /api/building-models/{id}` | one model with its plans and parcels |
 | `GET /api/building-models/{id}/geojson` | its floors as a WGS84 file |
 | `GET /api/building-models/plans/{plan_id}/download` | 302 to the file |

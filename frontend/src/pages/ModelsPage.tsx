@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { buildingModels, BuildingModelList } from "../api/client";
 import BuildingFiles from "../components/BuildingFiles";
+import ModelPicture from "../components/ModelPicture";
 import ModelFilters, { ActiveFilters, ModelTags } from "../components/ModelFilters";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { added, type Chosen, chosenOf, count, type FacetKey, listUrl, withChosen } from "../utils/modelFilters";
@@ -107,6 +108,7 @@ export default function ModelsPage() {
             gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 17rem), 1fr))" }}>
             {data.items.map((m) => (
               <li key={m.id} className="card" style={{ padding: "0.8rem 1rem" }}>
+                <Link to={`/projects/models/${m.id}`} tabIndex={-1} aria-hidden="true"><ModelPicture sketch={m.sketch} /></Link>
                 <Link to={`/projects/models/${m.id}`} style={{ fontWeight: 600 }}>{m.name}</Link>
                 <div className="text-sm text-muted" style={{ marginTop: "0.3rem" }}>
                   {m.place_name}{m.tik && <>, {m.tags.some((t) => t.facet === "system" && t.value === "mavat") ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi></>}

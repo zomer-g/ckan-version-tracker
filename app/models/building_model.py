@@ -103,6 +103,8 @@ class BuildingModel(Base):
     # The words it is found by, and what its uploader stated instead of the rules.
     search: Mapped[str | None] = mapped_column(String(2000))
     stated: Mapped[dict | None] = mapped_column(JSONB)
+    # The building made small, for the pictures of the list (services/building_model_sketch).
+    sketch: Mapped[dict | None] = mapped_column(JSONB)
     # The version of the rules the row was filled by; another one or NULL: waiting.
     catalog_rules: Mapped[int | None] = mapped_column(Integer)
 

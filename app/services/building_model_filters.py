@@ -2,6 +2,7 @@
 
 The categories and the rules are in ``building_model_catalog``; here they meet the database.
 """
+import asyncio
 import logging
 import re
 
@@ -34,9 +35,10 @@ async def backfill(limit: int = 20_000) -> int:
                 .order_by(BuildingModel.id).limit(BATCH))).all()
             hit = 0
             for r in rows:                               # a row replaced meanwhile was filled by its PUT
+                new = await asyncio.to_thread(values, r.city, r.body, r.plans, r.stated)
                 hit += (await db.execute(update(BuildingModel).where(
                     BuildingModel.id == r.id, BuildingModel.updated_at == r.updated_at)
-                    .values(**values(r.city, r.body, r.plans, r.stated)))).rowcount
+                    .values(**new))).rowcount
             await db.commit()
         if not hit:
             break
