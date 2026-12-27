@@ -177,6 +177,7 @@ async def list_models(
     lat: float | None = Query(None, ge=29.0, le=34.0),
     lon: float | None = Query(None, ge=33.0, le=36.5),
     radius_m: float = Query(100, gt=0, le=5000, description="with lat and lon"),
+    sketch: bool = Query(False, description="add to each item a small shape of the building, to draw a picture from"),
     limit: int = Query(60, ge=1, le=200),
     offset: int = Query(0, ge=0, le=100_000),
     db: AsyncSession = Depends(get_db),
@@ -229,7 +230,7 @@ async def list_models(
     plans = (select(func.count()).select_from(BuildingModelPlan)
              .where(BuildingModelPlan.model_id == BuildingModel.id).scalar_subquery())
     rows = (await db.execute(
-        select(BuildingModel, plans).options(defer(BuildingModel.body)).where(*where)
+        select(BuildingModel, plans).options(defer(BuildingModel.body), *([] if sketch else [defer(BuildingModel.sketch)])).where(*where)
         .order_by(BuildingModel.name, BuildingModel.id).limit(limit).offset(offset))).all()
     by = {c: n for c, n, *_ in counts}
     at = dict(by)
@@ -244,7 +245,7 @@ async def list_models(
         "cities": [{"id": k, "name": c.name, "n": by[k]} for k, c in B.CITIES.items() if by.get(k)],
         "places": [{"id": k, "name": p.name, "n": at[k]} for k, p in names.items() if at.get(k)],
         "facets": facets, "chosen": {f: v for f, v in chosen.items() if v},
-        "items": [{**_row_view(m), "plans": n} for m, n in rows],
+        "items": [{**_row_view(m), "plans": n, **({"sketch": m.sketch} if sketch else {})} for m, n in rows],
     }
 
 

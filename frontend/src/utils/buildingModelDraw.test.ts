@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildScene, fixedScale, render } from "./buildingModelDraw";
+import { buildScene, fixedScale, render, sketchFloors } from "./buildingModelDraw";
 
 const square = [[-5, -5], [5, -5], [5, 5], [-5, 5]];
 const long = [[40, 0], [100, 0], [100, 8], [40, 8]];
@@ -60,5 +60,29 @@ describe("the building model view", () => {
     const cellar = { ...box, k: "basement", b: -3, t: 0 };
     expect(buildScene([cellar, box]).faces).toHaveLength(6);
     expect(buildScene([cellar]).faces).toHaveLength(6);
+    // on a slope: a storey in the open below the plan's 0.00
+    expect(buildScene([{ ...box, k: "upper", b: -3, t: 0 }, box]).faces).toHaveLength(12);
+  });
+});
+
+describe("the small picture of the list", () => {
+  const s = { u: 0.5, f: [[1, 0, 8, 1, [[0, 0, 40, 0, 40, 20, 0, 20]]], [2, 8, 248, 40, [[0, 0, 40, 0, 40, 20, 0, 20]]]] } as
+    Parameters<typeof sketchFloors>[0];
+  it("turns the units back to metres and parts equal storeys, not too finely", () => {
+    const f = sketchFloors(s);
+    expect(f[0]).toEqual({ k: "ground", b: 0, t: 4, r: [[[0, 0], [20, 0], [20, 10], [0, 10]]] });
+    expect(f.length).toBe(24);
+    expect(f[f.length - 1].t).toBeCloseTo(124);
+    expect(sketchFloors({ u: 1, f: [[2, 0, 6, 2, [[0, 0, 9, 0, 9, 9]]]] }).length).toBe(2);
+  });
+  it("fills the picture, whole and in the middle", () => {
+    const out = new Uint32Array(W * H);
+    render(buildScene(sketchFloors(s)), 30, 35, W, H, out, new Float32Array(W * H), 1, true);
+    const ys = [...out.keys()].filter((i) => out[i]).map((i) => Math.floor(i / W));
+    const y0 = Math.min(...ys), y1 = Math.max(...ys);
+    expect(y0).toBeGreaterThan(0);
+    expect(y1).toBeLessThan(H - 1);
+    expect(y1 - y0).toBeGreaterThan(H * 0.85);
+    expect(Math.abs(y0 + y1 - H)).toBeLessThan(4);
   });
 });

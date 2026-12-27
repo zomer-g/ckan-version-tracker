@@ -239,7 +239,8 @@ def test_the_migration_makes_every_column_the_catalogue_writes():
     mig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mig)
     assert mig.down_revision == "091"
-    assert set(mig.COLUMNS) == set(C.values("negev", SEEN, 0, None))
+    # "sketch" came with 093 (tests/test_building_model_sketch.py).
+    assert set(mig.COLUMNS) | {"sketch"} == set(C.values("negev", SEEN, 0, None))
     table = BuildingModel.__table__.c
     for name, kind in mig.COLUMNS.items():
         size = re.search(r"\((\d+)\)", kind)

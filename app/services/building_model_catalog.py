@@ -17,9 +17,10 @@ import re
 from urllib.parse import urlparse
 
 from app.services import building_models as B
+from app.services.building_model_sketch import sketch
 from app.services.hebrew_search import keys, tokens
 
-RULES = 1
+RULES = 2          # 2: the small shape of the cards' pictures
 UNKNOWN = "unknown"
 _UNKNOWN = {UNKNOWN: "לא ידוע"}
 
@@ -225,4 +226,5 @@ def values(city: str, m: dict, plans: int, stated: dict | None) -> dict:
         **v, "uses": f" {' '.join([use] if isinstance(use, str) else use)} ", "place": place,
         "plan_file": "attached" if plans else "no_plan" if v["basis"] == "no_plan" else "not_attached",
         "search": _search_text(city, place, m, v["system"]), "stated": stated or None, "catalog_rules": RULES,
+        "sketch": sketch(m),
     }

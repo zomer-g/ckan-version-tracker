@@ -5052,6 +5052,9 @@ export interface BuildingModelRow {
   tags: BuildingModelTag[];
 }
 
+/** A building made small, in whole units of `u` metres: [kind, base, top, storeys, outlines as x, y, x, y...]. */
+export interface ModelSketch { u: number; f: [number, number, number, number, number[][]][] }
+
 export interface BuildingModelList {
   total: number;
   facets: ModelFacet[];
@@ -5059,7 +5062,8 @@ export interface BuildingModelList {
   chosen: Record<string, string[]>;
   cities: { id: string; name: string; n: number }[];
   places: { id: string; name: string; n: number }[];
-  items: (BuildingModelRow & { plans: number })[];
+  /** `sketch` is null for a moment after a new upload rule, until the server fills it. */
+  items: (BuildingModelRow & { plans: number; sketch: ModelSketch | null })[];
 }
 
 export interface BuildingPlanFile {
@@ -5147,7 +5151,7 @@ export const buildingModels = {
   /** `filters`: a category's name and its values, "a,b" (utils/modelFilters). */
   list: (o: { city?: string; q?: string; limit?: number; offset?: number; filters?: Record<string, string[] | undefined> }) => {
     const { filters = {}, ...rest } = o;
-    const p = new URLSearchParams();
+    const p = new URLSearchParams({ sketch: "1" });
     for (const [k, v] of Object.entries(rest)) if (v) p.set(k, String(v));
     for (const [k, v] of Object.entries(filters)) if (v?.length) p.set(k, v.join(","));
     return request<BuildingModelList>(`/building-models?${p}`);
