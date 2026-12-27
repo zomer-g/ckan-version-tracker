@@ -3,14 +3,19 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { buildingModels, BuildingModelList } from "../api/client";
 import BuildingFiles from "../components/BuildingFiles";
+import ModelFilters, { ActiveFilters, ModelTags } from "../components/ModelFilters";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { added, type Chosen, chosenOf, count, type FacetKey, listUrl, withChosen } from "../utils/modelFilters";
 
 // Volume models of buildings, read from the permit plans in the cities'
 // building files. Every model has its plan files to download, or says it was built
 // without a plan. ?view=plans lists the building files with plans and no model yet. The map מפה לעם
-// draws the same models (app/api/building_models.py).
+// draws the same models (app/api/building_models.py). The search and the filters are in the
+// address, so a filtered list is a link; the filters and their counts come with the list.
 
 const PAGE = 60;
+/** The categories a row shows; the place, the year and the file are in its text. */
+const ROW_TAGS = ["basis", "system", "use", "permit", "storeys"];
 
 export default function ModelsPage() {
   useDocumentTitle("מודלים של בניינים ותוכניות היתר");
@@ -22,6 +27,10 @@ export default function ModelsPage() {
   const [text, setText] = useState(q);
   const [data, setData] = useState<BuildingModelList | null>(null);
   const [error, setError] = useState(false);
+  const asked = chosenOf(params);
+  const askedKey = JSON.stringify(asked);
+  // An older link has ?city=: which category it is, the server says.
+  const chosen: Chosen = city && data ? { ...data.chosen, ...asked } : asked;
 
   useEffect(() => setText(q), [q]);
   useEffect(() => {
@@ -29,11 +38,11 @@ export default function ModelsPage() {
     let live = true;
     setError(false);
     buildingModels
-      .list({ city, q, limit: PAGE, offset: (page - 1) * PAGE })
+      .list({ city, q, filters: JSON.parse(askedKey), limit: PAGE, offset: (page - 1) * PAGE })
       .then((d) => live && setData(d))
       .catch(() => live && setError(true));
     return () => { live = false; };
-  }, [city, q, page, files]);
+  }, [city, q, page, files, askedKey]);
 
   const go = (next: Record<string, string>) => {
     const p = new URLSearchParams(params);
@@ -41,9 +50,10 @@ export default function ModelsPage() {
     for (const [k, v] of Object.entries(next)) v ? p.set(k, v) : p.delete(k);
     setParams(p);
   };
+  const filter = (c: Chosen) => setParams(withChosen(params, c));
+  const clear = () => setParams({});
+  const show = (view: string) => setParams({ ...(q && { q }), ...(view && { view }) });
   const all = data?.cities.reduce((a, c) => a + c.n, 0) ?? 0;
-  // A link to a whole committee's area (negev, hof-ashkelon) keeps its own line in the list.
-  const places = data ? [...data.places, ...data.cities.filter((c) => c.id === city && !data.places.some((p) => p.id === city))] : [];
   const pages = data ? Math.ceil(data.total / PAGE) : 0;
 
   return (
@@ -60,22 +70,15 @@ export default function ModelsPage() {
 
       <nav className="flex mb-2" aria-label="מה להציג" style={{ gap: "0.5rem", flexWrap: "wrap" }}>
         <button type="button" className={files ? "btn-secondary" : "btn-primary"} aria-pressed={!files}
-          onClick={() => go({ view: "", city: "" })}>מודלים של בניינים</button>
+          onClick={() => show("")}>מודלים של בניינים</button>
         <button type="button" className={files ? "btn-primary" : "btn-secondary"} aria-pressed={files}
-          onClick={() => go({ view: "plans", city: "" })}>תוכניות של בניינים שעוד אין להם מודל</button>
+          onClick={() => show("plans")}>תוכניות של בניינים שעוד אין להם מודל</button>
       </nav>
 
       <form className="flex mb-2" role="search" style={{ gap: "0.5rem", alignItems: "end", flexWrap: "wrap" }}
         onSubmit={(e) => { e.preventDefault(); go({ q: text.trim() }); }}>
-        {!files && <label className="text-sm" style={{ display: "grid", gap: "0.25rem" }}>
-          עיר או יישוב
-          <select value={city} onChange={(e) => go({ city: e.target.value })}>
-            <option value="">כל המקומות{all ? ` (${all.toLocaleString("he-IL")})` : ""}</option>
-            {places.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.n.toLocaleString("he-IL")})</option>)}
-          </select>
-        </label>}
         <label className="text-sm" style={{ display: "grid", gap: "0.25rem", flex: "1 1 14rem" }}>
-          שם הבניין או מספר תיק
+          {files ? "שם הבניין או מספר תיק" : "שם, כתובת, מספר תיק, ועדה, או גוש וחלקה"}
           <input type="search" value={text} maxLength={100} onChange={(e) => setText(e.target.value)} />
         </label>
         <button className="btn-primary" type="submit">חיפוש</button>
@@ -86,10 +89,20 @@ export default function ModelsPage() {
       {!files && !error && !data && <p className="text-muted" aria-live="polite">טוען…</p>}
       {!files && data && !error && (
         <>
-          <p className="text-sm text-muted" aria-live="polite">
-            {data.total === 0 ? (all ? "לא נמצאו בניינים מתאימים." : "עדיין אין כאן מודלים.")
+          <ModelFilters facets={data.facets} chosen={chosen} onChange={filter} />
+          <ActiveFilters facets={data.facets} chosen={chosen} q={q} onChange={filter} onClear={clear} onClearSearch={() => go({ q: "" })} />
+          <p className="text-sm text-muted" role="status" style={{ margin: "0.75rem 0" }}>
+            {data.total === 0 ? (all ? "אין מודלים שמתאימים לכל מה שנבחר." : "עדיין אין כאן מודלים.")
               : data.total === 1 ? "נמצא בניין אחד" : `${data.total.toLocaleString("he-IL")} בניינים`}
           </p>
+          {data.total === 0 && all > 0 && (
+            <div className="card" style={{ padding: "1rem" }}>
+              <p style={{ marginTop: 0 }}>
+                {q && count(chosen) ? "אפשר להסיר חלק מהסינון, או לחפש במילה אחרת." : q ? "אפשר לחפש במילה אחת, או במספר התיק בלבד." : "אפשר להסיר חלק מהסינון."}
+              </p>
+              <button type="button" className="btn-primary" onClick={clear}>הצגת כל המודלים</button>
+            </div>
+          )}
           <ul style={{ listStyle: "none", padding: 0, margin: "0.75rem 0", display: "grid", gap: "0.6rem",
             gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 17rem), 1fr))" }}>
             {data.items.map((m) => (
@@ -101,6 +114,8 @@ export default function ModelsPage() {
                   {" · "}
                   {m.no_plan ? "נבנה בלי תוכנית" : m.plans === 0 ? "בלי קובץ תוכנית" : m.plans === 1 ? "תוכנית אחת" : `${m.plans} תוכניות`}
                 </div>
+                <ModelTags tags={m.tags} only={ROW_TAGS}
+                  to={(t) => listUrl(withChosen(params, added(chosen, t.facet as FacetKey, t.value)))} />
               </li>
             ))}
           </ul>

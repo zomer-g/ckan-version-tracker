@@ -2618,6 +2618,75 @@ a.tag-chip:hover {
   color: var(--danger);
 }
 
+/* The building models' filters (components/ModelFilters.tsx). */
+.model-filters,
+#model-more-filters:not([hidden]) {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+
+.model-filters {
+  margin: 0.75rem 0;
+}
+
+.model-facet h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.875rem;
+}
+
+.model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.model-chip:hover:not(:disabled) {
+  border-color: var(--primary-700);
+}
+
+.model-chip[aria-pressed="true"] {
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+}
+
+.model-chip-n {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.model-chip[aria-pressed="true"] .model-chip-n {
+  color: inherit;
+}
+
+.model-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Several to a row, dozens of rows: lower than a button, with the gap that 2.5.8 asks for. */
+.model-tags .tag-chip {
+  display: inline-flex;
+  min-height: 30px;
+}
+
 .tag-picker {
   position: relative;
   min-width: 180px;

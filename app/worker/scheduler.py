@@ -1135,7 +1135,8 @@ async def init_scheduler() -> None:
     # Building models and the parcels they stand on, for נדל"ן לעם. Nothing to
     # do on most ticks: one indexed query for models without links.
     async def building_model_links_job() -> None:
-        from app.services import building_model_links
+        from app.services import building_model_filters, building_model_links
+        await building_model_filters.backfill()
         await building_model_links.link_pending()
 
     scheduler.add_job(

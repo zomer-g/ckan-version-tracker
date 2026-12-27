@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { buildingModels, BuildingModelDetail } from "../api/client";
 import BuildingModelView from "../components/BuildingModelView";
+import { ModelTags } from "../components/ModelFilters";
 import ModelPlans from "../components/ModelPlans";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
@@ -43,7 +44,7 @@ export default function ModelPage() {
     <div className="container mt-3" style={{ maxWidth: "60rem" }}>
       <nav aria-label="מיקום באתר" className="text-sm">
         <Link to="/projects/models">מודלים של בניינים</Link>{" › "}
-        <Link to={`/projects/models?city=${m.place}`}>{m.place_name}</Link>
+        <Link to={`/projects/models?place=${m.place}`}>{m.place_name}</Link>
       </nav>
       <div className="page-header">
         <h1>{m.name}</h1>
@@ -52,6 +53,7 @@ export default function ModelPage() {
           {m.no_plan ? "גובה הבניין, לפי הערכה:" : "גובה הבניין לפי התוכנית:"}{" "}
           {top.toLocaleString("he-IL", { maximumFractionDigits: 1 })} מטר מעל {m.no_plan ? "הקרקע" : "קו האפס שלה"}.
         </p>
+        <ModelTags tags={m.tags} to={(t) => `/projects/models?${t.facet}=${t.value}`} />
       </div>
 
       <BuildingModelView floors={m.model.f} name={m.name} />

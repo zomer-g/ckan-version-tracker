@@ -2,7 +2,7 @@
 
 Read side (public). מפה לעם (omap.org.il) draws the models from ``/export``:
 
-* ``GET /api/building-models``                        a page of the published models
+* ``GET /api/building-models``                        a page of the published models, with the filters
 * ``GET /api/building-models/export``                 every published model, whole (ETag)
 * ``GET /api/building-models/{id}``                   one model with its plans and parcels
 * ``GET /api/building-models/{id}/geojson``           its floors as a WGS84 file
@@ -33,14 +33,17 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.database import get_db, release_connection
 from app.models.building_model import (BuildingFile, BuildingModel, BuildingModelParcel,
                                        BuildingModelPlan, BuildingPlan)
 from app.rate_limit import limiter
+from app.services import building_model_catalog as catalog
+from app.services import building_model_filters as filters
 from app.services import building_model_links as links
 from app.services import building_models as B
 from app.services.storage_client import storage_client
@@ -127,6 +130,8 @@ class ModelIn(BaseModel):
     plans: list[PlanLink] = Field(default_factory=list, max_length=200)
     status: str = "published"
     missing_plan: str | None = Field(None, max_length=300)
+    # What the uploader knows of its categories; the rest is derived (services/building_model_catalog).
+    catalog: dict | None = None
 
 
 class FileIn(BaseModel):
@@ -146,6 +151,7 @@ def _row_view(m: BuildingModel) -> dict:
         "place": B.place_of(m.city, m.id)[0], "place_name": B.place_of(m.city, m.id)[1], "name": m.name,
         "no_plan": not m.tik, "tik": m.tik, "year": m.year, "lng": m.lng, "lat": m.lat,
         "updated_at": m.updated_at.isoformat() if m.updated_at else None,
+        "tags": filters.tags(m),
     }
 
 
@@ -157,6 +163,15 @@ async def list_models(
     request: Request,
     city: str | None = Query(None, description="a city, or a settlement of ``places``"),
     q: str | None = Query(None, max_length=100),
+    basis: str | None = Query(None, max_length=200, description="a value of ``facets``, or several: a,b"),
+    place: str | None = Query(None, max_length=300),
+    committee: str | None = Query(None, max_length=300),
+    system: str | None = Query(None, max_length=200),
+    use: str | None = Query(None, max_length=300),
+    permit: str | None = Query(None, max_length=200),
+    period: str | None = Query(None, max_length=200),
+    storeys: str | None = Query(None, max_length=200),
+    plan_file: str | None = Query(None, max_length=200),
     gush: int | None = Query(None, ge=1, le=99_999_999),
     helka: int | None = Query(None, ge=0, le=99_999_999, description="with gush"),
     lat: float | None = Query(None, ge=29.0, le=34.0),
@@ -166,7 +181,12 @@ async def list_models(
     offset: int = Query(0, ge=0, le=100_000),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Published models by name, with the count of each city and of each place.
+    """Published models by name, with the filters and the count behind each value.
+
+    ``facets`` are the categories. Values of one category are alternatives, categories
+    narrow each other, and a count is what the list would hold with that value chosen too.
+    ``q`` looks in the name, the building file, the place, the committee, the archive's
+    system and the parcel.
 
     ``places`` is ``cities`` with a planning committee's area split into its
     settlements. Narrowed by city or settlement, by words of the name or the building file, by the parcel
@@ -175,21 +195,26 @@ async def list_models(
         raise HTTPException(422, "lat and lon go together")
     if helka is not None and gush is None:
         raise HTTPException(422, "helka needs gush")
+    try:
+        chosen = {f: filters.split(f, v) for f, v in (
+            ("basis", basis), ("place", place), ("committee", committee), ("system", system), ("use", use),
+            ("permit", permit), ("period", period), ("storeys", storeys), ("plan_file", plan_file))}
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
     where = [BuildingModel.status == "published"]
     counts = (await db.execute(
         select(BuildingModel.city, func.count(),
                *(func.count().filter(BuildingModel.id.startswith(p.prefix, autoescape=True))
                  for p in B.PLACES.values()))
         .where(*where).group_by(BuildingModel.city))).all()
+    # ``city`` came before the filters and stays: a settlement, or a committee's whole area.
     if city in B.PLACES:
-        where += [BuildingModel.city == B.PLACES[city].city,
-                  BuildingModel.id.startswith(B.PLACES[city].prefix, autoescape=True)]
+        chosen["place"] = [city]
+    elif city in B.CITIES:
+        chosen["committee"] = [city]
     elif city:
-        where.append(BuildingModel.city == city)
-    for word in (q or "").split()[:6]:
-        w = "%" + word.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
-        where.append(or_(BuildingModel.name.ilike(w, escape="\\"),
-                         BuildingModel.tik.ilike(w, escape="\\")))
+        where.append(false())
+    where += filters.matches(q or "")
     if gush is not None:
         on = select(BuildingModelParcel.model_id).where(BuildingModelParcel.gush == gush)
         where.append(BuildingModel.id.in_(on if helka is None else on.where(BuildingModelParcel.helka == helka)))
@@ -198,11 +223,13 @@ async def list_models(
         dy = (BuildingModel.lat - lat) * 110_900
         dx = (BuildingModel.lng - lon) * (111_320 * math.cos(math.radians(lat)))
         where.append(dx * dx + dy * dy <= radius_m * radius_m)
+    facets = await filters.facets(db, where, chosen)
+    where += filters.where(chosen)
     total = (await db.execute(select(func.count()).select_from(BuildingModel).where(*where))).scalar_one()
     plans = (select(func.count()).select_from(BuildingModelPlan)
              .where(BuildingModelPlan.model_id == BuildingModel.id).scalar_subquery())
     rows = (await db.execute(
-        select(BuildingModel, plans).where(*where)
+        select(BuildingModel, plans).options(defer(BuildingModel.body)).where(*where)
         .order_by(BuildingModel.name, BuildingModel.id).limit(limit).offset(offset))).all()
     by = {c: n for c, n, *_ in counts}
     at = dict(by)
@@ -216,6 +243,7 @@ async def list_models(
         "total": total,
         "cities": [{"id": k, "name": c.name, "n": by[k]} for k, c in B.CITIES.items() if by.get(k)],
         "places": [{"id": k, "name": p.name, "n": at[k]} for k, p in names.items() if at.get(k)],
+        "facets": facets, "chosen": {f: v for f, v in chosen.items() if v},
         "items": [{**_row_view(m), "plans": n} for m, n in rows],
     }
 
@@ -517,6 +545,7 @@ async def put_model(request: Request, model_id: str, body: ModelIn,
         raise HTTPException(413, "the model is too large")
     try:
         B.check_model(body.city, body.model)
+        stated = None if body.catalog is None else catalog.check_stated(body.model, body.catalog)
     except B.BadModel as e:
         raise HTTPException(422, str(e)) from None
     if body.model["id"] != model_id:
@@ -556,6 +585,16 @@ async def put_model(request: Request, model_id: str, body: ModelIn,
     m.updated_at, m.updated_by = now, f"api-key:{key.label}"[:255]
     # Its parcels are looked up again by the scheduler (services/building_model_links).
     m.footprint, m.parcels_at = B.footprint(b), None
+    # An upload with no ``catalog`` leaves what was stated before; {} takes it back.
+    if stated is None:
+        stated = m.stated
+        if stated:
+            try:
+                catalog.check_stated(b, stated)
+            except B.BadModel:                       # it was said of another kind of model
+                stated = None
+    for k, v in catalog.values(body.city, b, len(ids), stated).items():
+        setattr(m, k, v)
     try:
         await db.flush()
         await db.execute(delete(BuildingModelPlan).where(BuildingModelPlan.model_id == model_id))
@@ -567,7 +606,9 @@ async def put_model(request: Request, model_id: str, body: ModelIn,
         await db.rollback()
         raise HTTPException(409, "another request is writing this model; try again") from None
     logger.info("building model %s %s by %s", model_id, "created" if created else "replaced", key.label)
+    known = {t["facet"] for t in filters.tags(m)}
     return {"id": model_id, "created": created, "status": m.status, "plans": len(ids),
+            "tags": filters.tags(m), "unknown": [f for f in catalog.FACETS if f not in known],
             "page_url": f"/projects/models/{model_id}"}
 
 

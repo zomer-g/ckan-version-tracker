@@ -536,15 +536,23 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
     endpoints: [
       {
         path: "/api/building-models",
-        description: "רשימת המודלים בעמודים, עם מספר התוכניות של כל אחד ומספר המודלים בכל עיר (cities) ובכל יישוב (places).",
+        description: "רשימת המודלים בעמודים, עם מספר התוכניות והקטגוריות (tags) של כל אחד. facets: כל הקטגוריות, הערכים שלהן ומספר המודלים בכל ערך לפי הסינון הנוכחי; chosen: מה נבחר. כל קטגוריה מקבלת ערך אחד או כמה, מופרדים בפסיקים. unknown פירושו שהמידע אינו ידוע, וזו לא קביעה על הבניין.",
         params: [
           { name: "city", desc: "jerusalem | telaviv | haifa | beersheva | ramatgan | givatayim | negev (הנגב המערבי) | hof-ashkelon (חוף אשקלון), או יישוב: beeri | nir-oz | kfar-aza | netiv-haasara | zikim" },
-          { name: "q", desc: "מילים משם הבניין או מספר התיק" },
+          { name: "q", desc: "שם, כתובת, מספר תיק, ועדה, או גוש וחלקה" },
+          { name: "basis", desc: "על מה המודל מבוסס: permit_plan | mavat_plan | plan_and_map | no_plan (לא לפי תוכנית היתר; לא אומר שאין היתר) | unknown" },
+          { name: "place / committee", desc: "עיר או יישוב / ועדת תכנון, באותם מזהים של city" },
+          { name: "system", desc: "מערכת הארכיון: complot | bartech | own | mavat | none | unknown" },
+          { name: "use", desc: "שימוש הבניין: home | education | religion | health | culture | office_trade | hotel | industry | farm | government | transport | shelter | unknown" },
+          { name: "permit", desc: "מצב ההיתר לפי התיק: issued | draft | in_process | closed | not_a_request | unknown" },
+          { name: "period", desc: "שנת התיק או התוכנית: to_1969 | 1970s | 1980s | 1990s | 2000s | 2010s | from_2020 | unknown" },
+          { name: "storeys", desc: "קומות מעל הקרקע: 1 | 2 | 3_5 | 6_10 | 11_20 | from_21 | unknown" },
+          { name: "plan_file", desc: "קובץ התוכנית: attached | not_attached | no_plan" },
           { name: "gush / helka", desc: "רק בניינים שעומדים על החלקה" },
           { name: "lat / lon / radius_m", desc: "רק בניינים במרחק הזה מהנקודה (ברירת מחדל 100, עד 5,000 מ׳)" },
           { name: "limit / offset", desc: "עימוד (limit 1-200, ברירת מחדל 60)" },
         ],
-        example: "/api/building-models?city=telaviv&limit=10",
+        example: "/api/building-models?committee=telaviv&use=education,culture&limit=10",
       },
       {
         path: "/api/building-models/{id}",

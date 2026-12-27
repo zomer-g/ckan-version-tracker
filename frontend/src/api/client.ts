@@ -5027,6 +5027,12 @@ export const userFeedback = {
 // Building models and the permit plans they were read from (/projects/models).
 export interface BuildingFloor { k: string; b: number; t: number; r: number[][][] }
 
+/** One category of a model, with its value as it is shown and as the list is filtered by it. */
+export interface BuildingModelTag { facet: string; facet_name: string; value: string; label: string }
+
+/** A category of the list: `n` is what the list would hold with that value chosen too. */
+export interface ModelFacet { id: string; name: string; values: { id: string; name: string; n: number }[] }
+
 export interface BuildingModelRow {
   id: string;
   city: string;
@@ -5042,10 +5048,15 @@ export interface BuildingModelRow {
   lng: number;
   lat: number;
   updated_at: string | null;
+  /** Its known categories. An unknown one is left out. */
+  tags: BuildingModelTag[];
 }
 
 export interface BuildingModelList {
   total: number;
+  facets: ModelFacet[];
+  /** The filters the server used; an old `city` comes back as place or committee. */
+  chosen: Record<string, string[]>;
   cities: { id: string; name: string; n: number }[];
   places: { id: string; name: string; n: number }[];
   items: (BuildingModelRow & { plans: number })[];
@@ -5133,9 +5144,12 @@ export const buildingModels = {
     for (const [k, v] of Object.entries(o)) if (v) p.set(k, String(v));
     return request<BuildingFileList>(`/building-models/files?${p}`);
   },
-  list: (o: { city?: string; q?: string; limit?: number; offset?: number }) => {
+  /** `filters`: a category's name and its values, "a,b" (utils/modelFilters). */
+  list: (o: { city?: string; q?: string; limit?: number; offset?: number; filters?: Record<string, string[] | undefined> }) => {
+    const { filters = {}, ...rest } = o;
     const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(o)) if (v) p.set(k, String(v));
+    for (const [k, v] of Object.entries(rest)) if (v) p.set(k, String(v));
+    for (const [k, v] of Object.entries(filters)) if (v?.length) p.set(k, v.join(","));
     return request<BuildingModelList>(`/building-models?${p}`);
   },
   get: (id: string) => request<BuildingModelDetail>(`/building-models/${encodeURIComponent(id)}`),

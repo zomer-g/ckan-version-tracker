@@ -10,9 +10,15 @@ server. MANIFEST.json, with paths relative to its own folder:
         "plans": [{"path": "plans/hfa-1/a.pdf", "source_url": "https://...", "doc_no": "12",
                    "source_id": ..., "name": ..., "doc_date": "31/10/2019", "pages": 4,
                    "used_pages": [2], "role": "תוכנית קומה, חתך", "tik": <the model's when left out>}],
-        "missing_plan": "<why, only for a Jerusalem model with no file>"}],
+        "missing_plan": "<why, only for a Jerusalem model with no file>",
+        "catalog": {"use": ["education"], "permit": "issued"}}],
      "files": [{"tik": ..., "name": ..., "source_url": "https://...", "place": ..., "at": [lng, lat],
                 "gush": ..., "helka": ..., "plans": [as above]}]}
+
+``catalog`` is what is known of the model's categories: basis, system, use, permit, period,
+storeys, with the values of app/services/building_model_catalog.FACETS. All of it may be left
+out: the server derives what is not stated, by the same rules as this script's dry run, which
+prints how many models have each category unknown.
 
 ``files`` are building files with no model yet: their plans are kept and open to all.
 
@@ -32,6 +38,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app.services import building_model_catalog as catalog  # noqa: E402
 from app.services import building_models as B  # noqa: E402
 
 FILE = ("tik", "name", "place", "at", "gush", "helka", "source_url")
@@ -107,7 +114,8 @@ class Client:
             ids[pid] = len(links)
             links.append({"plan_id": pid, "pages": p.get("used_pages") or None, "role": p.get("role")})
         return self.call("PUT", f"/{m['id']}", json={
-            "city": city, "model": m, "plans": links, "missing_plan": item.get("missing_plan")})
+            "city": city, "model": m, "plans": links, "missing_plan": item.get("missing_plan"),
+            **({"catalog": item["catalog"]} if item.get("catalog") is not None else {})})
 
 
     def file(self, city: str, root: Path, item: dict) -> dict:
@@ -130,6 +138,7 @@ def problems(city: str, root: Path, items: list[dict]) -> list[str]:
                 B.check_model(city, m)
                 if not B.source_url(city, m):
                     raise B.BadModel("url: the building file's https page is missing")
+                catalog.check_stated(m, item.get("catalog") or {})
             except B.BadModel as e:
                 out.append(f"{name}: {e}")
         elif not (city in B.CITIES and item.get("tik") and item.get("name") and B.https(item.get("source_url"))):
@@ -173,6 +182,11 @@ def main(argv=None) -> int:
     files = {root / p["path"] for i in items for p in i.get("plans") or []}
     print(f"{sum('model' in i for i in items)} models, {sum('model' not in i for i in items)} building files, {len(files)} files, "
           f"{sum(f.stat().st_size for f in files if f.is_file()) / 1e9:.2f} GB, {len(bad)} problems")
+    if not bad:
+        told = [{**catalog.derive(city, i["model"]), **(i.get("catalog") or {})} for i in items if "model" in i]
+        lack = {k: sum(catalog.UNKNOWN in (t[k] or [catalog.UNKNOWN]) for t in told) for k in catalog.STATED}
+        if any(lack.values()):
+            print("category not known: " + ", ".join(f"{k} in {n}" for k, n in lack.items() if n))
     if bad or o.dry_run:
         return 1 if bad else 0
     key = os.environ.get("OVER_MODELS_KEY", "")

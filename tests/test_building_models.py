@@ -101,6 +101,7 @@ def client(store, monkeypatch):
     limiter.reset()
     yield TestClient(app)
     limiter.reset()
+    asyncio.run(engine.dispose())          # its thread would keep the test run from ending
 
 
 def plan_body(data=PDF, **kw):
