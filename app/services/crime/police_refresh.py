@@ -87,7 +87,12 @@ async def _export(found: list[dict], work: str) -> dict[int, dict]:
     wait = append_store.RO_BACKGROUND_ACQUIRE_S
     for e in found:
         async with append_store.readonly_txn("60s", acquire_timeout=wait) as conn:
-            if not await conn.fetchval("SELECT to_regclass($1) IS NOT NULL", f"public.{qi(e['table'])}"):
+            # The same package also holds the list of offences: a table without the
+            # yearly file's columns is not a year. No table at all has no columns.
+            have = {r["attname"] for r in await conn.fetch(
+                "SELECT attname FROM pg_attribute WHERE attrelid = to_regclass($1) "
+                "AND attnum > 0 AND NOT attisdropped", f"public.{qi(e['table'])}")}
+            if not {*police_build.COLUMNS, "last_seen"} <= have:
                 continue
             src = f"FROM public.{qi(e['table'])} WHERE last_seen IS NULL"
             year = await conn.fetchval(f'SELECT "Year" {src} LIMIT 1')
