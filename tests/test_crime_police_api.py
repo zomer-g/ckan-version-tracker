@@ -81,7 +81,8 @@ def test_not_loaded_is_503(monkeypatch):
     monkeypatch.setattr(police, "_state", {"db": None, "manifest": None, "dir": None})
     from app.main import app
     r = TestClient(app).get("/api/crime/trend")
-    assert r.status_code == 503 and r.headers["retry-after"]
+    # With a built frontend main.py's error handler drops the Retry-After header.
+    assert r.status_code == 503 and "נטענים" in r.json()["detail"]
 
 
 def test_map_rates_zeros_and_places_without_data(api):

@@ -33,6 +33,7 @@ BUILD_VERSION = 1          # raise it when the build's output changes shape
 CHECK_S = 6 * 3600
 RETRY_S = 15 * 60
 MIN_ROWS = 50_000          # the 2020 dataset holds a 200-row sample, not the year
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 R2_PREFIX = "derived/crime-police"
 _state: dict = {"next": 0.0, "task": None, "signature": None}
 
@@ -131,7 +132,7 @@ async def _build(found: list[dict], sig: str, out: str) -> None:
             json.dump(spec, fh)
         built = os.path.join(work, "built")
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "app.services.crime.police_build", spec_path, built,
+            sys.executable, "-m", "app.services.crime.police_build", spec_path, built, cwd=_ROOT,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         text, _ = await asyncio.wait_for(proc.communicate(), timeout=1800)
         if proc.returncode != 0:
