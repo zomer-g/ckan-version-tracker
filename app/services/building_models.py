@@ -63,6 +63,10 @@ _TOWNS = (
 )
 CITIES |= {k: City(name, (f"il-{k}-",), box, f"ארכיון הוועדה המקומית לתכנון ובנייה {name}", name, system, hosts)
            for k, name, box, system, hosts in _TOWNS}
+#: Also a town of single buildings, but its planning committee serves several towns and has a name of its own.
+CITIES["binyamina"] = City("בנימינה-גבעת עדה", ("il-binyamina-",), (34.90, 32.48, 35.04, 32.56),
+                           "ארכיון הוועדה לתכנון ובנייה יישובי הברון",
+                           "יישובי הברון", "complot", ("www.vaada-habaron.org.il",))
 
 
 @dataclass(frozen=True)
