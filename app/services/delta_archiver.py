@@ -55,7 +55,7 @@ from app.services.version_detector import (
     compute_new_rows,
     compute_new_rows_windowed,
 )
-from app.services import append_store
+from app.services import append_store, csv_repair
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,15 @@ async def _stream_datastore_pages(
             if not records:
                 return
             offset += len(records)
-            yield offset, [{k: v for k, v in r.items() if k != "_id"} for r in records]
+            # The datastore itself swallows rows when the source file has an
+            # unclosed quote (the police files of 2021 and 2022). The offset
+            # counts the datastore's records, not the rows recovered from them.
+            fields = [f for f in data["result"].get("fields") or []
+                      if f.get("id") and f["id"] != "_id"]
+            rows = ({k: v for k, v in r.items() if k != "_id"} for r in records)
+            yield offset, list(csv_repair.records(
+                rows, [f["id"] for f in fields],
+                [f["id"] for f in fields if str(f.get("type")).startswith(("num", "int"))]))
 
 
 def _fields_for_odata(ds_info_fields: list[dict]) -> list[dict]:

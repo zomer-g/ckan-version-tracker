@@ -58,7 +58,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
 from app.config import settings
-from app.services import append_store
+from app.services import append_store, csv_repair
 from app.services import storage_client as storage
 from app.services.storage_client import storage_client
 
@@ -192,7 +192,8 @@ def diff_file(fh, *, open_map: dict, writer, as_uuid: bool, exclude: tuple,
               ts: datetime, cols_out: list | None = None) -> FileDiff:
     """Stream a CSV (text handle) and write the rows not open before to
     ``writer`` (a history_export.PartWriter). Sync: runs on a thread."""
-    reader = _csv.reader(fh)
+    # The same reader as worker._neon_stream_load_file: same rows, same identities.
+    reader = csv_repair.reader(fh)
     d = FileDiff()
     try:
         header = next(reader)

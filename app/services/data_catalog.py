@@ -390,6 +390,7 @@ async def _over_index_records() -> list[dict]:
     # chain's tables into one schema (app/services/prices_unified.py). Also
     # built BY גרסאות לעם, so they sit with its processed indexes.
     from app.services import prices_unified, union_views
+    from app.services.crime import police_layers
     # A dataset split into one table per resource, joined back into one view
     # with the split's dimension as a column (app/services/union_views.py).
     try:
@@ -425,6 +426,11 @@ async def _over_index_records() -> list[dict]:
             continue
         if table in _OVER_HIDDEN or table in _OVER_UNLISTED:
             continue
+        # The police case layers name themselves (app/services/crime/police_layers.py).
+        crime = police_layers.LAYERS.get(table)
+        if crime:
+            columns = column_aliases.apply(
+                columns, police_layers.captions([c["name"] for c in columns]))
         if spec:
             captions = {c[0]: c[2] for c in prices_unified.COMMON + spec["columns"]}
             columns = column_aliases.apply(columns, captions)
@@ -433,8 +439,8 @@ async def _over_index_records() -> list[dict]:
             "schema": "public",
             "kind": "over",
             "title": (f"שקיפות מחירים — {spec['title']} (טבלה אחידה)" if spec
-                      else _OVER_TITLES.get(table, table)),
-            "description": (spec["description"] + " כל הרשתות בסכמה אחת; ב-prices_market "
+                      else crime["title"] if crime else _OVER_TITLES.get(table, table)),
+            "description": (crime["description"] if crime else spec["description"] + " כל הרשתות בסכמה אחת; ב-prices_market "
                             "סננו לפי item_code_bare / chain+store_id, לא סריקה מלאה."
                             if spec else "גרסאות לעם (over.org.il) — אינדקס מעובד"),
             "dataset_id": None,
@@ -443,7 +449,7 @@ async def _over_index_records() -> list[dict]:
             "ckan_id": None,
             "source_type": "over",
             "source_url": ("https://www.over.org.il/projects/prices?tab=table" if spec
-                           else "https://www.over.org.il/data"),
+                           else "https://www.over.org.il/projects/crime" if crime else "https://www.over.org.il/data"),
             "tags": [],
             "columns": columns,
             "est_rows": est.get(table),
