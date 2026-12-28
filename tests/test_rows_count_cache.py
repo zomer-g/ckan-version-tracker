@@ -38,6 +38,7 @@ class _Db:
         return self.total
 
     async def fetch(self, sql, *a):
+        self.page_sql = sql
         return []
 
 
@@ -148,3 +149,14 @@ def test_the_cache_is_bounded(db, monkeypatch):
             await append_store.query(f"append_{i}")
     asyncio.run(go())
     assert len(append_store._count_cache) == 3
+
+
+@pytest.mark.parametrize("sort,order,expected", [
+    (None, "desc", 'ORDER BY "first_seen" DESC LIMIT'),
+    (None, "asc", 'ORDER BY "first_seen" ASC LIMIT'),
+    ("settlement", "desc", 'ORDER BY "settlement" DESC NULLS LAST LIMIT'),
+])
+def test_the_default_order_can_use_the_first_seen_index(db, sort, order, expected):
+    """NULLS LAST on a NOT NULL column only rules its index out."""
+    asyncio.run(append_store.query("append_x", sort=sort, order=order))
+    assert expected in db.page_sql
