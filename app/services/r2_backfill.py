@@ -851,7 +851,7 @@ async def _stream_r2_csv_to_neon(
     import os as _os
     import tempfile as _tempfile
 
-    from app.services import append_store
+    from app.services import append_store, csv_repair
 
     # Big text cells (gov-decisions bodies exceed 175K chars) blow past the csv
     # default field cap of 131072; raise it (global to the csv module, capped
@@ -879,7 +879,7 @@ async def _stream_r2_csv_to_neon(
             cols = [c for c in (reader.fieldnames or []) if c and c != "_id"]
             if not cols:
                 return 0, 0, "no columns"
-            for row in reader:
+            for row in csv_repair.records(reader, list(reader.fieldnames or [])):
                 seen_rows += 1
                 buf.append({c: (row.get(c) or "") for c in cols})
                 if len(buf) >= batch:

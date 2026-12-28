@@ -1236,7 +1236,7 @@ async def _neon_stream_load_file(
 
     Raises on failure; the callers below decide how loud that is.
     """
-    from app.services import append_store
+    from app.services import append_store, csv_repair
     # Sized so ONE batch is ONE insert, rather than a round number that happens
     # to straddle the parameter ceiling.
     #
@@ -1273,7 +1273,8 @@ async def _neon_stream_load_file(
         ensured = False
         total = 0
         with _open_maybe_gzip(path) as fh:
-            reader = _csv.reader(fh)
+            # Not csv.reader: a file with an unclosed quote loses rows in it.
+            reader = csv_repair.reader(fh)
             try:
                 header = next(reader)
             except StopIteration:
