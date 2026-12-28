@@ -280,6 +280,7 @@ export interface TrackedDataset {
   // list endpoints; `fidelity` is null elsewhere.
   archive?: ArchiveState;
   last_error: string | null;
+  last_error_at?: string | null;
   // ISO timestamp of when the PUBLISHER was confirmed to have removed the
   // source this dataset tracks; null while it is present. The archive stays
   // fully readable — this only means no further versions are coming.
@@ -313,7 +314,7 @@ export const datasets = {
       method: "POST",
       body: JSON.stringify({ source_type: "govmap", source_url, title, poll_interval }),
     }),
-  update: (id: string, data: { poll_interval?: number; is_active?: boolean; title?: string; organization_id?: string | null; storage_mode?: "full_snapshot" | "append_only"; append_key?: string | null; upload_mode?: "full" | "local_only"; storage_target?: StorageTarget; history_window_days?: number | null; capture_changes?: boolean; resource_ids?: string[]; dismiss_new_resources?: boolean }) =>
+  update: (id: string, data: { poll_interval?: number; is_active?: boolean; title?: string; organization_id?: string | null; storage_mode?: "full_snapshot" | "append_only"; append_key?: string | null; upload_mode?: "full" | "local_only"; storage_target?: StorageTarget; history_window_days?: number | null; capture_changes?: boolean; resource_ids?: string[]; dismiss_new_resources?: boolean; scraper_config_merge?: Record<string, unknown> }) =>
     request<TrackedDataset>(`/datasets/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
@@ -2370,6 +2371,8 @@ export interface AdminDatasetFilters {
   source_gone?: string;
   /** "only" = just the datasets suspected of a faulty import; "exclude" = hide them. */
   import_warning?: string;
+  /** "only" = just the datasets with a standing collection problem (last_error). */
+  problem?: string;
 }
 
 export interface AdminDatasetFacet {
@@ -2387,6 +2390,7 @@ export interface AdminDatasetFacets {
   storage_modes: AdminDatasetFacet[];
   source_gone: number;
   import_warning: number;
+  problem?: number;
   /** {dimension: "ErrorType: message"} for any facet that could not be
    *  computed. The other dimensions still arrive — one dead facet is not a
    *  dead filter bar. */
@@ -2401,6 +2405,7 @@ function adminDatasetParams(opts: AdminDatasetFilters): URLSearchParams {
   if (opts.source) p.set("source", opts.source);
   if (opts.source_gone) p.set("source_gone", opts.source_gone);
   if (opts.import_warning) p.set("import_warning", opts.import_warning);
+  if (opts.problem) p.set("problem", opts.problem);
   return p;
 }
 

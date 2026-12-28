@@ -733,6 +733,35 @@ async def check_silent(ctx: Ctx) -> CheckResult:
                        items=items or None)
 
 
+@check("datasets.problems", component="מאגרים", title="מאגרים שהאיסוף האחרון שלהם נכשל",
+       description="מאגרים פעילים שהריצה האחרונה שלהם נכשלה או חזרה ריקה ועוד לא הייתה אחריה ריצה תקינה, "
+                   "גם אם הכישלון היה לפני שבועות.")
+async def check_dataset_problems(ctx: Ctx) -> CheckResult:
+    from app.models.tracked_dataset import TrackedDataset as D
+    from app.services.run_problems import PREFIX
+    from app.services.source_load import source_key
+    async with _session(ctx) as db:
+        rows = (await db.execute(
+            select(D.id, D.title, D.ckan_id, D.source_type,
+                   func.substr(D.last_error, 1, 400), D.last_error_at)
+            .where(D.is_active.is_(True), D.status == "active",
+                   D.last_error.like(f"{PREFIX}%"))
+            .order_by(D.last_error_at.desc())
+        )).all()
+    per: dict[str, list] = {}
+    for i, title, ckan_id, stype, err, at in rows:
+        per.setdefault(source_key(ckan_id, stype), []).append({
+            "dataset_id": str(i), "title": title,
+            "error": _clip(err[len(PREFIX):], 300),
+            "at": _as_utc(at).isoformat() if at else None})
+    items = [{"key": k, "label": k, "status": WARN,
+              "message": f"{len(v)} מאגרים", "failing": len(v), "samples": v[:10]}
+             for k, v in sorted(per.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+    if not rows:
+        return CheckResult(OK, "אין מאגרים שהאיסוף האחרון שלהם נכשל")
+    return CheckResult(WARN, f"{len(rows)} מאגרים שהאיסוף האחרון שלהם נכשל", items=items)
+
+
 @check("datasets.quality", component="מאגרים", title="אזהרות איכות ומקורות שנעלמו",
        description="מאגרים פעילים עם import_warning (גרסה אחרונה חשודה), ומקורות שהמפרסם הסיר בשבוע האחרון.")
 async def check_dataset_quality(ctx: Ctx) -> CheckResult:

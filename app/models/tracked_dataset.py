@@ -32,6 +32,9 @@ class TrackedDataset(Base):
     last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_modified: Mapped[str | None] = mapped_column(String(50))
     last_error: Mapped[str | None] = mapped_column(Text)
+    # When last_error was recorded. Set by the validator below, so every writer
+    # keeps it. A failed worker run writes here too (services/run_problems).
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # When the SOURCE was confirmed gone — the publisher retired the page/layer
     # this dataset tracks. NULL means present (or never checked). Set only on a
     # verdict the scraper reached with certainty (for GovMap: the catalog was
@@ -129,6 +132,7 @@ class TrackedDataset(Base):
         is in the log, where the writers already put it."""
         from app.services.error_text import public_error_text
 
+        self.last_error_at = datetime.now(timezone.utc) if value else None
         return public_error_text(value)
 
     versions = relationship("VersionIndex", back_populates="tracked_dataset", cascade="all, delete-orphan")

@@ -31,6 +31,7 @@ from app.api.datasets import (
     storage_target_of,
 )
 from app.services.odata_client import odata_client
+from app.services import run_problems
 from app.services import storage_client as storage_lib
 from app.services.storage_client import storage_client
 from app.services.r2_backfill import (
@@ -1965,6 +1966,7 @@ def _admin_dataset_conds(
     source_type: str | None = None,
     source_gone: str | None = None,
     import_warning: str | None = None,
+    problem: str | None = None,
     skip: str | None = None,
 ) -> list:
     """WHERE clauses for the admin datasets tab — the ONE definition of what
@@ -2008,6 +2010,12 @@ def _admin_dataset_conds(
             conds.append(TrackedDataset.import_warning.isnot(None))
         elif w in ("exclude", "0", "false", "no"):
             conds.append(TrackedDataset.import_warning.is_(None))
+    if problem and skip != "problem":
+        w = problem.strip().lower()
+        if w in ("only", "1", "true", "yes"):
+            conds.append(run_problems.open_problem())
+        elif w in ("exclude", "0", "false", "no"):
+            conds.append(~run_problems.open_problem())
     if source_gone and skip != "source_gone":
         g = source_gone.strip().lower()
         if g in ("only", "1", "true", "yes"):
@@ -2090,6 +2098,7 @@ async def admin_datasets(
     source_type: str | None = None,
     source_gone: str | None = None,
     import_warning: str | None = None,
+    problem: str | None = None,
     limit: int = 25,
     offset: int = 0,
     user: User = Depends(get_admin_user),
@@ -2126,7 +2135,7 @@ async def admin_datasets(
 
     conds = _admin_dataset_conds(
         q=q, storage=storage, mode=mode, source=source, source_type=source_type,
-        source_gone=source_gone, import_warning=import_warning,
+        source_gone=source_gone, import_warning=import_warning, problem=problem,
     )
 
     base = (
@@ -2202,6 +2211,7 @@ class AdminDatasetFacets(BaseModel):
     storage_modes: list[AdminDatasetFacet]
     source_gone: int
     import_warning: int
+    problem: int
     # Per-dimension failures, {dimension: "ErrorType: message"}. One dimension
     # that cannot be computed must not take the other four down with it — the
     # whole filter bar went blank in production because a single failing GROUP
@@ -2223,6 +2233,7 @@ async def admin_dataset_facets(
     source_type: str | None = None,
     source_gone: str | None = None,
     import_warning: str | None = None,
+    problem: str | None = None,
     user: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -2270,7 +2281,7 @@ async def admin_dataset_facets(
         return _admin_dataset_conds(
             q=q, storage=storage, mode=mode, source=source,
             source_type=source_type, source_gone=source_gone,
-            import_warning=import_warning, skip=skip,
+            import_warning=import_warning, problem=problem, skip=skip,
         )
 
     async def _count(conds) -> int:
@@ -2351,6 +2362,11 @@ async def admin_dataset_facets(
             lambda: _count([
                 *_conds(skip="import_warning"), TrackedDataset.import_warning.isnot(None),
             ]),
+            0,
+        ),
+        problem=await _dimension(
+            "problem",
+            lambda: _count([*_conds(skip="problem"), run_problems.open_problem()]),
             0,
         ),
         errors=errors,

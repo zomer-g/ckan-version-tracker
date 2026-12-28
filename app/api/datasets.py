@@ -585,6 +585,7 @@ class DatasetResponse(BaseModel):
     # already ~1MB over 1,090 rows, doesn't carry 1,090 useless placeholders.
     archive: ArchiveState | None = None
     last_error: str | None = None
+    last_error_at: str | None = None
     # Set when the publisher has REMOVED the source this dataset tracks (see
     # TrackedDataset.source_gone_at). The archive stays fully readable — this
     # only tells the reader that no further versions are coming, and that what
@@ -677,6 +678,7 @@ def build_dataset_response(
         neon_eligible=dataset_is_neon_eligible(ds),
         capture_changes=bool((ds.scraper_config or {}).get("capture_changes")),
         last_error=ds.last_error,
+        last_error_at=ds.last_error_at.isoformat() if ds.last_error_at else None,
         source_gone_at=ds.source_gone_at.isoformat() if ds.source_gone_at else None,
         import_warning=ds.import_warning,
         import_warning_at=ds.import_warning_at.isoformat() if ds.import_warning_at else None,
@@ -1848,6 +1850,7 @@ async def update_tracked(
         neon_eligible=dataset_is_neon_eligible(ds),
         capture_changes=bool((ds.scraper_config or {}).get("capture_changes")),
         last_error=ds.last_error,
+        last_error_at=ds.last_error_at.isoformat() if ds.last_error_at else None,
         source_gone_at=ds.source_gone_at.isoformat() if ds.source_gone_at else None,
         import_warning=ds.import_warning,
         import_warning_at=ds.import_warning_at.isoformat() if ds.import_warning_at else None,
@@ -3205,6 +3208,7 @@ async def get_tracked_public(
         neon_eligible=dataset_is_neon_eligible(ds),
         capture_changes=bool((ds.scraper_config or {}).get("capture_changes")),
         last_error=ds.last_error,
+        last_error_at=ds.last_error_at.isoformat() if ds.last_error_at else None,
         source_gone_at=ds.source_gone_at.isoformat() if ds.source_gone_at else None,
         import_warning=ds.import_warning,
         import_warning_at=ds.import_warning_at.isoformat() if ds.import_warning_at else None,
