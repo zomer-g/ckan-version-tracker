@@ -117,7 +117,7 @@ export const num = (n: number) => n.toLocaleString("he-IL");
 export const TABLE_CSS = ".crime-table { border-collapse: collapse } .crime-table th, .crime-table td "
   + "{ padding: 0.4rem 0.6rem; text-align: start; border-bottom: 1px solid var(--border) }";
 
-const FIELD: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.2rem", fontSize: "0.85rem", minWidth: 0 };
+const FIELD: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.2rem", minWidth: 0 };
 const SELECT: React.CSSProperties = { padding: "0.35rem 0.5rem", width: "100%" };
 
 /** An offence type, found by typing: of the chosen group, or of all of them. */
@@ -154,11 +154,11 @@ export function FilterBar({ options, level, defaultYear, hideYears, children }: 
   const to = filter.to ?? String(defaultYear ?? years[years.length - 1]);
 
   return (
-    <div className="card" style={{ padding: "0.8rem", marginBottom: "0.8rem" }}>
-      <div style={{ display: "grid", gap: "0.7rem", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 11rem), 1fr))" }}>
+    <div className="card" style={{ padding: "0.55rem 0.8rem 0.7rem", marginBottom: "0.6rem" }}>
+      <div className="crime-filters">
         {children}
         <div style={FIELD}>
-          <span>יישוב או מועצה אזורית</span>
+          <span>יישוב או מועצה</span>
           <SearchableSelect
             ariaLabel="יישוב או מועצה אזורית" allLabel="כל היישובים" value={filter.settlement ?? ""} style={{ width: "100%" }}
             options={options.settlements.map((s) => ({ value: String(s.code), label: s.name }))}
@@ -188,7 +188,7 @@ export function FilterBar({ options, level, defaultYear, hideYears, children }: 
                     type: v, ...(v ? { group: String(options.groups.find((g) => g.name === name)?.code ?? "") } : {}),
                   })} />}
         </div>
-        {!hideYears && <div style={FIELD}>
+        {!hideYears && <div className="crime-years" style={FIELD}>
           <span>שנים</span>
           <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
             <select aria-label="משנת" style={SELECT} value={from}
@@ -220,6 +220,7 @@ export function PoliceNotes({ options, children }: { options: PoliceOptions; chi
   return (
     <div className="text-muted" style={{ fontSize: "0.82rem", lineHeight: 1.7, marginTop: "1rem" }}>
       <ul style={{ margin: 0, paddingInlineStart: "1.1rem" }}>
+        <li>אלה נתוני אכיפה. מספר התיקים תלוי גם בנכונות לדווח ובמה שהמשטרה בוחרת לאכוף. <Link to="/projects/crime/enforcement">ההבדל בין פשיעה לאכיפה</Link></li>
         {children}
         <li>המספרים הם תיקים שנפתחו. תיק עם כמה עבירות נספר פעם אחת, ובכל קבוצת עבירות שיש בו. לכן הקבוצות אינן מסתכמות לסך הכול.</li>
         <li>תיק נרשם במקום העבירה. במרכזי ערים, באזורי בילוי ובאזורי תעסוקה נפתחים גם תיקים של מי שאינם גרים שם.</li>
