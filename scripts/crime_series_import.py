@@ -1,7 +1,7 @@
 """פשיעה לעם, stage 2: build data/crime/ from the police's FOI answers.
 
     python scripts/crime_series_import.py build --raw DIR [--out data/crime] [--months DIR]
-    python scripts/crime_series_import.py places --answers DIR [--out data/crime]
+    python scripts/crime_series_import.py places --raw DIR [--out data/crime]
 
 ``build`` downloads each source file once into --raw (kept as published; a file
 already there is not fetched again), parses it, checks it against the published
@@ -22,20 +22,23 @@ then with ``place_aliases.json``, reviewed by hand, for spellings those miss.
 
 ``layers --out DIR`` writes the two summary layers (services/crime/series_layers.py).
 
-``places`` writes population per settlement and year (CBS), the socio-economic cluster
-(CBS 2021) and a point inside each place. The site's SQL console asks for a signed-in
-account, so ``places-sql`` prints the five questions, and ``places`` reads their answers.
+``places`` writes population per settlement and year (the CBS files of statistical areas),
+the socio-economic cluster (CBS 2021) and a point inside each place (GovMap's layers of that
+index). It needs pyogrio and shapely, and checks every file against its recorded sha256.
 """
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import os
 import re
 import sys
 import time
 import urllib.request
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -47,15 +50,48 @@ UA = {"User-Agent": "Mozilla/5.0 (compatible; crime-series-import)"}
 RESOURCE_SHOW = "https://www.odata.org.il/api/3/action/resource_show?id={rid}"
 FILES = (imp.CASES, imp.BURGLARY, imp.BURGLARY_STATION)
 
-# CBS statistical areas with residents per year; summed to the settlement.
+# The files behind places.json, as their publishers put them out: OVER's version that keeps
+# each file, and the file's sha256. On 28.12.2026 the fourteen CBS files were byte for byte
+# the ones on cbs.gov.il, which refuses programs, so they are taken from OVER's public copy.
+CBS_FILE = ("https://www.cbs.gov.il/he/publications/DocLib/2022/קטלוג/"
+            "1. יישובים וחלוקות גאוגרפיות/statisticalareas_demography{year}.gdb.zip")
+OVER_FILE = "https://www.over.org.il/api/versions/{version}/download/{kind}"
+# Statistical areas with residents per year; summed to the settlement.
 POPULATION = {
-    2011: "ed3bc3c7_5887f830", 2012: "6cba4715_88249c89", 2013: "afa493b2_3ba2bda0",
-    2014: "0075287f_411cd2bb", 2015: "ec613cd1_fe7b492e", 2016: "5646c32d_dd67fd2c",
-    2017: "0d7d31e6_fa5dd35a", 2018: "ab7533b1_2c2115e7", 2019: "3a8a81fc_bff0351f",
-    2020: "abfd6a9d_fb8efb78", 2021: "8f047026_e0f0e17e", 2022: "903aed88_72ab26e6",
-    2023: "20b92e3a_257656ba", 2024: "a74ad779_a13c151c"}
-CLUSTER_SETTLEMENT = "idx.govmap_226464_7d1a803e_369dbdec"
-CLUSTER_AUTHORITY = "idx.govmap_239694_40218474_6d5c0d18"
+    2011: ("2cdfa48d-68a0-4d7f-8148-4f14022fa16d",
+           "57d63b567e0c187ee089167524c8e83cb870dd9ffd70a8fb65dbc2f3e114074c"),
+    2012: ("f9f24017-cac5-419d-a385-e20586a06a48",
+           "15b43a43ca854dce8e21dcbc611cd6d4029c74db9f8264b09b6bb8f07c48ae7d"),
+    2013: ("3e2a25d4-aafb-4467-8f5a-94bb10001f88",
+           "ed8501a4a590e69564e91b7bd6acafeac19f1114a6a080f025f9827bdd36fa53"),
+    2014: ("79e2933f-c89c-494b-a236-da467726ced5",
+           "05445e5cff3c09cf5b480d542316185e9275afdaf0751846ee51adc6c5bc3231"),
+    2015: ("884fe2f7-10f0-42e0-839d-7a5b6d4c61ae",
+           "133e841bb86f9e702225fd538bf87314d7437d5ae6f8020ebe24b8fcd936d529"),
+    2016: ("d809df53-819a-4554-adf8-16cd2c22fe23",
+           "5956ae5bd9c9a481558f47d4b6045b3d2d5817b77ff063b97ff6015ea4a9c547"),
+    2017: ("816bbe34-f3e5-46ce-a49a-1609b1f52d3d",
+           "bf4eeaabd31d199319179e3b28fff7e8830661c76ac3d76cd0813919d99e55b1"),
+    2018: ("272618ae-fc70-4923-a5a3-9b2d3c8f2bd6",
+           "1a691a7261061d05415cdc8414c13179dc90aab59274077ce4ba174cb792b753"),
+    2019: ("585ceeef-c824-4200-8bcf-6f9674003e65",
+           "c4bffd5917fd388c2d33539411cfb14d539ac9016dc8a536a07c4c37fce967f5"),
+    2020: ("0523dcd9-f792-413a-b5dd-f47248b4ef4b",
+           "ef0bb63fc504dd58d6bd088d4b79d93a8211997278d9a3fe3e3a8cf998b94b62"),
+    2021: ("3be7df3c-5185-482a-bbff-0f3ef7006cc9",
+           "238cee19c582e2e46ad725e44d479ac54fca55bba93bddd4a34f71ef11a7c165"),
+    2022: ("89e19375-2069-4a34-8d27-1233130bd03a",
+           "a6679b6bdd82f8c73eb4a500ddf09ed0a99b2a18cb3a15d9dfa1ae1cdab23174"),
+    2023: ("f507fc90-7794-4269-80b8-1fe95b664ec9",
+           "70c3567e1c61afb1fcee84861c2c302a726da61a34c0384e7c2ea604de953d91"),
+    2024: ("ceb52574-ed13-4786-aae0-77d89a7360b4",
+           "807f75ae2b17f0fb9808a003a5347e05a707329bd2e3b5c1c14c7c6784c0337d"),
+}
+# GovMap's (Atlas of Israel) layers of the CBS socio-economic index of 2021.
+CLUSTER_SETTLEMENT = ("cc5ab561-531a-4063-a24e-d854d0abe1ef",
+                      "96ea4254b332d1fb6d68a4aaded44da652767212cebf584c7f779703a33702ce")
+CLUSTER_AUTHORITY = ("a2264240-f43f-4eef-8858-e61ba0dff25a",
+                     "ee78c8a1ee10697ffa8b4e5e0af6c454f722bdbec2960cd647da436dd6fa00a1")
 
 
 def _get(url: str, data: bytes | None = None, headers: dict | None = None) -> bytes:
@@ -176,75 +212,90 @@ def build(raw: str, out: str, months: str | None) -> dict:
     return report
 
 
-def places_sql() -> dict[str, str]:
-    """The three questions behind places.json. The site's SQL console asks for a signed-in
-    account, so a person (or their connector) runs them and saves each answer as JSON."""
-    code = {2022: "SEMEL_YESHUV"}            # that year's file spells the column differently
-    unit = {2011: "1000 * "}                 # and this one is in thousands of residents
-    point = ("json_build_array(round(ST_X(p)::numeric, 5), round(ST_Y(p)::numeric, 5))",
-             "ST_Transform(ST_PointOnSurface(ST_MakeValid(geom)), 4326) AS p")
-    years = " UNION ALL ".join(
-        f"""SELECT {y} AS y, btrim("{code.get(y, 'SEMEL_YISHUV')}") AS c,
-                   round({unit.get(y, '')}sum(nullif(btrim("Pop_Total"), '')::numeric)) AS n
-            FROM public.append_cbs_pub_file_{t} WHERE last_seen IS NULL GROUP BY 2"""
-        for y, t in POPULATION.items())
-    return {
-        "pop": f"SELECT y, json_object_agg(c, n)::text AS j FROM ({years}) t WHERE n > 0 GROUP BY y",
-        "clusters": "SELECT json_object_agg(btrim(setl_code), cluster_2021)::text AS j "
-                    f"FROM {CLUSTER_SETTLEMENT}",
-        "councils": "SELECT json_object_agg(btrim(hebrew), cluster_2021)::text AS j "
-                    f"FROM {CLUSTER_AUTHORITY} WHERE municipal_type LIKE '%אזורית%'",
-        "points": f"SELECT json_object_agg(c, {point[0]})::text AS j FROM (SELECT DISTINCT ON "
-                  f"(btrim(setl_code)) btrim(setl_code) AS c, {point[1]} FROM {CLUSTER_SETTLEMENT} "
-                  "ORDER BY btrim(setl_code), ST_Area(geom) DESC) t",
-        "council_points": f"SELECT json_object_agg(btrim(hebrew), {point[0]})::text AS j FROM "
-                          f"(SELECT hebrew, {point[1]} FROM {CLUSTER_AUTHORITY} "
-                          "WHERE municipal_type LIKE '%אזורית%') t"}
+def _published(raw: str, name: str, version: str, sha: str, kind: str) -> str:
+    """One source file of places.json, from --raw or, once, from OVER's public copy."""
+    path = os.path.join(raw, name)
+    if not os.path.exists(path):
+        body = _get(OVER_FILE.format(version=version, kind=kind))
+        if kind == "_zip_parts":         # OVER's bundle: the published file and a list of it
+            with zipfile.ZipFile(io.BytesIO(body)) as z:
+                body = z.read(next(n for n in z.namelist() if n.endswith(name)))
+        with open(path, "wb") as fh:
+            fh.write(body)
+        time.sleep(1)
+    with open(path, "rb") as fh:
+        if hashlib.sha256(fh.read()).hexdigest() != sha:
+            raise SystemExit(f"{name}: not the file this was written for")
+    return path
 
 
-def places(answers: str, out: str) -> dict:
+def residents(path: str) -> dict[str, int]:
+    """Settlement code -> residents, summed over the areas of one CBS file."""
+    import pyogrio
+    fields = pyogrio.read_info(path)["fields"]
+    code = "SEMEL_YISHUV" if "SEMEL_YISHUV" in fields else "SEMEL_YESHUV"   # 2022 spells it so
+    meta, _, _, data = pyogrio.raw.read(path, columns=[code, "Pop_Total"], read_geometry=False)
+    cols = dict(zip(meta["fields"], data))
+    out: dict[str, float] = {}
+    for c, n in zip(cols[code], cols["Pop_Total"]):
+        if n is not None and n == n and str(n).strip():
+            key = str(int(float(c)))
+            out[key] = out.get(key, 0) + float(n)
+    return out
+
+
+def places(raw: str, out: str) -> dict:
     """data/crime/places.json: population by year, cluster and a point inside, for every
     settlement and (without population, which is its settlements') every regional council
-    by authority code. `answers` holds the saved answers: <question>*.json, several files
-    when an answer was too long for one."""
-    def read(name: str) -> list[dict]:
-        rows: list[dict] = []
-        for f in sorted(os.listdir(answers)):
-            if re.fullmatch(name + r"(_\d+)?\.json", f):
-                with open(os.path.join(answers, f), encoding="utf-8") as fh:
-                    rows += json.load(fh)["rows"]
-        if not rows:
-            raise SystemExit(f"no {name}*.json in {answers}")
-        return rows
+    by authority code."""
+    from shapely.geometry import shape
+    from shapely.validation import make_valid
 
-    pop, clus, auth = read("pop"), read("clusters"), read("councils")
-    points, auth_points = read("points"), read("council_points")
-    if {int(r["y"]) for r in pop} != set(POPULATION):
-        raise SystemExit("population: a year is missing")
+    os.makedirs(raw, exist_ok=True)
     res: dict[str, dict] = {}
-    for r in pop:
-        for code, n in json.loads(r["j"]).items():
-            res.setdefault(str(int(float(code))), {"pop": {}})["pop"][str(r["y"])] = int(n)
-    for code, c in json.loads(clus[0]["j"]).items():
-        if c:
-            res.setdefault(str(int(float(code))), {"pop": {}})["cluster"] = int(float(c))
-    for code, xy in json.loads(points[0]["j"]).items():
-        if str(int(float(code))) in res:
-            res[str(int(float(code)))]["xy"] = [float(v) for v in xy]
-    for v in res.values():
-        v["pop"] = dict(sorted(v["pop"].items()))
+    for year, (version, sha) in POPULATION.items():
+        name = os.path.basename(CBS_FILE.format(year=year))
+        got = residents(_published(raw, name, version, sha, "_zip_parts"))
+        unit = 1000 if year == 2011 else 1           # that file is in thousands of residents
+        for code, n in got.items():
+            if (n := round(unit * n)) > 0:
+                res.setdefault(code, {"pop": {}})["pop"][str(year)] = n
+
+    def features(name: str, src: tuple[str, str]) -> list[tuple[dict, object]]:
+        with gzip.open(_published(raw, name, *src, "_geojson"), "rt", encoding="utf-8") as fh:
+            return [(f["properties"], make_valid(shape(f["geometry"])))
+                    for f in json.load(fh)["features"] if f["geometry"]]
+
+    def inside(geom) -> list[float]:
+        p = geom.representative_point()
+        return [round(p.x, 5), round(p.y, 5)]
+
+    def cluster(v) -> int | None:
+        return int(float(v)) if v not in (None, "") else None
+
+    size: dict[str, float] = {}
+    for props, geom in features("cluster_settlement_2021.geojson.gz", CLUSTER_SETTLEMENT):
+        code = str(int(float(props["setl_code"])))
+        c = cluster(props["cluster_2021"])
+        if c or code in res:
+            place = res.setdefault(code, {"pop": {}})
+            if c:
+                place["cluster"] = c
+            if geom.area > size.get(code, -1):       # a settlement in two shapes: the larger
+                size[code], place["xy"] = geom.area, inside(geom)
     site, regional, unmatched = resolver(), {}, []
-    where = json.loads(auth_points[0]["j"])
-    for name, c in json.loads(auth[0]["j"]).items():
-        code = site(name)[1]
+    for props, geom in features("cluster_authority_2021.geojson.gz", CLUSTER_AUTHORITY):
+        if "אזורית" not in (props["municipal_type"] or ""):
+            continue
+        code = site(props["hebrew"].strip())[1]
         if code is None:
-            unmatched.append(name)
+            unmatched.append(props["hebrew"])
         else:
-            regional[str(code)] = {"cluster": int(float(c)) if c else None,
-                                   "xy": [float(v) for v in where[name]]}
+            regional[str(code)] = {"cluster": cluster(props["cluster_2021"]), "xy": inside(geom)}
     if unmatched:
         print("regional councils without a code:", unmatched)
-    data = {"settlements": dict(sorted(res.items(), key=lambda kv: int(kv[0]))), "councils": regional}
+    data = {"settlements": dict(sorted(res.items(), key=lambda kv: int(kv[0]))),
+            "councils": dict(sorted(regional.items()))}
     with open(os.path.join(out, "places.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
     print(len(res), "settlements,", len(regional), "councils")
@@ -272,23 +323,17 @@ def layers(out: str) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("step", choices=("build", "places", "places-sql", "layers"))
-    p.add_argument("--answers", help="places: folder with the saved SQL answers")
+    p.add_argument("step", choices=("build", "places", "layers"))
     p.add_argument("--raw")
     p.add_argument("--out", default=os.path.join("data", "crime"))
     p.add_argument("--months")
     a = p.parse_args()
-    if a.step == "places-sql":
-        for name, sql in places_sql().items():
-            print(f"-- {name}\n{sql}\n")
-    elif a.step == "layers":
+    if a.step == "layers":
         layers(a.out)
-    elif a.step == "places":
-        if not a.answers:
-            p.error("places needs --answers")
-        places(a.answers, a.out)
     elif not a.raw:
-        p.error("build needs --raw")
+        p.error(f"{a.step} needs --raw")
+    elif a.step == "places":
+        places(a.raw, a.out)
     else:
         rep = build(a.raw, a.out, a.months)
         print("national", rep["national"])
