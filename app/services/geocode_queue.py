@@ -763,6 +763,11 @@ async def merge_into_addresses() -> dict:
             rejected = int(str(tag).rsplit(" ", 1)[-1]) if tag else 0
             # A hit merged in this tick passed the address check on the way in,
             # so it is born checked and the re-judging pass never reads it.
+            # Only the hits not yet merged: without ``NOT g.merged`` this
+            # rewrote every merged hit on every 15-minute tick (8.9 M updates
+            # on a 212 k-row ledger by 2026-12-21, and a join over all of
+            # over_re_addresses each time) to set the values they already had.
+            # _geo_judged holds unmerged hits only, so nothing else changes.
             await conn.execute(
                 f"""UPDATE public.{_qi(GEOCODE_TABLE)} g
                        SET merged = true,
@@ -771,7 +776,8 @@ async def merge_into_addresses() -> dict:
                               WHERE j.address_key = g.address_key AND j.agrees)
                     FROM public.{_qi(ADDRESSES_TABLE)} a
                     WHERE a.address_key = g.address_key
-                      AND g.status = 'hit' AND a.point IS NOT NULL""")
+                      AND g.status = 'hit' AND NOT g.merged
+                      AND a.point IS NOT NULL""")
     from app.services import nadlan_query
     nadlan_query.invalidate_stats_cache()
     if rejected or wrong_address:

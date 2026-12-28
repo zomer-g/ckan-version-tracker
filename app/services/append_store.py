@@ -3061,12 +3061,64 @@ def search_terms(q: str | None) -> list[str]:
     return out[:_MAX_SEARCH_TERMS] or [raw]
 
 
+# The text columns of a table that lead a btree index, e.g. ``gush`` of the
+# deals register's (gush, chelka). A filter on one of them with a plain number
+# is answered by equality (see _build_where), which the index serves; the
+# substring ILIKE it replaces reads the whole table, twice per page (the count
+# and the page). Measured 2026-12-21: /api/append/<deals>/rows?gush=…&chelka=…
+# was a full read of the 3.2 M-row register per filtered page view.
+_KEY_COLS_TTL_S = 600.0
+_key_cols_cache: dict[str, tuple[float, frozenset[str]]] = {}
+
+
+async def _key_columns(table: str) -> frozenset[str]:
+    import time as _time
+    hit = _key_cols_cache.get(table)
+    if hit and _time.monotonic() - hit[0] < _KEY_COLS_TTL_S:
+        return hit[1]
+    try:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT DISTINCT a.attname
+                     FROM pg_index i
+                     JOIN pg_class c ON c.oid = i.indrelid
+                     JOIN pg_namespace n ON n.oid = c.relnamespace
+                     JOIN pg_class ic ON ic.oid = i.indexrelid
+                     JOIN pg_am am ON am.oid = ic.relam
+                     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[0]
+                    WHERE n.nspname = 'public' AND c.relname = $1
+                      AND am.amname = 'btree' AND i.indpred IS NULL
+                      AND a.atttypid IN ('text'::regtype, 'varchar'::regtype)""",
+                table)
+        found = frozenset(r["attname"] for r in rows)
+    except Exception:  # noqa: BLE001 — no index knowledge just means ILIKE as before
+        found = frozenset()
+    _key_cols_cache[table] = (_time.monotonic(), found)
+    return found
+
+
+_DIGITS = re.compile(r"\d+")
+
+
+def _number_variants(val: str) -> list[str]:
+    """The spellings a register uses for one number: as typed, without leading
+    zeros, and zero-padded to three (תת-חלקה is published as '007')."""
+    bare = val.lstrip("0") or "0"
+    return list(dict.fromkeys([val, bare, bare.zfill(3)]))
+
+
 def _build_where(
     cols: list[str], q: str | None, filters: dict[str, str], start_param: int,
+    key_cols: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[str, list]:
     """Build a WHERE clause: optional free-text ``q`` (every term ILIKE'd across
     every column, terms ANDed) AND per-column ILIKE ``filters``. Only known
-    columns are honored. Returns (clause_without_WHERE_or_empty, params)."""
+    columns are honored. Returns (clause_without_WHERE_or_empty, params).
+
+    A filter that is a plain number on a column in ``key_cols`` (see
+    _key_columns) is an equality instead: גוש 6186 means that block, not every
+    block whose number contains 6186, and only the equality can use the index."""
     conds: list[str] = []
     params: list = []
     p = start_param
@@ -3080,8 +3132,13 @@ def _build_where(
     for col, val in filters.items():
         if col not in colset or val is None or val == "":
             continue
-        conds.append(f"{_qi(col)}::text ILIKE ${p}")
-        params.append(f"%{val}%")
+        v = str(val).strip()
+        if col in key_cols and _DIGITS.fullmatch(v):
+            conds.append(f"{_qi(col)} = ANY(${p}::text[])")
+            params.append(_number_variants(v))
+        else:
+            conds.append(f"{_qi(col)}::text ILIKE ${p}")
+            params.append(f"%{val}%")
         p += 1
     return (" WHERE " + " AND ".join(conds)) if conds else "", params
 
@@ -3119,7 +3176,8 @@ async def query(
     direction = "ASC" if str(order).lower() == "asc" else "DESC"
 
     vcond, params = validity_where(as_of=as_of, current=current, has_last_seen=has_seen)
-    where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1)
+    where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1,
+                                  key_cols=await _key_columns(table) if filters else frozenset())
     params = params + wparams
     select_cols = _select_list(cols, geo)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
@@ -3334,7 +3392,8 @@ async def iter_csv(
     sort_col = sort if (sort in cols) else ("first_seen" if "first_seen" in cols else cols[0])
     direction = "ASC" if str(order).lower() == "asc" else "DESC"
     vcond, params = validity_where(as_of=as_of, current=current, has_last_seen=has_seen)
-    where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1)
+    where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1,
+                                  key_cols=await _key_columns(table) if filters else frozenset())
     params = params + wparams
     select_cols = _select_list(cols, geo)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
