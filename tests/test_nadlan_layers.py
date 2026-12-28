@@ -166,7 +166,8 @@ async def test_crime_compares_three_scopes_per_1000(monkeypatch):
 
     assert out["year"] == "2025" and out["years"] == ["2025", "2024"]
     assert "69a37f7d" in out["table"]
-    scan = next(a for s, a in calls if "FILTER" in s)
+    sql, scan = next(c for c in calls if "FILTER" in c[0])
+    assert "WHERE last_seen IS NULL" in sql  # superseded rows are not cases
     assert scan == ("79000213", "7900")
     s = out["scopes"]
     assert s["area"]["total"] == 40 and s["area"]["per_1000"] == 20.0

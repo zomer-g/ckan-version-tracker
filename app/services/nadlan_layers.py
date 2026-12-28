@@ -766,7 +766,10 @@ async def crime_cube(parcel: dict, year: str | None = None) -> dict:
 
     The three scopes come from ONE scan of the year's table (~400k rows), with
     ``count(*) FILTER`` per scope, so the comparison is between counts taken the
-    same way from the same rows."""
+    same way from the same rows.
+
+    Only rows in force: the police republish past years, and a row that left the
+    file stays in the table with ``last_seen`` set."""
     tables = await crime_tables()
     if not tables:
         return {"available": False}
@@ -789,6 +792,7 @@ async def crime_cube(parcel: dict, year: str | None = None) -> dict:
                max(nullif(btrim("StatisticArea"), ''))
                  FILTER (WHERE btrim("StatisticAreaKod") = $1)       AS area_name
         FROM public.{_qi(table)}
+        WHERE last_seen IS NULL
         GROUP BY 1
     """, str(area_code or ""), str(sc or ""))
 
