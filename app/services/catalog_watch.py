@@ -28,6 +28,7 @@ from app.database import async_session
 from app.models.organization import Organization
 from app.models.tracked_dataset import TrackedDataset
 from app.services.ckan_client import ckan_client
+from app.services.run_problems import is_failed_run
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +265,7 @@ async def _watch_ckan_org(org: str, only: frozenset[str] | None = None) -> dict:
         for r in rows:
             if (r.status == "active" and r.id not in extended_ids
                     and "403 Forbidden" in (r.last_error or "")
+                    and not is_failed_run(r.last_error)   # a worker's, not ours
                     and not blocked_resources.pending(blocked_resources.stored(r))):
                 r.last_modified = None  # else the unchanged-metadata shortcut skips it
                 refused.append(str(r.id))

@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import background_session
-from app.services import heap
+from app.services import heap, run_problems
 from app.models.scrape_task import INTERRUPTED_MESSAGE, PHASE_INTERRUPTED, ScrapeTask
 from app.models.tracked_dataset import TrackedDataset
 from app.worker.poll_job import poll_dataset, resume_interrupted_appends
@@ -59,6 +59,9 @@ async def reset_stalled_tasks(db, now: datetime) -> int:
         task.status = "failed"
         task.phase = PHASE_STALLED
         task.completed_at = now
+        ds = await db.get(TrackedDataset, task.tracked_dataset_id)
+        if ds is not None:
+            run_problems.record(ds, task.error)
         logger.warning(
             "Scheduler reset stalled task %s (worker %s): no progress for %.1fh at %r",
             task.id, task.worker_id or task.worker_ip, stall_h, last_phase,

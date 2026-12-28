@@ -260,6 +260,7 @@ export default function AdminPage() {
   const [dsSource, setDsSource] = useState("");     // upstream site key
   const [dsSourceGone, setDsSourceGone] = useState("");
   const [dsImportWarn, setDsImportWarn] = useState("");
+  const [dsProblem, setDsProblem] = useState("");
   const [dsOffset, setDsOffset] = useState(0);
   const [dsLimit, setDsLimit] = useState(25);
   // What the filter dropdowns may offer, straight from the catalog. Without
@@ -355,7 +356,7 @@ export default function AdminPage() {
     loadDatasetFacets();
     if (!sizes && !sizesLoading) loadSizes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, dsQ, dsStorage, dsMode, dsSource, dsSourceGone, dsImportWarn, dsOffset, dsLimit]);
+  }, [tab, dsQ, dsStorage, dsMode, dsSource, dsSourceGone, dsImportWarn, dsProblem, dsOffset, dsLimit]);
 
   // Type-to-search: the box used to require pressing "חפש" (or Enter) and gave
   // no sign it was waiting for that, so a typed query looked like a filter that
@@ -659,6 +660,7 @@ export default function AdminPage() {
     source: dsSource || undefined,
     source_gone: dsSourceGone || undefined,
     import_warning: dsImportWarn || undefined,
+    problem: dsProblem || undefined,
   });
 
   const loadDatasets = async () => {
@@ -704,12 +706,12 @@ export default function AdminPage() {
     }
   };
 
-  const dsFiltersActive = !!(dsQ || dsStorage || dsMode || dsSource || dsSourceGone || dsImportWarn);
+  const dsFiltersActive = !!(dsQ || dsStorage || dsMode || dsSource || dsSourceGone || dsImportWarn || dsProblem);
 
   const clearDsFilters = () => {
     setDsQInput(""); setDsQ("");
     setDsStorage(""); setDsMode(""); setDsSource("");
-    setDsSourceGone(""); setDsImportWarn("");
+    setDsSourceGone(""); setDsImportWarn(""); setDsProblem("");
     setDsOffset(0);
   };
 
@@ -807,6 +809,20 @@ export default function AdminPage() {
       setTimeout(() => setPollToast(null), 4000);
     }
     setProcessing((prev) => { const n = new Set(prev); n.delete(id); return n; });
+  };
+
+  const handleAllowEmpty = async (id: string, title: string) => {
+    if (!confirm(
+      `לסמן שהמקור של "${title}" באמת ריק?\n\n` +
+      "מעכשיו ריצה שחוזרת ריקה, בלי שגיאה, תיחשב תקינה ולא תדווח כתקלה. " +
+      "אם יש כבר גרסה עם נתונים, הריצה הבאה תרשום גרסה אחת ריקה.",
+    )) return;
+    try {
+      await datasetsApi.update(id, { scraper_config_merge: { allow_empty: true } });
+      await handlePoll(id);
+    } catch (e: any) {
+      alert(`שגיאה: ${e?.message || e}`);
+    }
   };
 
   const handleDelete = async (id: string, title: string) => {
@@ -2152,6 +2168,19 @@ export default function AdminPage() {
           </option>
           <option value="exclude">רק ללא חשש</option>
         </select>
+        <select
+          value={dsProblem}
+          onChange={(e) => { setDsOffset(0); setDsProblem(e.target.value); }}
+          aria-label="סינון לפי תקלה באיסוף"
+          title="מאגרים שהאיסוף האחרון שלהם נכשל או חזר ריק. הסימון יורד מעצמו אחרי ריצה תקינה"
+          style={{ ...admFilterSelect }}
+        >
+          <option value="">תקלות איסוף: הכל</option>
+          <option value="only">
+            ⚠ רק מאגרים עם תקלה{dsFacets?.problem != null ? ` (${dsFacets.problem.toLocaleString()})` : ""}
+          </option>
+          <option value="exclude">רק ללא תקלה</option>
+        </select>
         {dsFiltersActive && (
           <button
             type="button"
@@ -2356,8 +2385,22 @@ export default function AdminPage() {
                           cursor: "help",
                         }}
                       >
-                        ⚠ {ds.last_error}
+                        ⚠ {ds.last_error_at && `${new Date(ds.last_error_at).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })} · `}
+                        {ds.last_error}
                       </div>
+                    )}
+                    {/* Only where the source was read without any error and simply
+                        held nothing: an engine's own error is not "empty". */}
+                    {ds.last_error?.includes("אף שורה ואף קובץ") && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => handleAllowEmpty(ds.id, ds.title)}
+                        title="המקור באמת ריק: ריצות ריקות ייחשבו תקינות ולא ידווחו כתקלה"
+                        style={{ fontSize: "0.7rem", padding: "0.15rem 0.4rem", marginTop: "0.25rem" }}
+                      >
+                        המקור באמת ריק
+                      </button>
                     )}
                     {/* What this dataset ACTUALLY holds, next to the plan it was
                         configured with. The two selectors below set the plan;

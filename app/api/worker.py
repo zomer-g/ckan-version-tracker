@@ -30,7 +30,7 @@ from app.models.version_index import VersionIndex
 from app.rate_limit import limiter
 from app.services import (append_store, blocked_resources, sampling_runs,
                           source_registry)
-from app.services import dataset_checkpoint
+from app.services import dataset_checkpoint, run_problems
 from app.services.archive_state import ROW_ARCHIVE_KEYS
 from app.services.source_load import known_source_keys, saturated_sources, source_filter
 from app.services.worker_fleet import touch_worker
@@ -1721,11 +1721,71 @@ async def promote_registry_title(db, ds, scrape_metadata: dict) -> bool:
         match = await source_registry.classify_url(db, ds.source_url)
     except Exception:  # noqa: BLE001
         return False
-    if (match is None or match.source_id != (ds.scraper_config or {}).get("kind")
-            or ds.title != match.title):
+    sc = ds.scraper_config or {}
+    # ``promoted_title``: the title an earlier run gave. A source whose name
+    # carries the edition ("…, 12.2025") renames with the next one, and a
+    # hand-edited title still matches neither.
+    if (match is None or match.source_id != sc.get("kind")
+            or ds.title not in (match.title, sc.get("promoted_title"))):
         return False
     ds.title = new_title
+    ds.scraper_config = {**sc, "promoted_title": new_title}
     return True
+
+
+async def _running_task(db, ds):
+    return (await db.execute(
+        select(ScrapeTask).where(
+            ScrapeTask.tracked_dataset_id == ds.id,
+            ScrapeTask.status == "running",
+        )
+    )).scalar_one_or_none()
+
+
+async def _finish_without_version(db, ds, *, task_message: str, message: str) -> None:
+    """The run was fine and there is nothing to store."""
+    ds.last_polled_at = datetime.now(timezone.utc)
+    run_problems.clear(ds)
+    task = await _running_task(db, ds)
+    if task:
+        task.status = "completed"
+        task.completed_at = datetime.now(timezone.utc)
+        task.progress = 100
+        task.phase = "complete"
+        task.message = task_message
+    await db.commit()
+    from app.services.activity_log import log_event
+    await log_event(event="completed", dataset=ds, status="ok", actor="worker",
+                    message=message)
+
+
+async def _refuse_version(db, ds, *, phase: str, reason: str, message: str) -> None:
+    """No version is created: the task fails, and the dataset says why."""
+    logger.warning("%s for %s: %s", phase, ds.id, reason)
+    run_problems.record(ds, reason)
+    task = await _running_task(db, ds)
+    if task:
+        task.status = "failed"
+        task.phase = phase
+        task.error = reason
+        task.completed_at = datetime.now(timezone.utc)
+    await db.commit()
+    from app.services.activity_log import log_event
+    await log_event(event="failed", dataset=ds, status="error", actor="system",
+                    message=message, detail=reason)
+
+
+# Phases of a refusal this server made itself during a push. The worker then
+# reports the same refusal through /fail, wrapped in the HTTP error.
+_SERVER_REFUSALS = ("empty_version", "shrink_guard", "push_failed")
+
+
+def _holds_nothing(version) -> bool:
+    """A stored version with no rows and no attachments."""
+    cs = version.change_summary or {}
+    return not (cs.get("total_rows") or cs.get("rows_total")
+                or cs.get("total_attachments")
+                or any(r.get("rows") for r in cs.get("resources") or []))
 
 
 async def _cold_guard(ds) -> None:
@@ -1861,26 +1921,9 @@ async def push_version(
         if body.scraper_config_patch:
             await dataset_checkpoint.apply_patch(db, ds, body.scraper_config_patch)
             _reschedule_if_hour_changed(ds, body.scraper_config_patch)
-        ds.last_polled_at = datetime.now(timezone.utc)
-        task_result = await db.execute(
-            select(ScrapeTask).where(
-                ScrapeTask.tracked_dataset_id == ds.id,
-                ScrapeTask.status == "running",
-            )
-        )
-        task = task_result.scalar_one_or_none()
-        if task:
-            task.status = "completed"
-            task.completed_at = datetime.now(timezone.utc)
-            task.progress = 100
-            task.phase = "complete"
-            task.message = "No new items — archive up to date"
-        await db.commit()
-        from app.services.activity_log import log_event
-        await log_event(
-            event="completed", dataset=ds, status="ok", actor="worker",
-            message="גירוד הסתיים — אין פריטים חדשים (הארכיון מעודכן)",
-        )
+        await _finish_without_version(
+            db, ds, task_message="No new items — archive up to date",
+            message="גירוד הסתיים — אין פריטים חדשים (הארכיון מעודכן)")
         return {"message": "No new items — task marked done, checkpoint updated"}
 
     # Get next version number
@@ -1897,6 +1940,33 @@ async def push_version(
     if latest and latest.metadata_modified == body.metadata_modified:
         return {"message": "No change detected", "version_number": latest.version_number}
 
+    # ---- Empty guard ----
+    # A push with no row and no file never becomes a version, with or without
+    # an earlier one. The shrink guard below needs a good version to compare
+    # with, so a new dataset, or one whose versions were all empty, had nothing
+    # to stop it: four Jerusalem GIS layers collected two empty versions each.
+    emptied = run_problems.push_is_empty(body)
+    if emptied:
+        if body.partial_run:
+            # "Only what's new" that found nothing: the usual outcome.
+            await _finish_without_version(
+                db, ds, task_message="No new items",
+                message="גירוד חלקי הסתיים — אין פריטים חדשים")
+            return {"message": "Partial run brought nothing — no version"}
+        if not (ds.scraper_config or {}).get(run_problems.ALLOW_EMPTY):
+            await _refuse_version(
+                db, ds, phase="empty_version", reason=run_problems.EMPTY_REASON,
+                message="הגרסה נדחתה — האיסוף חזר ריק")
+            raise HTTPException(status_code=409, detail={
+                "error": "empty_version", "message": run_problems.EMPTY_REASON})
+        if latest is None or _holds_nothing(latest):
+            await _finish_without_version(
+                db, ds, task_message="Source is empty",
+                message="גירוד הסתיים — המקור ריק (אושר ידנית), אין גרסה חדשה")
+            return {"message": "Source is empty — no version"}
+        # The source emptied after a version that held data, and an admin
+        # confirmed it: that IS a change, and it is recorded once.
+
     # ---- Shrink guard (data-integrity, hard-fail policy) ----
     # An upstream blip (gov.il returning a partial/empty result set, a
     # download that mostly failed) must NEVER overwrite a good version with
@@ -1912,6 +1982,7 @@ async def push_version(
     if (
         latest is not None
         and not sc.get("allow_shrink")
+        and not emptied              # confirmed by allow_empty, see above
         # An append_only dataset's archive is cumulative — the push carries
         # what the source lists RIGHT NOW and the merge only ever adds to the
         # stored rows, so a smaller batch is the normal shape, not a collapse.
@@ -1945,28 +2016,10 @@ async def push_version(
                 f"{latest.version_number}. Set scraper_config.allow_shrink "
                 f"to override if the source genuinely shrank."
             )
-            logger.warning("Shrink guard for %s: %s", ds.id, msg)
-            # Mark the running task failed so the worker surfaces it and
-            # retries on the next poll (no version is created).
-            task_result = await db.execute(
-                select(ScrapeTask).where(
-                    ScrapeTask.tracked_dataset_id == ds.id,
-                    ScrapeTask.status == "running",
-                )
-            )
-            task = task_result.scalar_one_or_none()
-            if task:
-                task.status = "failed"
-                task.phase = "shrink_guard"
-                task.error = msg
-                task.completed_at = datetime.now(timezone.utc)
-                await db.commit()
-            from app.services.activity_log import log_event
-            await log_event(
-                event="failed", dataset=ds, status="error", actor="system",
-                message="הגרסה נדחתה (shrink guard — ירידה חדה במספר השורות)",
-                detail=msg,
-            )
+            # The task fails, so the worker surfaces it; no version is created.
+            await _refuse_version(
+                db, ds, phase="shrink_guard", reason=msg,
+                message="הגרסה נדחתה (shrink guard — ירידה חדה במספר השורות)")
             raise HTTPException(status_code=409, detail={
                 "error": "shrink_guard",
                 "message": msg,
@@ -2757,7 +2810,7 @@ async def push_version(
     successes = _landed_resource_count(resource_mappings)
     if expected > 0 and successes == 0:
         msg = "; ".join(push_errors)[:2000] or "all scraper pushes failed (no detail)"
-        ds.last_error = msg
+        run_problems.record(ds, msg)
         ds.last_polled_at = datetime.now(timezone.utc)
         task_result = await db.execute(
             select(ScrapeTask).where(
@@ -4087,6 +4140,12 @@ async def report_failure(
         logger.info("Ignoring failure report for completed task %s: %s", task_id, body.error)
         return {"status": "completed", "ignored": True}
 
+    # This server refused the push and already recorded why, in words; the
+    # worker's report is that refusal again, wrapped in the HTTP error.
+    if (task.status == "failed" and task.phase in _SERVER_REFUSALS
+            and (body.error or "").startswith("push-version failed")):
+        return {"status": "failed", "already_recorded": True}
+
     # A worker on an old build with no engine for this source: not a failure
     # of the dataset. Hand the task back for a worker that has the engine, and
     # keep this build away from the source (app/services/engine_gaps.py).
@@ -4132,6 +4191,14 @@ async def report_failure(
         # the same certain verdict. See GONE_SOURCE_INTERVAL_SECONDS.
         from app.worker.scheduler import reschedule_after_gone_change
         reschedule_after_gone_change(ds_row)
+
+    if ds_row is not None:
+        if _is_source_gone_error(body.error):
+            # Its own mark and date (source_gone_at) say it; not a problem to fix.
+            run_problems.clear(ds_row)
+        else:
+            run_problems.record(ds_row, body.error)
+        await db.commit()
 
     from app.services.activity_log import log_event
     await log_event(
