@@ -3262,7 +3262,10 @@ async def query(
     # there except to rule out its index (DESC reads it backwards, nulls first):
     # the default page sorted all 3.2 M deals, every column, for 50 rows (7 s;
     # 1 ms off the index, measured 2026-12-28).
-    nulls = "" if sort_col == "first_seen" else " NULLS LAST"
+    # Only without a filter: with one, Postgres walked that index through the
+    # whole register looking for matches (one gush: 13 s) instead of fetching
+    # the few matching rows by their own index and sorting them.
+    nulls = "" if sort_col == "first_seen" and not where else " NULLS LAST"
     total = await cached_count(table, f'SELECT count(*) FROM {source}{where}', params)
     async with public_read() as conn:
         rows = await conn.fetch(
