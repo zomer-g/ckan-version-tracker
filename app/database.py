@@ -52,6 +52,7 @@ APP_TABLES = frozenset({
     "source_limits",
     "source_registry",
     "sql_shares",
+    "stored_aggregates",
     "tags",
     "tracked_datasets",
     "user_feedback",

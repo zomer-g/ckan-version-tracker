@@ -34,12 +34,14 @@ extra here, never the filter.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 
 from app.services import append_store
 from app.services import nadlan_index
 from app.services import nadlan_text
+from app.services import stored_aggregates
 from app.services.nadlan_index import DEAL_SORT_KEY, _t
 from app.services.nadlan_query import _console_url, _deal_row, _iso, _lit
 
@@ -783,6 +785,78 @@ async def _data_mark() -> tuple | None:
     return mark
 
 
+# ── the last result outlives the process ─────────────────────────────────────
+# The cache above starts empty with the process, so after every deploy the first
+# visitor to /projects/deals ran the whole-table read while the boot warm-ups
+# were running too. It passed 25s, and _RETRY_AFTER_S then answered 503 for ten
+# minutes without touching a database that by then could answer in 6s
+# (2026-12-28: four deploys, up to 18 minutes of 503 each). The keys below are
+# kept in app.stored_aggregates with the mark they were computed under. A new
+# process answers from there at once; the register is read again only when the
+# mark has moved, by warm_aggregates() after boot or at the hourly expiry.
+#
+# settlements() is not stored: it also depends on the settlement aliases, which
+# change without the register changing.
+#
+# Raise the number when stats() or natures() change what they return: a stored
+# value from the older code is then ignored.
+_STORED_SHAPE = 1
+# warm_aggregates() runs in the background with nobody waiting on it.
+_BACKGROUND_TIMEOUT_MS = 120_000
+
+
+def _stored_key(key: str) -> str:
+    return f"deals:{key}:{_STORED_SHAPE}"
+
+
+async def _restore(key: str, mark: tuple | None) -> tuple[float, object] | None:
+    """Put the stored value in the empty cache. Its mark is kept only when the
+    register has not changed since, so a changed one is still recomputed."""
+    found = await stored_aggregates.load(_stored_key(key))
+    if found is None:
+        return None
+    value, stored_mark = found
+    _cache[key] = (time.monotonic(), value)
+    if mark is not None and stored_mark == json.loads(json.dumps(mark)):
+        _marks[key] = mark
+    return _cache[key]
+
+
+async def warm_aggregates() -> None:
+    """A boot warm-up (app/main.py): bring the stored aggregates up to date.
+
+    With an unchanged register this is a catalog lookup and a primary-key read
+    per key. Otherwise one whole-table read at a time, not cut off at the
+    request's 25s, and whether or not a request failed a moment ago."""
+    if not append_store.is_configured():
+        return
+    for key, produce in (("stats", _stats), ("natures", _natures)):
+        try:
+            mark = await _data_mark()
+            if key not in _cache:
+                await _restore(key, mark)
+            if key in _cache and mark is not None and _marks.get(key) == mark:
+                continue
+            value = await produce(_BACKGROUND_TIMEOUT_MS)
+        except Exception:  # noqa: BLE001 — one key must not stop the other
+            logger.warning("deals %s: warm-up failed", key, exc_info=True)
+            continue
+        await _keep(key, value, mark, stored=True)
+
+
+async def _keep(key: str, value, mark: tuple | None, *, stored: bool) -> None:
+    _failed_at.pop(key, None)
+    _cache[key] = (time.monotonic(), value)
+    # The mark read BEFORE the producer ran: rows that land while it runs
+    # move the counters past it, so the next expiry recomputes.
+    if mark is not None:
+        _marks[key] = mark
+    else:
+        _marks.pop(key, None)
+    if stored:
+        await stored_aggregates.save(_stored_key(key), value, mark)
+
+
 def invalidate_cache() -> None:
     _cache.clear()
     _failed_at.clear()
@@ -792,9 +866,11 @@ def invalidate_cache() -> None:
 
 
 async def _cached(key: str, producer, *, back_off: bool = False,
-                  until_changed: bool = False):
+                  until_changed: bool = False, stored: bool = False):
     """``until_changed``: the producer reads only the register, so an expired
-    value whose register has not changed since is renewed, not recomputed."""
+    value whose register has not changed since is renewed, not recomputed.
+    ``stored``: the last result is kept across restarts, and an empty cache is
+    filled from it (see _restore)."""
     hit = _cache.get(key)
     if hit and time.monotonic() - hit[0] < _TTL_SECONDS:
         return hit[1]
@@ -804,6 +880,10 @@ async def _cached(key: str, producer, *, back_off: bool = False,
         if hit and time.monotonic() - hit[0] < _TTL_SECONDS:
             return hit[1]
         mark = await _data_mark() if until_changed else None
+        if hit is None and stored:
+            restored = await _restore(key, mark)
+            if restored:
+                return restored[1]
         if hit and mark is not None and _marks.get(key) == mark:
             _cache[key] = (time.monotonic(), hit[1])
             _failed_at.pop(key, None)
@@ -816,7 +896,7 @@ async def _cached(key: str, producer, *, back_off: bool = False,
                 raise AggregateUnavailable(key)
         try:
             value = await producer()
-        except Exception:
+        except Exception as e:
             if not back_off:
                 raise
             _failed_at[key] = time.monotonic()
@@ -824,52 +904,49 @@ async def _cached(key: str, producer, *, back_off: bool = False,
                 logger.warning("deals %s: refresh failed, serving the previous value", key,
                                exc_info=True)
                 return hit[1]
+            logger.warning("deals %s: failed with nothing to serve, not retried for %ds: %s",
+                           key, int(_RETRY_AFTER_S), e)
             raise
-        _failed_at.pop(key, None)
-        _cache[key] = (time.monotonic(), value)
-        # The mark read BEFORE the producer ran: rows that land while it runs
-        # move the counters past it, so the next expiry recomputes.
-        if mark is not None:
-            _marks[key] = mark
-        else:
-            _marks.pop(key, None)
+        await _keep(key, value, mark, stored=stored)
         return value
 
 
-async def stats() -> dict:
-    async def produce():
-        src = await _src()
-        # Each distinct count is its own subquery: four count(DISTINCT …) in one
-        # pass are four sorts of 3.84 M rows, which ran past even the 25s
-        # ceiling on 2026-09-27, while a DISTINCT subquery hashes (and min/max
-        # ride the date index) — 1.8s measured for the same numbers.
-        t = _t(src)
-        rows = await _fetch(f"""
-            SELECT (SELECT count(*) FROM {t}) AS deals,
-                   (SELECT min({DEAL_SORT_KEY}) FROM {t}) AS first_deal,
-                   (SELECT max({DEAL_SORT_KEY}) FROM {t}) AS last_deal,
-                   (SELECT count(*) FROM (SELECT DISTINCT settlement FROM {t}
-                     WHERE settlement IS NOT NULL) s) AS settlements,
-                   (SELECT count(*) FROM (SELECT DISTINCT gush, chelka FROM {t}
-                     WHERE gush IS NOT NULL AND chelka IS NOT NULL) p) AS parcels,
-                   (SELECT count(*) FROM (SELECT DISTINCT deal_nature FROM {t}
-                     WHERE deal_nature IS NOT NULL) n) AS natures,
-                   (SELECT max(scraped_at) FROM {t}) AS scraped_at
-        """, timeout_ms=_AGGREGATE_TIMEOUT_MS)
-        s = dict(rows[0]) if rows else {}
-        s["first_deal"] = _iso(s.get("first_deal"))
-        s["last_deal"] = _iso(s.get("last_deal"))
-        # The table is discovered, so the dataset link is only offered when the
-        # table we actually read is the one that id names — an append table
-        # carries the dataset id's first segment in its name. A link to the
-        # wrong version history is worse than none.
-        if DATASET_ID.split("-")[0] in src[1]:
-            s["dataset_id"] = DATASET_ID
-            s["source_url"] = SOURCE_URL
-        s["table"] = f"{src[0]}.{src[1]}"
-        return s
+async def _stats(timeout_ms: int = _AGGREGATE_TIMEOUT_MS) -> dict:
+    src = await _src()
+    # Each distinct count is its own subquery: four count(DISTINCT …) in one
+    # pass are four sorts of 3.84 M rows, which ran past even the 25s
+    # ceiling on 2026-09-27, while a DISTINCT subquery hashes (and min/max
+    # ride the date index) — 1.8s measured for the same numbers.
+    t = _t(src)
+    rows = await _fetch(f"""
+        SELECT (SELECT count(*) FROM {t}) AS deals,
+               (SELECT min({DEAL_SORT_KEY}) FROM {t}) AS first_deal,
+               (SELECT max({DEAL_SORT_KEY}) FROM {t}) AS last_deal,
+               (SELECT count(*) FROM (SELECT DISTINCT settlement FROM {t}
+                 WHERE settlement IS NOT NULL) s) AS settlements,
+               (SELECT count(*) FROM (SELECT DISTINCT gush, chelka FROM {t}
+                 WHERE gush IS NOT NULL AND chelka IS NOT NULL) p) AS parcels,
+               (SELECT count(*) FROM (SELECT DISTINCT deal_nature FROM {t}
+                 WHERE deal_nature IS NOT NULL) n) AS natures,
+               (SELECT max(scraped_at) FROM {t}) AS scraped_at
+    """, timeout_ms=timeout_ms)
+    s = dict(rows[0]) if rows else {}
+    s["first_deal"] = _iso(s.get("first_deal"))
+    s["last_deal"] = _iso(s.get("last_deal"))
+    # The table is discovered, so the dataset link is only offered when the
+    # table we actually read is the one that id names — an append table
+    # carries the dataset id's first segment in its name. A link to the
+    # wrong version history is worse than none.
+    if DATASET_ID.split("-")[0] in src[1]:
+        s["dataset_id"] = DATASET_ID
+        s["source_url"] = SOURCE_URL
+    s["table"] = f"{src[0]}.{src[1]}"
+    return s
 
-    return await _cached("stats", produce, back_off=True, until_changed=True)
+
+async def stats() -> dict:
+    return await _cached("stats", _stats, back_off=True, until_changed=True,
+                         stored=True)
 
 
 # A field the register left empty: blank, or a zero it prints for "none".
@@ -912,29 +989,31 @@ async def settlements() -> list[dict]:
     return await _cached("settlements", produce, back_off=True, until_changed=True)
 
 
+async def _natures(timeout_ms: int = _AGGREGATE_TIMEOUT_MS) -> list[dict]:
+    src = await _src()
+    rows = await _fetch(f"""
+        SELECT nullif(btrim(deal_nature), '') AS nature, count(*) AS deals,
+               percentile_disc(0.5) WITHIN GROUP (ORDER BY nullif(deal_amount, '')::bigint)
+                 AS median_amount,
+               round(100.0 * count(*) FILTER (WHERE {_MISSING.format(c='asset_area')})
+                     / count(*)) AS pct_no_area,
+               round(100.0 * count(*) FILTER (WHERE {_MISSING.format(c='room_num')})
+                     / count(*)) AS pct_no_rooms
+        FROM {_t(src)}
+        GROUP BY 1 ORDER BY deals DESC LIMIT 60
+    """, timeout_ms=timeout_ms)
+    return [dict(r) | {"pct_no_area": _int(r.get("pct_no_area")),
+                       "pct_no_rooms": _int(r.get("pct_no_rooms"))} for r in rows]
+
+
 async def natures() -> list[dict]:
     """Every deal type with its count, median, and how complete its rows are.
 
     ``pct_no_area`` / ``pct_no_rooms`` are measured, not asserted: they are what
     lets the site say that "מגורים" is mostly not flats (99% of its rows carry
     no room count) instead of leaving a user to find out from the medians."""
-    async def produce():
-        src = await _src()
-        rows = await _fetch(f"""
-            SELECT nullif(btrim(deal_nature), '') AS nature, count(*) AS deals,
-                   percentile_disc(0.5) WITHIN GROUP (ORDER BY nullif(deal_amount, '')::bigint)
-                     AS median_amount,
-                   round(100.0 * count(*) FILTER (WHERE {_MISSING.format(c='asset_area')})
-                         / count(*)) AS pct_no_area,
-                   round(100.0 * count(*) FILTER (WHERE {_MISSING.format(c='room_num')})
-                         / count(*)) AS pct_no_rooms
-            FROM {_t(src)}
-            GROUP BY 1 ORDER BY deals DESC LIMIT 60
-        """, timeout_ms=_AGGREGATE_TIMEOUT_MS)
-        return [dict(r) | {"pct_no_area": _int(r.get("pct_no_area")),
-                           "pct_no_rooms": _int(r.get("pct_no_rooms"))} for r in rows]
-
-    return await _cached("natures", produce, back_off=True, until_changed=True)
+    return await _cached("natures", _natures, back_off=True, until_changed=True,
+                         stored=True)
 
 
 _READY_TTL_S = 60.0

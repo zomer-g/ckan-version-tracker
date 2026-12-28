@@ -527,6 +527,7 @@ async def lifespan(app: FastAPI):
     from app.services import boot_warmup
     from app.services import crime_index as _crime_index
     from app.services import current_views
+    from app.services import deals_query as _deals_query
     from app.services import history_query as _hq_cold
     from app.services import nadlan_registers as _nr
     from app.services import union_views
@@ -542,6 +543,9 @@ async def lifespan(app: FastAPI):
         ("union views", union_views.ensure_views_safely),
         # current.<table>: every append table's rows in force now.
         ("current views", current_views.ensure_views_safely),
+        # The deals register's counters and deal types. Reads the register only
+        # when it changed since the stored result (deals_query.warm_aggregates).
+        ("deals aggregates", _deals_query.warm_aggregates),
         # The crime index behind the parcel card's area section, so the first
         # /api/nadlan/card does not build it (~20-40 s).
         ("crime index", _crime_index.warm),

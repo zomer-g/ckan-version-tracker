@@ -101,5 +101,6 @@ def test_the_counters_are_read_at_most_once_a_minute(counters):
 def test_the_register_aggregates_are_cached_until_changed():
     import inspect
     src = inspect.getsource(deals_query)
-    for key in ('"stats"', '"settlements"', '"natures"'):
-        assert f"_cached({key}, produce, back_off=True, until_changed=True)" in src
+    assert '_cached("settlements", produce, back_off=True, until_changed=True)' in src
+    for key in ("stats", "natures"):
+        assert f'_cached("{key}", _{key}, back_off=True, until_changed=True,' in src

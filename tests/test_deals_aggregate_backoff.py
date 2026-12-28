@@ -71,8 +71,9 @@ def test_without_back_off_a_failure_is_retried_as_before():
 def test_the_pick_lists_and_stats_back_off():
     import inspect
     src = inspect.getsource(deals_query)
-    for key in ("stats", "settlements", "natures"):
-        assert f'_cached("{key}", produce, back_off=True, until_changed=True)' in src
+    assert '_cached("settlements", produce, back_off=True, until_changed=True)' in src
+    for key in ("stats", "natures"):
+        assert f'_cached("{key}", _{key}, back_off=True, until_changed=True,' in src
 
 
 def test_notes_stay_quiet_while_backing_off(monkeypatch, caplog):
