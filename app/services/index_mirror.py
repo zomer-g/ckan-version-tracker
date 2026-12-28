@@ -485,6 +485,10 @@ def dataset_is_index_mirror_eligible(ds) -> bool:
         return False
     if _is_truthy_flag(getattr(ds, "archive_neon", None)):
         return False
+    # Rows kept only as Parquet on R2 (storage_client.is_parquet_only): no SQL
+    # copy of any kind, this mirror included.
+    if _is_truthy_flag(getattr(ds, "parquet_only", None)):
+        return False
     return True
 
 
@@ -1367,9 +1371,10 @@ async def pending(db, *, limit: int | None = None,
     # JSONB — the filter below needs it, the memory budget does not need the rest.
     kind_col = TrackedDataset.scraper_config["kind"].astext.label("kind")
     archive_neon_col = TrackedDataset.scraper_config["archive_neon"].astext.label("archive_neon")
+    parquet_only_col = TrackedDataset.scraper_config["parquet_only"].astext.label("parquet_only")
     q = select(TrackedDataset.id, TrackedDataset.title, TrackedDataset.ckan_name,
                TrackedDataset.source_type, TrackedDataset.status,
-               kind_col, archive_neon_col).where(
+               kind_col, archive_neon_col, parquet_only_col).where(
         TrackedDataset.source_type.in_(ELIGIBLE_SOURCE_TYPES),
         TrackedDataset.status.in_(["active", "pending"]),
         sa_or(kind_col.is_(None),
@@ -1759,9 +1764,10 @@ async def purge_ineligible(db, *, apply: bool = False) -> dict:
 
     kind_col = TrackedDataset.scraper_config["kind"].astext.label("kind")
     archive_neon_col = TrackedDataset.scraper_config["archive_neon"].astext.label("archive_neon")
+    parquet_only_col = TrackedDataset.scraper_config["parquet_only"].astext.label("parquet_only")
     rows = (await db.execute(
         select(TrackedDataset.id, TrackedDataset.title, TrackedDataset.source_type,
-               TrackedDataset.status, kind_col, archive_neon_col)
+               TrackedDataset.status, kind_col, archive_neon_col, parquet_only_col)
     )).all()
     eligible = {str(r.id) for r in rows if dataset_is_index_mirror_eligible(r)}
 

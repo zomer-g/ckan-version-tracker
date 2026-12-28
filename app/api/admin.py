@@ -1946,9 +1946,11 @@ def _storage_target_expr():
     # yields the integer 1, which never compares equal to a string there — cast
     # first and accept both spellings so the expression is dialect-portable.
     archive_neon = func.lower(cast(sc["archive_neon"].astext, String))
+    parquet_only = func.lower(cast(sc["parquet_only"].astext, String))
     return case(
         (sc["upload_mode"].astext == "local_only", _txt("local")),
         (backend == "neon", _txt("neon")),
+        (parquet_only.in_(("true", "1")), backend),
         (archive_neon.in_(("true", "1")), backend + _txt("+neon")),
         else_=backend,
     )

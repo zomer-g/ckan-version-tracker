@@ -662,6 +662,19 @@ def dataset_uses_r2(ds) -> bool:
     return dataset_storage_target(ds) == "r2" and storage_client.is_configured()
 
 
+def is_parquet_only(scraper_config: dict | None) -> bool:
+    """True for a dataset whose rows are stored ONLY as a Parquet file on R2.
+
+    ``scraper_config.parquet_only`` is stamped by the source's manifest pattern
+    (jerusalem_gis: the layers too large for the append DB). It is a promise
+    that no row of the dataset is ever written to SQL, and it wins over every
+    way a dataset can opt in to a row table: ``archive_neon``, the ``neon``
+    storage plans, a seed from the archived files, the idx mirror and the
+    parcel links."""
+    v = (scraper_config or {}).get("parquet_only")
+    return v is True or str(v).strip().lower() == "true"
+
+
 def dataset_archives_neon(ds) -> bool:
     """True if THIS dataset should stream its tabular rows to the NEON append
     DB — either as the sole archive (``storage_backend='neon'``) or alongside a
@@ -669,6 +682,8 @@ def dataset_archives_neon(ds) -> bool:
     ``scraper_config.archive_neon``). Independent of ``storage_mode``: an admin
     can opt a full-snapshot dataset into a queryable NEON mirror."""
     sc = getattr(ds, "scraper_config", None) or {}
+    if is_parquet_only(sc):
+        return False
     return sc.get("storage_backend") == "neon" or bool(sc.get("archive_neon"))
 
 

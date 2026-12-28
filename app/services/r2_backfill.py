@@ -952,6 +952,9 @@ async def seed_neon_from_versions(
     )).scalar_one_or_none()
     if not ds:
         return {"error": "dataset not found"}
+    from app.services.storage_client import is_parquet_only
+    if is_parquet_only(ds.scraper_config):
+        return {"error": "dataset is parquet_only: its rows are never written to SQL"}
 
     versions = list((await db.execute(
         select(VersionIndex)
