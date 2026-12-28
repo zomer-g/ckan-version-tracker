@@ -538,7 +538,7 @@ const ENDPOINT_GROUPS: ApiGroup[] = [
         path: "/api/building-models",
         description: "רשימת המודלים בעמודים, עם מספר התוכניות והקטגוריות (tags) של כל אחד. facets: כל הקטגוריות, הערכים שלהן ומספר המודלים בכל ערך לפי הסינון הנוכחי; chosen: מה נבחר. כל קטגוריה מקבלת ערך אחד או כמה, מופרדים בפסיקים. unknown פירושו שהמידע אינו ידוע, וזו לא קביעה על הבניין.",
         params: [
-          { name: "city", desc: "jerusalem | telaviv | haifa | beersheva | ramatgan | givatayim | nof-hagalil | beit-shemesh | ashkelon | dimona | betar-illit | negev (הנגב המערבי) | hof-ashkelon (חוף אשקלון), או יישוב: beeri | nir-oz | kfar-aza | netiv-haasara | zikim" },
+          { name: "city", desc: "jerusalem | telaviv | haifa | beersheva | ramatgan | givatayim | nof-hagalil | beit-shemesh | ashkelon | dimona | betar-illit | bat-yam | negev (הנגב המערבי) | hof-ashkelon (חוף אשקלון), או יישוב: beeri | nir-oz | kfar-aza | netiv-haasara | zikim" },
           { name: "q", desc: "שם, כתובת, מספר תיק, ועדה, או גוש וחלקה" },
           { name: "basis", desc: "על מה המודל מבוסס: permit_plan | mavat_plan | plan_and_map | no_plan (לא לפי תוכנית היתר; לא אומר שאין היתר) | unknown" },
           { name: "place / committee", desc: "עיר או יישוב / ועדת תכנון, באותם מזהים של city" },
