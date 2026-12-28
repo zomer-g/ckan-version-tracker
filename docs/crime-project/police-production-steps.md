@@ -28,7 +28,8 @@
 `over_crime_stat_area` (1,810 שורות) ו-`over_crime_station` (89). עד שהבנייה נגמרת
 `/api/crime/map` ושאר המסלולים עונים 503.
 
-בדיקה: `GET /api/crime/police` מחזיר את השנים, ובכל שנה `cases`.
+בדיקה: `GET /api/crime/police` מחזיר את השנים, ובכל שנה `cases`. שתי השכבות מופיעות
+ב-`/api/tables/geo/layers`. את אלה אפשר לבדוק רק בייצור.
 
 ## 3. דגימה חוזרת של 2021 ו-2022
 
@@ -39,7 +40,8 @@ POST /api/datasets/97dc679b-810a-4b8c-91b2-95304781472c/poll
 POST /api/datasets/5fe1a12f-27cd-484e-9995-37cf61d61aab/poll
 ```
 
-נוצרת גרסה חדשה, והשורות השבורות נסגרות (`last_seen`) ולא נמחקות. בדיקה, שאילתה אחת לכל שנה:
+נוצרת גרסה חדשה, והשורות השבורות נסגרות (`last_seen`) ולא נמחקות. בדיקה, שאילתה אחת לכל שנה.
+קונסולת ה-SQL דורשת חשבון מחובר, ולכן המשתמש מריץ אותה:
 
 ```sql
 SELECT count(*), count(DISTINCT "FictiveIDNumber") FROM current.append_crime_records_data_97dc679b
