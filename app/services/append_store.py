@@ -3146,12 +3146,11 @@ def _build_where(
 
 
 # ── the "total" beside a page of rows ────────────────────────────────────────
-# Every page of /rows and datastore_search carries how many rows match. With no
-# filter, or a substring one, that count(*) reads the whole table: measured
-# 2026-12-28, one view of the 3.2 M-row deals register was one full read (7 s)
-# for 50 rows that came straight off the first_seen index, and the dataset page
-# asks twice. The number only moves when the table does, so it is kept until
-# the table's own change counters move.
+# Every page of /rows and datastore_search carries how many rows match. With a
+# substring filter that count(*) reads the whole table (seconds on the 3.2 M-row
+# deals register), again for every page and for each of the dataset page's
+# repeated requests. The number only moves when the table does, so it is kept
+# until the table's own change counters move.
 _COUNT_TTL_S = 6 * 3600.0
 _COUNT_MAX = 2000
 _count_cache: "OrderedDict[tuple, tuple[float, tuple, int]]" = OrderedDict()
@@ -3259,11 +3258,16 @@ async def query(
     select_cols = _select_list(cols, geo)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
+    # first_seen is NOT NULL in every append table, so NULLS LAST changes nothing
+    # there except to rule out its index (DESC reads it backwards, nulls first):
+    # the default page sorted all 3.2 M deals, every column, for 50 rows (7 s;
+    # 1 ms off the index, measured 2026-12-28).
+    nulls = "" if sort_col == "first_seen" else " NULLS LAST"
     total = await cached_count(table, f'SELECT count(*) FROM {source}{where}', params)
     async with public_read() as conn:
         rows = await conn.fetch(
             f'SELECT {select_cols} FROM {source}{where} '
-            f'ORDER BY {_qi(sort_col)} {direction} NULLS LAST '
+            f'ORDER BY {_qi(sort_col)} {direction}{nulls} '
             f'LIMIT ${len(params)+1} OFFSET ${len(params)+2}',
             *params, limit, offset,
         )
