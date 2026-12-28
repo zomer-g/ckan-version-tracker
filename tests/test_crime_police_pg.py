@@ -58,6 +58,8 @@ def test_export_shapes_and_layers(tmp_path, monkeypatch):
             await conn.copy_records_to_table(
                 "append_police_test", records=[row(i) for i in range(12)] + [row(99, gone)],
                 columns=[*police_build.COLUMNS, "last_seen"])
+            # The list of offences is in the same package and carries the same name.
+            await conn.execute('CREATE TABLE public.append_police_codes ("CrimeName" text, last_seen timestamptz)')
 
         async def get_pool():
             return pool
@@ -77,7 +79,7 @@ def test_export_shapes_and_layers(tmp_path, monkeypatch):
 
         out = str(tmp_path / "out")
         found = [{"dataset_id": "d", "version_id": "v", "table": t, "edition": "2026-12-13", "detected": "1"}
-                 for t in ("append_police_test", "append_not_there")]
+                 for t in ("append_police_codes", "append_police_test", "append_not_there")]
         await police_refresh._build(found, "sig1", out)
         m = police.load(out)
         assert m["years"]["2025"]["cases"] == 12 and m["years"]["2025"]["edition"] == "2026-12-13"
