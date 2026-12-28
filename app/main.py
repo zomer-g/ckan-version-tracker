@@ -72,6 +72,7 @@ from app.api.deals_govmap import router as deals_govmap_router
 from app.api.michrazim import router as michrazim_router
 from app.api.engagements import router as engagements_router
 from app.api.prices import router as prices_router
+from app.api.crime import router as crime_router
 from app.api.nadlan import router as nadlan_router
 from app.api.parcel_card import router as parcel_card_router
 from app.api.organizations import router as organizations_router
@@ -1034,6 +1035,7 @@ app.include_router(deals_govmap_router)
 app.include_router(michrazim_router)
 app.include_router(engagements_router)
 app.include_router(prices_router)
+app.include_router(crime_router)
 app.include_router(organizations_router)
 app.include_router(admin_organizations_router)
 app.include_router(tags_router)
