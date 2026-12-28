@@ -1303,3 +1303,7 @@ async def _alert(run: dict) -> None:
             await client.post(url, json={"text": body, "content": body[:1900]})
     except Exception:  # noqa: BLE001 — an alert failing must not fail the run
         logger.exception("health alert webhook failed")
+
+
+# Checks that live beside their subject register themselves on import.
+from app.services.crime import sources_watch as _sources_watch  # noqa: E402,F401

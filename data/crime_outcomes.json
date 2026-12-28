@@ -1,0 +1,1661 @@
+{
+ "rows": 379692,
+ "places": 311,
+ "places_without_code": [
+  "(שגו'ר (בענה-דיר-מגד",
+  "באקה-ג'ת",
+  "בענה ראה שגור",
+  "ג'ת ראה באקה",
+  "גני מודיעין",
+  "דייר אל-אסד ראה שגור",
+  "דלית אל כרמל-עוספיה",
+  "ללא רשות",
+  "עספיא ראה דלית אל"
+ ],
+ "sources": {
+  "arrests_2011": {
+   "source_id": "odata:989504d9-cde9-4b32-9c49-0c6ad20ce669",
+   "url": "https://www.odata.org.il/dataset/arrests-2011-2017/resource/989504d9-cde9-4b32-9c49-0c6ad20ce669",
+   "file": "989504d9-cde9-4b32-9c49-0c6ad20ce669.xls",
+   "sha256": "bf389c26b7bf9d653ed7789d9a8115574be590b91a869a15430e4e62fdcc0c27"
+  },
+  "arrests_2013": {
+   "source_id": "odata:29d9d85e-c43a-4437-a680-cc09c09ce5d8",
+   "url": "https://www.odata.org.il/dataset/72986562-7b22-4b0e-8fba-6d623d147dd1/resource/29d9d85e-c43a-4437-a680-cc09c09ce5d8",
+   "file": "29d9d85e-c43a-4437-a680-cc09c09ce5d8.xlsx",
+   "sha256": "213dc7de2df9514d5f41298a39fe754292d5de8ed7dd8d6b497b3c1be996139c"
+  },
+  "arrests_offence": {
+   "source_id": "odata:4d06d8d4-db5b-44c0-88fb-619ad04b56b4",
+   "url": "https://www.odata.org.il/dataset/72986562-7b22-4b0e-8fba-6d623d147dd1/resource/4d06d8d4-db5b-44c0-88fb-619ad04b56b4",
+   "file": "4d06d8d4-db5b-44c0-88fb-619ad04b56b4.xlsx",
+   "sha256": "9bfa2f83d03d303eb7cc718bcc85fd3fcaaf73a69104cc30158271c1a6870273"
+  },
+  "closure": {
+   "source_id": "odata:48ea77f4-bf74-4cfc-b954-c843f5991209",
+   "url": "https://www.odata.org.il/dataset/430631ae-9932-4b9a-a6b6-fe33404c600b/resource/48ea77f4-bf74-4cfc-b954-c843f5991209",
+   "file": "48ea77f4-bf74-4cfc-b954-c843f5991209.xlsx",
+   "sha256": "bea772266f51a4403c1ab144f117ec1fb04c795d8f9baeda7752aa37fc5f130d"
+  },
+  "exposure": {
+   "source_id": "odata:1070c7d8-bdd9-449d-a789-c62e460b8b16",
+   "url": "https://www.odata.org.il/dataset/430631ae-9932-4b9a-a6b6-fe33404c600b/resource/1070c7d8-bdd9-449d-a789-c62e460b8b16",
+   "file": "1070c7d8-bdd9-449d-a789-c62e460b8b16.xlsx",
+   "sha256": "6e25b158d1a5c211a58381d706e9538f5373d39038a1ce9cef7239b48d7f89f6"
+  },
+  "indictments": {
+   "source_id": "odata:4b764ced-a7b3-42c8-99cb-a5c586e248dd",
+   "url": "https://www.odata.org.il/dataset/80146728-c83a-4cb4-afc2-4ac8b3e4accd/resource/4b764ced-a7b3-42c8-99cb-a5c586e248dd",
+   "file": "4b764ced-a7b3-42c8-99cb-a5c586e248dd.xlsx",
+   "sha256": "17a5267722d133cbd52b5fd3d7c2b8d35e985c6f5c178bc2ee676bf6ce7e78eb"
+  },
+  "drugs_offence": {
+   "source_id": "odata:376f7430-578e-40bb-9a4f-aa0c67c4671a",
+   "url": "https://www.odata.org.il/dataset/26179a00-3bb5-4621-a307-f1a50d7288a3/resource/376f7430-578e-40bb-9a4f-aa0c67c4671a",
+   "file": "376f7430-578e-40bb-9a4f-aa0c67c4671a.xlsx",
+   "sha256": "edcace534ffd4dfccb499bf0a89169712559d98546751a8a48527f71f0e74ba1"
+  },
+  "drugs_home_cities": {
+   "source_id": "odata:13f8a8a3-66e6-4ced-acf4-3337d4135932",
+   "url": "https://www.odata.org.il/dataset/26179a00-3bb5-4621-a307-f1a50d7288a3/resource/13f8a8a3-66e6-4ced-acf4-3337d4135932",
+   "file": "13f8a8a3-66e6-4ced-acf4-3337d4135932.xlsx",
+   "sha256": "1573a08b0455dc7ac4ed7094f580e14156c4c17ff75f2201ff0660be24305b3b"
+  },
+  "drugs_home_councils": {
+   "source_id": "odata:376f2954-6c36-42aa-b93c-caa87dab66d7",
+   "url": "https://www.odata.org.il/dataset/26179a00-3bb5-4621-a307-f1a50d7288a3/resource/376f2954-6c36-42aa-b93c-caa87dab66d7",
+   "file": "376f2954-6c36-42aa-b93c-caa87dab66d7.xlsx",
+   "sha256": "51f976b05ce1fee8f28cb6f264994ccb9339a2a786ec9f980106b9dbc10e73a9"
+  },
+  "calls": {
+   "source_id": "odata:054551ed-70ba-4432-bbe4-5b333765ee44",
+   "url": "https://www.odata.org.il/dataset/e-haim/resource/054551ed-70ba-4432-bbe4-5b333765ee44",
+   "file": "054551ed-70ba-4432-bbe4-5b333765ee44.xls",
+   "sha256": "2e02a72b760f14e9615c3d48a0fc5e6a22871966cee00834be35863b4bfb6ce4"
+  }
+ },
+ "checks": [
+  {
+   "check": "arrests 2011-2017 total 2017",
+   "value": 60138
+  },
+  {
+   "check": "arrests 2011-2017 total 2016",
+   "value": 60837
+  },
+  {
+   "check": "arrests 2011-2017 total 2015",
+   "value": 61389
+  },
+  {
+   "check": "arrests 2011-2017 total 2014",
+   "value": 61736
+  },
+  {
+   "check": "arrests 2011-2017 total 2013",
+   "value": 58201
+  },
+  {
+   "check": "arrests 2011-2017 total 2012",
+   "value": 59167
+  },
+  {
+   "check": "arrests 2011-2017 total 2011",
+   "value": 53910
+  },
+  {
+   "check": "arrests 2011-2017 total",
+   "value": 415378
+  },
+  {
+   "check": "arrests 2011-2017 with_indictment 2017",
+   "value": 27216
+  },
+  {
+   "check": "arrests 2011-2017 with_indictment 2016",
+   "value": 28509
+  },
+  {
+   "check": "arrests 2011-2017 with_indictment 2015",
+   "value": 29625
+  },
+  {
+   "check": "arrests 2011-2017 with_indictment 2014",
+   "value": 31607
+  },
+  {
+   "check": "arrests 2011-2017 with_indictment 2013",
+   "value": 29384
+  },
+  {
+   "check": "arrests 2011-2017 with_indictment 2012",
+   "value": 29464
+  },
+  {
+   "check": "arrests 2011-2017 with_indictment 2011",
+   "value": 25214
+  },
+  {
+   "check": "arrests 2011-2017 with_indictment",
+   "value": 201019
+  },
+  {
+   "check": "arrests 2011-2017 until_end_only 2017",
+   "value": 13296
+  },
+  {
+   "check": "arrests 2011-2017 until_end_only 2016",
+   "value": 13543
+  },
+  {
+   "check": "arrests 2011-2017 until_end_only 2015",
+   "value": 14043
+  },
+  {
+   "check": "arrests 2011-2017 until_end_only 2014",
+   "value": 14661
+  },
+  {
+   "check": "arrests 2011-2017 until_end_only 2013",
+   "value": 13424
+  },
+  {
+   "check": "arrests 2011-2017 until_end_only 2012",
+   "value": 12662
+  },
+  {
+   "check": "arrests 2011-2017 until_end_only 2011",
+   "value": 8297
+  },
+  {
+   "check": "arrests 2011-2017 until_end_only",
+   "value": 89926
+  },
+  {
+   "check": "arrests 2011-2017 other_decision_only 2017",
+   "value": 7206
+  },
+  {
+   "check": "arrests 2011-2017 other_decision_only 2016",
+   "value": 6657
+  },
+  {
+   "check": "arrests 2011-2017 other_decision_only 2015",
+   "value": 6365
+  },
+  {
+   "check": "arrests 2011-2017 other_decision_only 2014",
+   "value": 7101
+  },
+  {
+   "check": "arrests 2011-2017 other_decision_only 2013",
+   "value": 6925
+  },
+  {
+   "check": "arrests 2011-2017 other_decision_only 2012",
+   "value": 7174
+  },
+  {
+   "check": "arrests 2011-2017 other_decision_only 2011",
+   "value": 6879
+  },
+  {
+   "check": "arrests 2011-2017 other_decision_only",
+   "value": 48307
+  },
+  {
+   "check": "arrests 2011-2017 until_end_or_other 2017",
+   "value": 20502
+  },
+  {
+   "check": "arrests 2011-2017 until_end_or_other 2016",
+   "value": 20200
+  },
+  {
+   "check": "arrests 2011-2017 until_end_or_other 2015",
+   "value": 20408
+  },
+  {
+   "check": "arrests 2011-2017 until_end_or_other 2014",
+   "value": 21762
+  },
+  {
+   "check": "arrests 2011-2017 until_end_or_other 2013",
+   "value": 20349
+  },
+  {
+   "check": "arrests 2011-2017 until_end_or_other 2012",
+   "value": 19836
+  },
+  {
+   "check": "arrests 2011-2017 until_end_or_other 2011",
+   "value": 15176
+  },
+  {
+   "check": "arrests 2011-2017 until_end_or_other",
+   "value": 138233
+  },
+  {
+   "check": "arrests 2011-2017 days 2017",
+   "value": 39636
+  },
+  {
+   "check": "arrests 2011-2017 days 2016",
+   "value": 40637
+  },
+  {
+   "check": "arrests 2011-2017 days 2015",
+   "value": 40981
+  },
+  {
+   "check": "arrests 2011-2017 days 2014",
+   "value": 39974
+  },
+  {
+   "check": "arrests 2011-2017 days 2013",
+   "value": 37852
+  },
+  {
+   "check": "arrests 2011-2017 days 2012",
+   "value": 39331
+  },
+  {
+   "check": "arrests 2011-2017 days 2011",
+   "value": 38734
+  },
+  {
+   "check": "arrests 2011-2017 days",
+   "value": 277145
+  },
+  {
+   "check": "arrests 2011-2017 up_to_24h 2017",
+   "value": 9690
+  },
+  {
+   "check": "arrests 2011-2017 up_to_24h 2016",
+   "value": 10646
+  },
+  {
+   "check": "arrests 2011-2017 up_to_24h 2015",
+   "value": 11519
+  },
+  {
+   "check": "arrests 2011-2017 up_to_24h 2014",
+   "value": 14580
+  },
+  {
+   "check": "arrests 2011-2017 up_to_24h 2013",
+   "value": 16609
+  },
+  {
+   "check": "arrests 2011-2017 up_to_24h 2012",
+   "value": 17993
+  },
+  {
+   "check": "arrests 2011-2017 up_to_24h 2011",
+   "value": 19058
+  },
+  {
+   "check": "arrests 2011-2017 up_to_24h",
+   "value": 100095
+  },
+  {
+   "check": "arrests 2013-2020 total סה\"כ",
+   "value": 426305
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only סה\"כ",
+   "value": 98071
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only סה\"כ",
+   "value": 48901
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other סה\"כ",
+   "value": 146972
+  },
+  {
+   "check": "arrests 2013-2020 days סה\"כ",
+   "value": 279333
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment סה\"כ",
+   "value": 208473
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction סה\"כ",
+   "value": 158029
+  },
+  {
+   "check": "arrests 2013-2020 total 2020",
+   "value": 26198
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only 2020",
+   "value": 4808
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only 2020",
+   "value": 3476
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other 2020",
+   "value": 8284
+  },
+  {
+   "check": "arrests 2013-2020 days 2020",
+   "value": 17914
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment 2020",
+   "value": 9928
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction 2020",
+   "value": 2228
+  },
+  {
+   "check": "arrests 2013-2020 total 2019",
+   "value": 50216
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only 2019",
+   "value": 11583
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only 2019",
+   "value": 5798
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other 2019",
+   "value": 17381
+  },
+  {
+   "check": "arrests 2013-2020 days 2019",
+   "value": 32835
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment 2019",
+   "value": 23855
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction 2019",
+   "value": 12278
+  },
+  {
+   "check": "arrests 2013-2020 total 2018",
+   "value": 52515
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only 2018",
+   "value": 12641
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only 2018",
+   "value": 6051
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other 2018",
+   "value": 18692
+  },
+  {
+   "check": "arrests 2013-2020 days 2018",
+   "value": 33823
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment 2018",
+   "value": 26700
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction 2018",
+   "value": 18285
+  },
+  {
+   "check": "arrests 2013-2020 total 2017",
+   "value": 59413
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only 2017",
+   "value": 13567
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only 2017",
+   "value": 6914
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other 2017",
+   "value": 20481
+  },
+  {
+   "check": "arrests 2013-2020 days 2017",
+   "value": 38932
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment 2017",
+   "value": 29414
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction 2017",
+   "value": 23231
+  },
+  {
+   "check": "arrests 2013-2020 total 2016",
+   "value": 60175
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only 2016",
+   "value": 13577
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only 2016",
+   "value": 6592
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other 2016",
+   "value": 20169
+  },
+  {
+   "check": "arrests 2013-2020 days 2016",
+   "value": 40006
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment 2016",
+   "value": 28936
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction 2016",
+   "value": 24298
+  },
+  {
+   "check": "arrests 2013-2020 total 2015",
+   "value": 60592
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only 2015",
+   "value": 14033
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only 2015",
+   "value": 6333
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other 2015",
+   "value": 20366
+  },
+  {
+   "check": "arrests 2013-2020 days 2015",
+   "value": 40226
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment 2015",
+   "value": 29720
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction 2015",
+   "value": 25680
+  },
+  {
+   "check": "arrests 2013-2020 total 2014",
+   "value": 60653
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only 2014",
+   "value": 14566
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only 2014",
+   "value": 6981
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other 2014",
+   "value": 21547
+  },
+  {
+   "check": "arrests 2013-2020 days 2014",
+   "value": 39106
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment 2014",
+   "value": 31286
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction 2014",
+   "value": 26978
+  },
+  {
+   "check": "arrests 2013-2020 total 2013",
+   "value": 56543
+  },
+  {
+   "check": "arrests 2013-2020 until_end_only 2013",
+   "value": 13296
+  },
+  {
+   "check": "arrests 2013-2020 other_decision_only 2013",
+   "value": 6756
+  },
+  {
+   "check": "arrests 2013-2020 until_end_or_other 2013",
+   "value": 20052
+  },
+  {
+   "check": "arrests 2013-2020 days 2013",
+   "value": 36491
+  },
+  {
+   "check": "arrests 2013-2020 with_indictment 2013",
+   "value": 28634
+  },
+  {
+   "check": "arrests 2013-2020 with_conviction 2013",
+   "value": 25051
+  },
+  {
+   "check": "arrests by offence 2019-2020 total",
+   "value": 76246
+  },
+  {
+   "check": "arrests by offence 2019-2020 until_end_only",
+   "value": 16384
+  },
+  {
+   "check": "arrests by offence 2019-2020 other_decision_only",
+   "value": 9270
+  },
+  {
+   "check": "arrests by offence 2019-2020 until_end_or_other",
+   "value": 25654
+  },
+  {
+   "check": "arrests by offence 2019-2020 days",
+   "value": 50592
+  },
+  {
+   "check": "arrests by offence 2019-2020 with_indictment",
+   "value": 33769
+  },
+  {
+   "check": "arrests by offence 2019-2020 with_conviction",
+   "value": 14506
+  },
+  {
+   "check": "closure all opened 2013-2018",
+   "value": 2037050
+  },
+  {
+   "check": "closure all closed 2013-2018",
+   "value": 1680581
+  },
+  {
+   "check": "closure all closed_evidence 2013-2018",
+   "value": 353051
+  },
+  {
+   "check": "closure all closed_interest 2013-2018",
+   "value": 552561
+  },
+  {
+   "check": "closure all closed_unknown 2013-2018",
+   "value": 744463
+  },
+  {
+   "check": "closure all pros_closed 2013-2018",
+   "value": 191426
+  },
+  {
+   "check": "closure all pros_closed_evidence 2013-2018",
+   "value": 137363
+  },
+  {
+   "check": "closure all pros_closed_interest 2013-2018",
+   "value": 40575
+  },
+  {
+   "check": "closure all pros_closed_unknown 2013-2018",
+   "value": 5144
+  },
+  {
+   "check": "closure all indicted 2013-2018",
+   "value": 290560
+  },
+  {
+   "check": "closure all indicted_police 2013-2018",
+   "value": 218720
+  },
+  {
+   "check": "closure all indicted_state 2013-2018",
+   "value": 63266
+  },
+  {
+   "check": "closure all indicted_other 2013-2018",
+   "value": 793
+  },
+  {
+   "check": "closure all filed 2013-2018",
+   "value": 310223,
+   "sum_of_years": 312278
+  },
+  {
+   "check": "closure all filed_police 2013-2018",
+   "value": 233145,
+   "sum_of_years": 234570
+  },
+  {
+   "check": "closure all filed_state 2013-2018",
+   "value": 68103,
+   "sum_of_years": 68515
+  },
+  {
+   "check": "closure all filed_other 2013-2018",
+   "value": 1312,
+   "sum_of_years": 1351
+  },
+  {
+   "check": "closure all moved 2013-2018",
+   "value": 447138
+  },
+  {
+   "check": "closure all moved_closed 2013-2018",
+   "value": 209479
+  },
+  {
+   "check": "closure all moved_closed_evidence 2013-2018",
+   "value": 149899
+  },
+  {
+   "check": "closure all moved_closed_interest 2013-2018",
+   "value": 45944
+  },
+  {
+   "check": "closure all moved_indicted 2013-2018",
+   "value": 237251
+  },
+  {
+   "check": "exposure all opened 2013-2018",
+   "value": 412447
+  },
+  {
+   "check": "exposure all closed 2013-2018",
+   "value": 274391
+  },
+  {
+   "check": "exposure all closed_evidence 2013-2018",
+   "value": 84706
+  },
+  {
+   "check": "exposure all closed_interest 2013-2018",
+   "value": 162760
+  },
+  {
+   "check": "exposure all closed_unknown 2013-2018",
+   "value": 21151
+  },
+  {
+   "check": "exposure all pros_closed 2013-2018",
+   "value": 57025
+  },
+  {
+   "check": "exposure all pros_closed_evidence 2013-2018",
+   "value": 38995
+  },
+  {
+   "check": "exposure all pros_closed_interest 2013-2018",
+   "value": 14857
+  },
+  {
+   "check": "exposure all pros_closed_unknown 2013-2018",
+   "value": 633
+  },
+  {
+   "check": "exposure all indicted 2013-2018",
+   "value": 121909
+  },
+  {
+   "check": "exposure all indicted_police 2013-2018",
+   "value": 91496
+  },
+  {
+   "check": "exposure all indicted_state 2013-2018",
+   "value": 29465
+  },
+  {
+   "check": "exposure all indicted_other 2013-2018",
+   "value": 268
+  },
+  {
+   "check": "exposure all filed 2013-2018",
+   "value": 128961,
+   "sum_of_years": 130145
+  },
+  {
+   "check": "exposure all filed_police 2013-2018",
+   "value": 97602,
+   "sum_of_years": 98586
+  },
+  {
+   "check": "exposure all filed_state 2013-2018",
+   "value": 30329,
+   "sum_of_years": 30475
+  },
+  {
+   "check": "exposure all filed_other 2013-2018",
+   "value": 354,
+   "sum_of_years": 357
+  },
+  {
+   "check": "exposure all moved 2013-2018",
+   "value": 160326
+  },
+  {
+   "check": "exposure all moved_closed 2013-2018",
+   "value": 62817
+  },
+  {
+   "check": "exposure all moved_closed_evidence 2013-2018",
+   "value": 42784
+  },
+  {
+   "check": "exposure all moved_closed_interest 2013-2018",
+   "value": 16664
+  },
+  {
+   "check": "exposure all moved_indicted 2013-2018",
+   "value": 96506
+  },
+  {
+   "check": "exposure עבירות בטחון opened 2013-2018",
+   "value": 60105
+  },
+  {
+   "check": "exposure עבירות בטחון closed 2013-2018",
+   "value": 31563
+  },
+  {
+   "check": "exposure עבירות בטחון closed_evidence 2013-2018",
+   "value": 11858
+  },
+  {
+   "check": "exposure עבירות בטחון closed_interest 2013-2018",
+   "value": 13963
+  },
+  {
+   "check": "exposure עבירות בטחון closed_unknown 2013-2018",
+   "value": 4985
+  },
+  {
+   "check": "exposure עבירות בטחון pros_closed 2013-2018",
+   "value": 2679
+  },
+  {
+   "check": "exposure עבירות בטחון pros_closed_evidence 2013-2018",
+   "value": 1870
+  },
+  {
+   "check": "exposure עבירות בטחון pros_closed_interest 2013-2018",
+   "value": 681
+  },
+  {
+   "check": "exposure עבירות בטחון pros_closed_unknown 2013-2018",
+   "value": 50
+  },
+  {
+   "check": "exposure עבירות בטחון indicted 2013-2018",
+   "value": 24626
+  },
+  {
+   "check": "exposure עבירות בטחון indicted_police 2013-2018",
+   "value": 2561
+  },
+  {
+   "check": "exposure עבירות בטחון indicted_state 2013-2018",
+   "value": 21870
+  },
+  {
+   "check": "exposure עבירות בטחון indicted_other 2013-2018",
+   "value": 189
+  },
+  {
+   "check": "exposure עבירות בטחון filed 2013-2018",
+   "value": 25179,
+   "sum_of_years": 25243
+  },
+  {
+   "check": "exposure עבירות בטחון filed_police 2013-2018",
+   "value": 2809,
+   "sum_of_years": 2810
+  },
+  {
+   "check": "exposure עבירות בטחון filed_state 2013-2018",
+   "value": 22134,
+   "sum_of_years": 22194
+  },
+  {
+   "check": "exposure עבירות בטחון filed_other 2013-2018",
+   "value": 229,
+   "sum_of_years": 230
+  },
+  {
+   "check": "exposure עבירות בטחון moved 2013-2018",
+   "value": 6912
+  },
+  {
+   "check": "exposure עבירות בטחון moved_closed 2013-2018",
+   "value": 3228
+  },
+  {
+   "check": "exposure עבירות בטחון moved_closed_evidence 2013-2018",
+   "value": 2267
+  },
+  {
+   "check": "exposure עבירות בטחון moved_closed_interest 2013-2018",
+   "value": 813
+  },
+  {
+   "check": "exposure עבירות בטחון moved_indicted 2013-2018",
+   "value": 2953
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר opened 2013-2018",
+   "value": 191934
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר closed 2013-2018",
+   "value": 138506
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר closed_evidence 2013-2018",
+   "value": 34926
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר closed_interest 2013-2018",
+   "value": 92784
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר closed_unknown 2013-2018",
+   "value": 8663
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר pros_closed 2013-2018",
+   "value": 25580
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר pros_closed_evidence 2013-2018",
+   "value": 17621
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר pros_closed_interest 2013-2018",
+   "value": 6959
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר pros_closed_unknown 2013-2018",
+   "value": 321
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר indicted 2013-2018",
+   "value": 43893
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר indicted_police 2013-2018",
+   "value": 39399
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר indicted_state 2013-2018",
+   "value": 4458
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר indicted_other 2013-2018",
+   "value": 38
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר filed 2013-2018",
+   "value": 47255,
+   "sum_of_years": 47500
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר filed_police 2013-2018",
+   "value": 42468,
+   "sum_of_years": 42657
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר filed_state 2013-2018",
+   "value": 4731,
+   "sum_of_years": 4780
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר filed_other 2013-2018",
+   "value": 59
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר moved 2013-2018",
+   "value": 71031
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר moved_closed 2013-2018",
+   "value": 27877
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר moved_closed_evidence 2013-2018",
+   "value": 19190
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר moved_closed_interest 2013-2018",
+   "value": 7645
+  },
+  {
+   "check": "exposure עבירות כלפי המוסר moved_indicted 2013-2018",
+   "value": 41435
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש opened 2013-2018",
+   "value": 42240
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש closed 2013-2018",
+   "value": 29433
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש closed_evidence 2013-2018",
+   "value": 15855
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש closed_interest 2013-2018",
+   "value": 8548
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש closed_unknown 2013-2018",
+   "value": 4367
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש pros_closed 2013-2018",
+   "value": 6820
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש pros_closed_evidence 2013-2018",
+   "value": 5381
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש pros_closed_interest 2013-2018",
+   "value": 1027
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש pros_closed_unknown 2013-2018",
+   "value": 120
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש indicted 2013-2018",
+   "value": 9517
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש indicted_police 2013-2018",
+   "value": 7411
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש indicted_state 2013-2018",
+   "value": 1988
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש indicted_other 2013-2018",
+   "value": 17
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש filed 2013-2018",
+   "value": 10311,
+   "sum_of_years": 10365
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש filed_police 2013-2018",
+   "value": 8058,
+   "sum_of_years": 8088
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש filed_state 2013-2018",
+   "value": 2124,
+   "sum_of_years": 2146
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש filed_other 2013-2018",
+   "value": 28
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש moved 2013-2018",
+   "value": 16985
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש moved_closed 2013-2018",
+   "value": 7973
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש moved_closed_evidence 2013-2018",
+   "value": 6221
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש moved_closed_interest 2013-2018",
+   "value": 1288
+  },
+  {
+   "check": "exposure עבירות כלפי הרכוש moved_indicted 2013-2018",
+   "value": 8012
+  },
+  {
+   "check": "exposure עבירות נגד גוף opened 2013-2018",
+   "value": 4202
+  },
+  {
+   "check": "exposure עבירות נגד גוף closed 2013-2018",
+   "value": 3205
+  },
+  {
+   "check": "exposure עבירות נגד גוף closed_evidence 2013-2018",
+   "value": 813
+  },
+  {
+   "check": "exposure עבירות נגד גוף closed_interest 2013-2018",
+   "value": 472
+  },
+  {
+   "check": "exposure עבירות נגד גוף closed_unknown 2013-2018",
+   "value": 1811
+  },
+  {
+   "check": "exposure עבירות נגד גוף pros_closed 2013-2018",
+   "value": 221
+  },
+  {
+   "check": "exposure עבירות נגד גוף pros_closed_evidence 2013-2018",
+   "value": 86
+  },
+  {
+   "check": "exposure עבירות נגד גוף pros_closed_interest 2013-2018",
+   "value": 53
+  },
+  {
+   "check": "exposure עבירות נגד גוף pros_closed_unknown 2013-2018",
+   "value": 24
+  },
+  {
+   "check": "exposure עבירות נגד גוף indicted 2013-2018",
+   "value": 434
+  },
+  {
+   "check": "exposure עבירות נגד גוף indicted_police 2013-2018",
+   "value": 176
+  },
+  {
+   "check": "exposure עבירות נגד גוף indicted_state 2013-2018",
+   "value": 145
+  },
+  {
+   "check": "exposure עבירות נגד גוף indicted_other 2013-2018",
+   "value": 0
+  },
+  {
+   "check": "exposure עבירות נגד גוף filed 2013-2018",
+   "value": 460,
+   "sum_of_years": 462
+  },
+  {
+   "check": "exposure עבירות נגד גוף filed_police 2013-2018",
+   "value": 196
+  },
+  {
+   "check": "exposure עבירות נגד גוף filed_state 2013-2018",
+   "value": 149,
+   "sum_of_years": 151
+  },
+  {
+   "check": "exposure עבירות נגד גוף filed_other 2013-2018",
+   "value": 2
+  },
+  {
+   "check": "exposure עבירות נגד גוף moved 2013-2018",
+   "value": 516
+  },
+  {
+   "check": "exposure עבירות נגד גוף moved_closed 2013-2018",
+   "value": 257
+  },
+  {
+   "check": "exposure עבירות נגד גוף moved_closed_evidence 2013-2018",
+   "value": 119
+  },
+  {
+   "check": "exposure עבירות נגד גוף moved_closed_interest 2013-2018",
+   "value": 69
+  },
+  {
+   "check": "exposure עבירות נגד גוף moved_indicted 2013-2018",
+   "value": 303
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי opened 2013-2018",
+   "value": 135120
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי closed 2013-2018",
+   "value": 83911
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי closed_evidence 2013-2018",
+   "value": 27953
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי closed_interest 2013-2018",
+   "value": 51768
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי closed_unknown 2013-2018",
+   "value": 1768
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי pros_closed 2013-2018",
+   "value": 26605
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי pros_closed_evidence 2013-2018",
+   "value": 17912
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי pros_closed_interest 2013-2018",
+   "value": 6951
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי pros_closed_unknown 2013-2018",
+   "value": 145
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי indicted 2013-2018",
+   "value": 48667
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי indicted_police 2013-2018",
+   "value": 45628
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי indicted_state 2013-2018",
+   "value": 2496
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי indicted_other 2013-2018",
+   "value": 29
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי filed 2013-2018",
+   "value": 51237,
+   "sum_of_years": 52020
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי filed_police 2013-2018",
+   "value": 47960,
+   "sum_of_years": 48707
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי filed_state 2013-2018",
+   "value": 2718,
+   "sum_of_years": 2737
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי filed_other 2013-2018",
+   "value": 47,
+   "sum_of_years": 48
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי moved 2013-2018",
+   "value": 75890
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי moved_closed 2013-2018",
+   "value": 28944
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי moved_closed_evidence 2013-2018",
+   "value": 19282
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי moved_closed_interest 2013-2018",
+   "value": 7789
+  },
+  {
+   "check": "exposure עבירות סדר ציבורי moved_indicted 2013-2018",
+   "value": 47709
+  },
+  {
+   "check": "exposure עבירות רשוי opened 2013-2018",
+   "value": 60
+  },
+  {
+   "check": "exposure עבירות רשוי closed 2013-2018",
+   "value": 40
+  },
+  {
+   "check": "exposure עבירות רשוי closed_evidence 2013-2018",
+   "value": 14
+  },
+  {
+   "check": "exposure עבירות רשוי closed_interest 2013-2018",
+   "value": 18
+  },
+  {
+   "check": "exposure עבירות רשוי closed_unknown 2013-2018",
+   "value": 2
+  },
+  {
+   "check": "exposure עבירות רשוי pros_closed 2013-2018",
+   "value": 7
+  },
+  {
+   "check": "exposure עבירות רשוי pros_closed_evidence 2013-2018",
+   "value": 3
+  },
+  {
+   "check": "exposure עבירות רשוי pros_closed_interest 2013-2018",
+   "value": 2
+  },
+  {
+   "check": "exposure עבירות רשוי pros_closed_unknown 2013-2018",
+   "value": 0
+  },
+  {
+   "check": "exposure עבירות רשוי indicted 2013-2018",
+   "value": 21
+  },
+  {
+   "check": "exposure עבירות רשוי indicted_police 2013-2018",
+   "value": 7
+  },
+  {
+   "check": "exposure עבירות רשוי indicted_state 2013-2018",
+   "value": 9
+  },
+  {
+   "check": "exposure עבירות רשוי indicted_other 2013-2018",
+   "value": 0
+  },
+  {
+   "check": "exposure עבירות רשוי filed 2013-2018",
+   "value": 25,
+   "sum_of_years": 26
+  },
+  {
+   "check": "exposure עבירות רשוי filed_police 2013-2018",
+   "value": 11
+  },
+  {
+   "check": "exposure עבירות רשוי filed_state 2013-2018",
+   "value": 9,
+   "sum_of_years": 10
+  },
+  {
+   "check": "exposure עבירות רשוי filed_other 2013-2018",
+   "value": 0
+  },
+  {
+   "check": "exposure עבירות רשוי moved 2013-2018",
+   "value": 21
+  },
+  {
+   "check": "exposure עבירות רשוי moved_closed 2013-2018",
+   "value": 8
+  },
+  {
+   "check": "exposure עבירות רשוי moved_closed_evidence 2013-2018",
+   "value": 3
+  },
+  {
+   "check": "exposure עבירות רשוי moved_closed_interest 2013-2018",
+   "value": 3
+  },
+  {
+   "check": "exposure עבירות רשוי moved_indicted 2013-2018",
+   "value": 17
+  },
+  {
+   "check": "indictments: lines of case and section",
+   "value": 338393
+  },
+  {
+   "check": "indictments 2021-2025",
+   "value": 157926
+  },
+  {
+   "check": "indictments 2021",
+   "value": 33250
+  },
+  {
+   "check": "indictments 2021 חטיבת התביעות",
+   "value": 1
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות דרום חטיבת התביעות",
+   "value": 7454
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות הסדר מותנה חטיבת התביעות",
+   "value": 1315
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות חוף חטיבת התביעות",
+   "value": 4315
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות ירושלים חטיבת התביעות",
+   "value": 3435
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות להב חטיבת התביעות",
+   "value": 127
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות מרכז חטיבת התביעות",
+   "value": 7151
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות צפון חטיבת התביעות",
+   "value": 3969
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות שי חטיבת התביעות",
+   "value": 684
+  },
+  {
+   "check": "indictments 2021 יחידת תביעות תא חטיבת התביעות",
+   "value": 4780
+  },
+  {
+   "check": "indictments 2021 תביעות תעבורה דרום",
+   "value": 8
+  },
+  {
+   "check": "indictments 2021 תביעות תעבורה חוף",
+   "value": 4
+  },
+  {
+   "check": "indictments 2021 תביעות תעבורה ירושלים ושי",
+   "value": 2
+  },
+  {
+   "check": "indictments 2021 תביעות תעבורה מרכז",
+   "value": 2
+  },
+  {
+   "check": "indictments 2021 תביעות תעבורה צפון",
+   "value": 1
+  },
+  {
+   "check": "indictments 2021 תביעות תעבורה תא",
+   "value": 2
+  },
+  {
+   "check": "indictments 2022",
+   "value": 30094
+  },
+  {
+   "check": "indictments 2022 חטיבת התביעות",
+   "value": 1
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות דרום חטיבת התביעות",
+   "value": 6189
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות הסדר מותנה חטיבת התביעות",
+   "value": 1602
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות חוף חטיבת התביעות",
+   "value": 3714
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות ירושלים חטיבת התביעות",
+   "value": 3453
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות להב חטיבת התביעות",
+   "value": 230
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות מרכז חטיבת התביעות",
+   "value": 6785
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות צפון חטיבת התביעות",
+   "value": 3214
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות שי חטיבת התביעות",
+   "value": 604
+  },
+  {
+   "check": "indictments 2022 יחידת תביעות תא חטיבת התביעות",
+   "value": 4281
+  },
+  {
+   "check": "indictments 2022 תביעות תעבורה דרום",
+   "value": 4
+  },
+  {
+   "check": "indictments 2022 תביעות תעבורה חוף",
+   "value": 7
+  },
+  {
+   "check": "indictments 2022 תביעות תעבורה ירושלים ושי",
+   "value": 2
+  },
+  {
+   "check": "indictments 2022 תביעות תעבורה מרכז",
+   "value": 3
+  },
+  {
+   "check": "indictments 2022 תביעות תעבורה תא",
+   "value": 5
+  },
+  {
+   "check": "indictments 2023",
+   "value": 30529
+  },
+  {
+   "check": "indictments 2023 חטיבת התביעות",
+   "value": 2
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות דרום חטיבת התביעות",
+   "value": 5993
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות הסדר מותנה חטיבת התביעות",
+   "value": 1063
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות חוף חטיבת התביעות",
+   "value": 4219
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות ירושלים חטיבת התביעות",
+   "value": 3507
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות להב חטיבת התביעות",
+   "value": 261
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות מרכז חטיבת התביעות",
+   "value": 7066
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות צפון חטיבת התביעות",
+   "value": 3369
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות שי חטיבת התביעות",
+   "value": 745
+  },
+  {
+   "check": "indictments 2023 יחידת תביעות תא חטיבת התביעות",
+   "value": 4295
+  },
+  {
+   "check": "indictments 2023 תביעות תעבורה דרום",
+   "value": 1
+  },
+  {
+   "check": "indictments 2023 תביעות תעבורה חוף",
+   "value": 3
+  },
+  {
+   "check": "indictments 2023 תביעות תעבורה ירושלים ושי",
+   "value": 1
+  },
+  {
+   "check": "indictments 2023 תביעות תעבורה תא",
+   "value": 4
+  },
+  {
+   "check": "indictments 2024",
+   "value": 31243
+  },
+  {
+   "check": "indictments 2024 חטיבת התביעות",
+   "value": 1
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות דרום חטיבת התביעות",
+   "value": 6967
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות הסדר מותנה חטיבת התביעות",
+   "value": 890
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות חוף חטיבת התביעות",
+   "value": 4472
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות ירושלים חטיבת התביעות",
+   "value": 3159
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות להב חטיבת התביעות",
+   "value": 371
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות מרכז חטיבת התביעות",
+   "value": 6744
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות צפון חטיבת התביעות",
+   "value": 3559
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות שי חטיבת התביעות",
+   "value": 811
+  },
+  {
+   "check": "indictments 2024 יחידת תביעות תא חטיבת התביעות",
+   "value": 4264
+  },
+  {
+   "check": "indictments 2024 תביעות תעבורה דרום",
+   "value": 2
+  },
+  {
+   "check": "indictments 2024 תביעות תעבורה חוף",
+   "value": 2
+  },
+  {
+   "check": "indictments 2024 תביעות תעבורה מרכז",
+   "value": 1
+  },
+  {
+   "check": "indictments 2025",
+   "value": 33737
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות דרום חטיבת התביעות",
+   "value": 7322
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות הסדר מותנה חטיבת התביעות",
+   "value": 875
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות חוף חטיבת התביעות",
+   "value": 5242
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות ירושלים חטיבת התביעות",
+   "value": 3231
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות להב חטיבת התביעות",
+   "value": 366
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות מרכז חטיבת התביעות",
+   "value": 6941
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות צפון חטיבת התביעות",
+   "value": 3900
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות שי חטיבת התביעות",
+   "value": 700
+  },
+  {
+   "check": "indictments 2025 יחידת תביעות תא חטיבת התביעות",
+   "value": 5152
+  },
+  {
+   "check": "indictments 2025 תביעות תעבורה דרום",
+   "value": 2
+  },
+  {
+   "check": "indictments 2025 תביעות תעבורה חוף",
+   "value": 2
+  },
+  {
+   "check": "indictments 2025 תביעות תעבורה מרכז",
+   "value": 3
+  },
+  {
+   "check": "indictments 2025 תביעות תעבורה צפון",
+   "value": 1
+  },
+  {
+   "check": "drugs_offence: cases by type against places",
+   "value": 82177
+  },
+  {
+   "check": "drugs_offence: rows whose quarters miss the total",
+   "value": 0
+  },
+  {
+   "check": "drugs_home_cities: cases by type against places",
+   "value": 76309
+  },
+  {
+   "check": "drugs_home_cities: rows whose quarters miss the total",
+   "value": 0
+  },
+  {
+   "check": "drugs_home_councils: cases by type against places",
+   "value": 5515
+  },
+  {
+   "check": "drugs_home_councils: rows whose quarters miss the total",
+   "value": 0
+  },
+  {
+   "check": "calls: rows whose quarters miss the year",
+   "value": 0
+  },
+  {
+   "check": "calls: country minus places, all periods",
+   "value": 36
+  },
+  {
+   "check": "rows with a repeated key",
+   "value": 0
+  }
+ ]
+}

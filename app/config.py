@@ -930,6 +930,9 @@ class Settings(BaseSettings):
     # The process memory check warns at 80% and fails at 92% of the container's
     # own cgroup limit. Set this only to override it (0 = read the cgroup).
     health_memory_limit_mb: int = 0
+    # Once a month, inside the weekly pass: ask odata.org.il whether a file in the
+    # crime sources list changed (app/services/crime/sources_watch.py). Reports only.
+    crime_sources_watch_enabled: bool = False
 
     # SSO
     app_base_url: str = "http://localhost:8000"

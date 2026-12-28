@@ -317,6 +317,7 @@ def _auto_licence(rec: dict, *, manifest_licence: dict | None = None,
         out.update(LICENCE, basis="osm")
         return out
     if stype == "over" or table.startswith("over_"):
+        from app.services.crime import police_layers
         if table.startswith(("over_israel_boundary", "over_govmap_abroad")):
             # Built by OVER from GovMap layers (119 districts, Atlas 232711 borders;
             # the abroad features are every mirrored layer's).
@@ -328,6 +329,9 @@ def _auto_licence(rec: dict, *, manifest_licence: dict | None = None,
             # analysis source: services/analysis_sources). A government
             # source: the source only.
             out.update(lic=SOURCE_ONLY, owner=CBS, credit=CBS, basis="over:from-cbs")
+        elif table in police_layers.LAYERS:
+            owner = police_layers.LAYERS[table]["owner"]
+            out.update(lic=SOURCE_ONLY, owner=owner, credit=owner, basis="over:from-police")
         return out
 
     if stype == "govmap" or host.endswith(("govmap.gov.il", "atlas.gov.il")):

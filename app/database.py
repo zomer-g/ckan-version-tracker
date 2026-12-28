@@ -29,6 +29,7 @@ APP_TABLES = frozenset({
     "cbs_feedback",
     "cbs_gazetteer",
     "cbs_index",
+    "crime_sources",
     "dataset_tags",
     "datastore_push_jobs",
     "db_io_snapshots",

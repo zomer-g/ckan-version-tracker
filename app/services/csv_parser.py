@@ -7,6 +7,8 @@ import re
 from datetime import datetime
 from typing import Any
 
+from app.services import csv_repair
+
 logger = logging.getLogger(__name__)
 
 # Some sources carry very large text cells — e.g. the gov-decisions archive
@@ -68,7 +70,7 @@ def parse_csv(content: bytes) -> tuple[list[dict], list[dict]]:
         return [], []
 
     records: list[dict] = []
-    for row in reader:
+    for row in csv_repair.records(reader, list(reader.fieldnames)):
         cleaned = {_sanitize_field_name(k.strip()): _clean_value(v) for k, v in row.items() if k}
         records.append(cleaned)
 
