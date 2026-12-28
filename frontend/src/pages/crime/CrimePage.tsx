@@ -3,7 +3,7 @@
  * shows up here once that file says `ready = true`. All state lives in the
  * query string, so a tab reads and writes only its own parameters.
  */
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import MapTab, { ready as mapReady } from "./MapTab";
 import TrendTab, { ready as trendReady } from "./TrendTab";
@@ -30,7 +30,7 @@ export default function CrimePage() {
   return (
     <div className="container">
       <h1>פשיעה לעם</h1>
-      <p>תיקי חקירה שנפתחו, לא כלל העבירות. המספרים תלויים גם בנכונות לדווח ובפעילות המשטרה.</p>
+      <p>תיקי חקירה שנפתחו, לא כלל העבירות. המספרים תלויים גם בנכונות לדווח ובפעילות המשטרה. <Link to="/projects/crime/guide">תיעוד: המקורות, העיבוד והמגבלות</Link></p>
       {active ? (
         <>
           <div role="tablist" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}>

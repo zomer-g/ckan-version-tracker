@@ -279,3 +279,83 @@ def test_refresh_never_raises_and_tries_again_soon(monkeypatch):
     monkeypatch.setattr(police_refresh, "_state", dict(police_refresh._state))
     asyncio.run(police_refresh.boot())
     assert police_refresh._state["next"] <= police_refresh.time.monotonic() + police_refresh.RETRY_S
+
+
+def test_a_council_gets_the_cases_that_name_no_settlement(api, built, monkeypatch, tmp_path):
+    """The police write a small settlement's case under its regional council."""
+    import duckdb
+    import shutil
+    from app.services.crime import councils
+    code, name = 5526, councils.names()[5526]
+    d = str(tmp_path / "with_council")
+    shutil.copytree(built, d)
+    src, dst = (os.path.join(d, n).replace("\\", "/") for n in ("rows.parquet", "rows2.parquet"))
+    duckdb.connect().execute(
+        f"COPY (SELECT * REPLACE (CASE WHEN yeshuv_code = 4000 THEN NULL ELSE yeshuv_code END AS yeshuv_code, "
+        f"CASE WHEN yeshuv_code = 4000 THEN '{name}' ELSE municipal END AS municipal) FROM '{src}') "
+        f"TO '{dst}' (FORMAT parquet)")
+    os.replace(dst, src)
+    with open(os.path.join(d, "manifest.json"), "r+", encoding="utf-8") as fh:
+        m = json.load(fh)
+        fh.seek(0)
+        json.dump({**m, "test": "council"}, fh)     # another build: names are kept per manifest
+        fh.truncate()
+    monkeypatch.setattr(police, "_state", {"db": None, "manifest": None, "dir": None})
+    police.load(d)
+    got = items(api("map", level="settlement", year_from=2024, year_to=2025))
+    assert got[str(code)]["kind"] == "council" and got[str(code)]["count"] == 6
+    assert "4000" not in got
+    assert {"code": code, "name": name, "has_areas": False} in api("police").json()["settlements"]
+    one = {"settlement": code, "year_from": 2024, "year_to": 2025}
+    assert api("search", **one).json()["cases"]["count"] == 6      # the rows, by the same choice
+    line = api("map/timeline", level="settlement", group=700).json()
+    row = next(i for i in line["items"] if i["code"] == str(code))
+    assert row["counts"][[p["year"] for p in line["periods"]].index(2025)] == -1
+
+
+def test_the_timeline_says_what_the_map_says(api):
+    for level in ("settlement", "stat_area", "station"):
+        line = api("map/timeline", level=level).json()
+        at = [p["year"] for p in line["periods"]].index(2025)
+        assert line["periods"][at]["total"] == 50 and line["periods"][-1]["partial"] is True
+        now = items(api("map", level=level, year_from=2025, year_to=2025))
+        rows = {i["code"]: i for i in line["items"]}
+        for c, i in now.items():
+            if i["kind"] == "council":
+                continue
+            assert rows[c]["counts"][at] == (-1 if i["small"] else i["count"])
+            if level != "station":
+                assert rows[c]["rates"][at] == i["rate"] and rows[c]["rates"][-1] is None
+
+
+def test_the_timeline_goes_back_to_2010_by_settlement_and_group_only(api):
+    def first(**q):
+        p = api("map/timeline", **q).json()["periods"]
+        return p[0]["year"], p[0]["source"], p[0]["quarter"]
+    assert first(level="settlement") == first(level="settlement", group=700) == (2010, "foi", None)
+    assert first(level="settlement", type=701) == first(level="stat_area") == (2024, "police", None)
+    assert first(level="settlement", grain="quarter") == (2024, "police", 1)
+
+
+def test_the_timeline_keeps_the_rules_of_the_map(api):
+    sex = api("map/timeline", level="settlement", group=500, grain="quarter").json()
+    assert sex["yearly_only"] is True and sex["grain"] == "year"
+    api("map/timeline", 422, level="stat_area", group=500)
+    api("map/timeline", 422, level="stat_area", type=701)
+    api("map/timeline", 422, level="settlement", type=301)
+    api("map/timeline", 422, level="settlement", grain="month")
+    text = api("map/timeline", level="settlement", grain="quarter", format="csv").text
+    assert "פחות מ-5" in text and ",-1," not in text
+    lod = [i for i in api("map/timeline", level="stat_area").json()["items"] if i["code"] == "70000001"]
+    assert not lod      # no areas published there: no data, not zero
+
+
+def test_the_comparison_of_an_offence_type(api, monkeypatch):
+    from app.services.crime import series
+    monkeypatch.setattr(series, "_store", {"built": 0.0, "data": None})
+    r = api("compare", places="5000", type=701).json()
+    by = {p["year"]: p for p in r["series"][0]["points"]}
+    assert r["typed"] is True and r["group"] == "גניבה" and min(by) >= 2021
+    assert by[2025]["count"] == 40 and by[2026]["rate"] is None
+    api("compare", 400, places="5000", type=301)
+    assert {"code": 701, "name": "גניבה", "group": PROPERTY} in api("series").json()["types"]

@@ -5,8 +5,8 @@
  * The filter is read from the URL and sent as is to every call, so the tabs
  * describe the same cases and a copied address opens the same view.
  */
-import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import SearchableSelect from "../../components/SearchableSelect";
 
 export type Level = "settlement" | "stat_area" | "station";
@@ -26,6 +26,8 @@ export interface PoliceOptions {
   groups: PoliceGroup[];
   settlements: { code: number; name: string; has_areas: boolean }[];
   stations: string[]; source: string;
+  /** Settlement -> the regional council its cases are counted in. */
+  members: Record<string, number>;
 }
 
 /** The filter's names in the page's address -> in the API. */
@@ -118,17 +120,35 @@ export const TABLE_CSS = ".crime-table { border-collapse: collapse } .crime-tabl
 const FIELD: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.2rem", fontSize: "0.85rem", minWidth: 0 };
 const SELECT: React.CSSProperties = { padding: "0.35rem 0.5rem", width: "100%" };
 
-export function FilterBar({ options, level, defaultYear, children }: {
+/** An offence type, found by typing: of the chosen group, or of all of them. */
+export function TypePicker({ types, value, onPick, group }: {
+  types: { code: number; name: string; group: string }[];
+  value: string; group?: string; onPick: (code: string, group: string | null) => void;
+}) {
+  const shown = group ? types.filter((t) => t.group === group) : types;
+  return (
+    <SearchableSelect
+      ariaLabel="סוג עבירה" allLabel={group ? "כל הסוגים בקבוצה" : "כל הסוגים"} value={value} style={{ width: "100%" }}
+      placeholder="הקלידו סוג עבירה…"
+      options={shown.map((t) => ({ value: String(t.code), label: t.name, hint: group ? undefined : t.group }))}
+      onChange={(v) => onPick(v, types.find((t) => String(t.code) === v)?.group ?? null)} />
+  );
+}
+
+export function FilterBar({ options, level, defaultYear, hideYears, children }: {
   options: PoliceOptions;
   /** The map's level; a statistical area narrows the offences to choose from. */
   level?: Level;
   /** The year shown when the address names none (the map); else all years. */
   defaultYear?: number;
+  /** The map's timeline picks its periods itself. */
+  hideYears?: boolean;
   children?: React.ReactNode;
 }) {
   const { filter, patch } = useFilter();
   const perArea = level === "stat_area" || !!filter.area;
   const group = options.groups.find((g) => String(g.code) === filter.group);
+  const types = useMemo(() => options.groups.flatMap((g) => g.types.map((t) => ({ ...t, group: g.name }))), [options]);
   const years = options.years.map((y) => y.year);
   const from = filter.from ?? String(defaultYear ?? years[0]);
   const to = filter.to ?? String(defaultYear ?? years[years.length - 1]);
@@ -138,9 +158,9 @@ export function FilterBar({ options, level, defaultYear, children }: {
       <div style={{ display: "grid", gap: "0.7rem", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 11rem), 1fr))" }}>
         {children}
         <div style={FIELD}>
-          <span>יישוב</span>
+          <span>יישוב או מועצה אזורית</span>
           <SearchableSelect
-            ariaLabel="יישוב" allLabel="כל היישובים" value={filter.settlement ?? ""} style={{ width: "100%" }}
+            ariaLabel="יישוב או מועצה אזורית" allLabel="כל היישובים" value={filter.settlement ?? ""} style={{ width: "100%" }}
             options={options.settlements.map((s) => ({ value: String(s.code), label: s.name }))}
             onChange={(v) => patch({ settlement: v, area: null, station: null })} />
         </div>
@@ -159,16 +179,16 @@ export function FilterBar({ options, level, defaultYear, children }: {
               .map((g) => <option key={g.code} value={g.code}>{g.name}</option>)}
           </select>
         </label>
-        {group && !perArea && group.types.length > 0 && (
-          <label style={FIELD}>
-            <span>סוג עבירה</span>
-            <select style={SELECT} value={filter.type ?? ""} onChange={(e) => patch({ type: e.target.value })}>
-              <option value="">כל הסוגים בקבוצה</option>
-              {group.types.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
-            </select>
-          </label>
-        )}
         <div style={FIELD}>
+          <span>סוג עבירה</span>
+          {perArea ? <span className="text-muted" style={{ padding: "0.35rem 0" }}>לא מוצג לפי אזור סטטיסטי</span>
+            : group && !group.types.length ? <span className="text-muted" style={{ padding: "0.35rem 0" }}>אין פילוח בקבוצה הזאת. <Link to="/projects/crime/guide#murder">למה?</Link></span>
+              : <TypePicker types={types} value={filter.type ?? ""} group={group?.name}
+                  onPick={(v, name) => patch({
+                    type: v, ...(v ? { group: String(options.groups.find((g) => g.name === name)?.code ?? "") } : {}),
+                  })} />}
+        </div>
+        {!hideYears && <div style={FIELD}>
           <span>שנים</span>
           <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
             <select aria-label="משנת" style={SELECT} value={from}
@@ -181,7 +201,7 @@ export function FilterBar({ options, level, defaultYear, children }: {
               {years.map((y) => <option key={y} value={y}>{y}</option>)}
             </select>
           </div>
-        </div>
+        </div>}
       </div>
       {filter.area && (
         <div style={{ marginTop: "0.6rem", fontSize: "0.9rem" }}>
@@ -207,7 +227,7 @@ export function PoliceNotes({ options, children }: { options: PoliceOptions; chi
         <li>1 עד 4 תיקים מוצגים כ&quot;פחות מ-5&quot;.</li>
       </ul>
       <div style={{ marginTop: "0.4rem" }}>
-        מקור: {options.source}.
+        <Link to="/projects/crime/guide">איך הנתונים נאספו ועובדו</Link>. מקור: {options.source}.
         {editions.length > 0 && <> מהדורת הפרסום: <Ltr>{editions.map((e) => e.split("-").reverse().join(".")).join(", ")}</Ltr>.</>}
       </div>
     </div>

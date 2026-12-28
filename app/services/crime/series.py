@@ -217,8 +217,9 @@ def series(d: dict, code: str, group: str) -> dict:
     return {**_public(d["info"][code]), "points": [point(d, code, group, y) for y in d["years"]]}
 
 
-def peers(d: dict, code: str) -> tuple[list[str], dict | None]:
+def peers(d: dict, code: str, everything: dict | None = None) -> tuple[list[str], dict | None]:
     """Places of the same kind, near in residents and in cluster. By name, never by number."""
+    everything = everything or d        # the peers are the same whatever is asked about them
     me = d["info"][code]
     size = me["pop"].get(PEER_YEAR)
     if not size or not me["cluster"]:
@@ -228,7 +229,7 @@ def peers(d: dict, code: str) -> tuple[list[str], dict | None]:
                  if c != code and p["kind"] == me["kind"] and p["cluster"]
                  and abs(p["cluster"] - me["cluster"]) <= apart
                  and size / ratio <= p["pop"].get(PEER_YEAR, 0) <= size * ratio
-                 and value(d, c, "", 2019) is not None]
+                 and value(everything, c, "", 2019) is not None]
         if len(found) >= MIN_PEERS:
             return (sorted(found, key=lambda c: d["info"][c]["name"]),
                     {"ratio": ratio, "clusters": apart, "year": int(PEER_YEAR)})
@@ -266,6 +267,31 @@ def meta(d: dict) -> dict:
             "overlap": OVERLAP, "source": SOURCE, "population_source": POPULATION_SOURCE}
 
 
+def with_type(d: dict, code: int) -> dict:
+    """The same store asked about one offence type: 2021 on, since the FOI
+    answers stop at the group. The type stands where a group's name does."""
+    from app.services.crime import police_query, timeline
+    f = police_query.Filter(type=code)
+    police_query.check(f)
+    cells: dict[tuple[str, str], dict[int, int]] = {}
+    for (_, place, year, _q), n in timeline.counts("settlement", f, False).items():
+        cells.setdefault((str(place), str(code)), {})[year] = n
+    # A place named in a year has a zero there for a type with no row.
+    named = {(str(place), year) for _, place, year, _q in
+             timeline.counts("settlement", police_query.Filter(), False)}
+    return {**d, "cells": cells, "grouped": named, "computed": set(),
+            "years": [y for y in d["years"] if y >= POLICE_FROM]}
+
+
+def offence_types() -> list[dict]:
+    """The types to choose from, under their groups; none while the cube is not there."""
+    from app.services.crime import police, police_query
+    if not police.is_ready():
+        return []
+    return [{"code": t["code"], "name": t["name"], "group": g["name"]}
+            for g in police_query.options()["groups"] for t in g["types"]]
+
+
 def known_group(d: dict, group: str) -> bool:
     return group == "" or (group in d["groups"] and allowed(group, "settlement"))
 
@@ -275,13 +301,17 @@ def catalogue(d: dict) -> dict:
     rows = sorted((_public(i) for i in d["info"].values()), key=lambda p: p["name"])
     files = [{"title": f["title"], "url": f["url"]} for f in _published()["report"]["files"]]
     return {**meta(d), "places": rows, "groups": d["groups"], "files": files,
-            "max_places": MAX_PLACES}
+            "types": offence_types(), "max_places": MAX_PLACES}
 
 
-def compare(d: dict, codes: list[str], group: str, with_peers: bool) -> dict:
-    out = {**meta(d), "group": group, "series": [series(d, c, group) for c in codes], "peers": None}
+def compare(d: dict, codes: list[str], group: str, with_peers: bool, type_code: int | None = None) -> dict:
+    everything, label = d, group
+    if type_code is not None:
+        d, group = with_type(d, type_code), str(type_code)
+        label = next(t["name"] for t in offence_types() if t["code"] == type_code)
+    out = {**meta(d), "group": label, "typed": type_code is not None, "series": [series(d, c, group) for c in codes], "peers": None}
     if with_peers:
-        found, rule = peers(d, codes[0])
+        found, rule = peers(d, codes[0], everything)
         out["peers"] = {"rule": rule, "places": [_public(d["info"][c]) for c in found],
                         "points": peer_series(d, found, group) if found else []}
     return out

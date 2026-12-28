@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from app.rate_limit import limiter
-from app.services.crime import police, police_geo, police_query, police_refresh
+from app.services.crime import police, police_geo, police_query, police_refresh, timeline
 
 router = APIRouter()
 _CACHE = {"Cache-Control": "public, max-age=3600"}
@@ -25,7 +25,7 @@ def _ready() -> None:
 
 
 def police_filter(
-    settlement: int | None = Query(None, description="סמל יישוב (למ\"ס)"),
+    settlement: int | None = Query(None, description="סמל יישוב (למ\"ס) או סמל מועצה אזורית"),
     area: int | None = Query(None, description="אזור סטטיסטי, חלוקת 2011, 8 ספרות"),
     station: str | None = Query(None, max_length=80, description="שם אזור התחנה"),
     group: int | None = Query(None, description="קוד קבוצת עבירות"),
@@ -77,6 +77,21 @@ def police_map(request: Request, response: Response, level: str = Query("settlem
         return _csv(f"crime-map-{level}", ["code", "name", "cases", "population", "cases_per_1000"],
                     ([i["code"], i["name"], i["label"] if i["small"] else i["count"],
                       i["population"], i["rate"]] for i in out["items"]))
+    response.headers.update(_CACHE)
+    return out
+
+
+@router.get("/map/timeline")
+@limiter.limit("60/minute")
+def police_timeline(request: Request, response: Response, level: str = Query("settlement"),
+                    grain: str = Query("year"), format: str = Query("json", pattern="^(json|csv)$"),
+                    f: police_query.Filter = Depends(police_filter)):
+    """Every place in every period: by settlement and year from 2010, else from 2021."""
+    out = _answer(timeline.view, level, f, grain)
+    if format == "csv":
+        return _csv(f"crime-timeline-{level}",
+                    ["code", "name", "year", "quarter", "cases", "cases_per_1000", "source"],
+                    timeline.csv_rows(out))
     response.headers.update(_CACHE)
     return out
 

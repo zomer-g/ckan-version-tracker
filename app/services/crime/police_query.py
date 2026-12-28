@@ -19,7 +19,7 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 
-from app.services.crime import model, police, police_geo, residents
+from app.services.crime import councils, model, police, police_geo, residents
 
 PAGE_MAX = 100
 CSV_MAX = 50_000
@@ -32,7 +32,7 @@ class Refused(ValueError):
 
 @dataclass(frozen=True)
 class Filter:
-    settlement: int | None = None
+    settlement: int | None = None  # a settlement, or a regional council
     area: int | None = None
     station: str | None = None
     group: int | None = None       # the police's code, StatisticGroupKod
@@ -44,7 +44,15 @@ class Filter:
         """The one predicate. ``facts`` and ``rows`` differ only in how they
         name the station."""
         sql, params = ["true"], []
-        for col, value in (("yeshuv_code", self.settlement), ("area_kod", self.area),
+        if self.settlement in councils.names():
+            sql.append("council = ?" if table == "facts" else
+                       "((yeshuv_code IS NULL AND municipal IN (SELECT raw FROM council_names WHERE code = ?)) "
+                       "OR yeshuv_code IN (SELECT yeshuv FROM council_members WHERE code = ?))")
+            params += [self.settlement] * (1 if table == "facts" else 2)
+        elif self.settlement is not None:
+            sql.append("yeshuv_code = ?")
+            params.append(self.settlement)
+        for col, value in (("area_kod", self.area),
                            ("group_code", self.group), ("type_code", self.type)):
             if value is not None:
                 sql.append(f"{col} = ?")
@@ -73,6 +81,11 @@ def _names(_build: str) -> dict:
         "WHERE area_code <> '' GROUP BY 1 ORDER BY 2")
     return {"groups": groups, "types": types,
             "settlements": {int(r["code"]): r["name"] for r in settlements},
+            "councils": sorted(r["c"] for r in police.fetch(
+                "SELECT DISTINCT council AS c FROM facts WHERE council IS NOT NULL")),
+            # Which years the police name a settlement in; in the others it has no figure.
+            "listed": {(r["c"], r["year"]) for r in police.fetch(
+                "SELECT DISTINCT yeshuv_code AS c, year FROM facts WHERE yeshuv_code IS NOT NULL")},
             "covered": {r["y"] for r in police.fetch(
                 "SELECT DISTINCT area_kod // 10000 AS y FROM facts WHERE area_kod IS NOT NULL")}}
 
@@ -144,7 +157,12 @@ def options() -> dict:
                     "types": [] if _untyped(c) else sorted(by_group.get(c, []), key=lambda t: t["name"])}
                    for c, name in sorted(n["groups"].items()) if c > 0],
         "settlements": [{"code": c, "name": name, "has_areas": c in n["covered"]}
-                        for c, name in n["settlements"].items()],
+                        for c, name in n["settlements"].items()]
+                       + sorted(({"code": c, "name": councils.names()[c], "has_areas": False}
+                                 for c in n["councils"]), key=lambda s: s["name"]),
+        # The council a settlement is counted in, for the settlements the map draws.
+        "members": {c: councils.member_of()[int(c)] for c in places("settlement")
+                    if int(c) in councils.member_of()},
         "stations": [r["name"] for r in police.fetch("SELECT name FROM stations ORDER BY name")],
         "source": police.SOURCE,
     }
@@ -183,8 +201,9 @@ def map_view(level: str, f: Filter) -> dict:
         f"WHERE {where} AND {col} IS NOT NULL GROUP BY 1", params)}
     shapes = places(level)
     known = names()
+    span = [y for y in years() if (f.year_from or 0) <= y <= (f.year_to or 9999)]
     covered = {"stat_area": lambda p: int(p["settlement"]) in known["covered"],
-               "settlement": lambda p: int(p["code"]) in known["settlements"],
+               "settlement": lambda p: any((int(p["code"]), y) in known["listed"] for y in span),
                "station": lambda p: True}[level]
 
     def inside(p):  # a place filter leaves the places it is about
@@ -193,7 +212,6 @@ def map_view(level: str, f: Filter) -> dict:
                 and (f.station is None or level != "station" or f.station == p["code"]))
 
     # A rate is a year's: over part of a year it would read as a low one.
-    span = [y for y in years() if (f.year_from or 0) <= y <= (f.year_to or 9999)]
     whole = bool(span) and all(years()[y]["quarters"] >= 4 for y in span)
     items = []
     # Under a filter of another level only places with cases are listed: a zero
@@ -212,17 +230,39 @@ def map_view(level: str, f: Filter) -> dict:
         pop = (residents.average(residents.by_settlement().get(code, {}), span)
                if level == "settlement" else (p or {}).get("population"))
         rate = model.rate_per_1000(n, pop) if whole and level != "station" else None
-        items.append({"code": code, "name": _place_name(level, code, p), **model.shown_count(n),
-                      "population": pop,
+        items.append({"code": code, "name": _place_name(level, code, p), "kind": "place",
+                      **model.shown_count(n), "population": pop,
                       "rate": round(rate / len(span), 1) if rate is not None else None})
+    has_place = f"{col} IS NOT NULL"
+    if level == "settlement" and f.settlement is None and f.area is None:
+        has_place = f"({has_place} OR council IS NOT NULL)"
+        items += _council_items(where, params, span, whole, every=f.station is None)
     total = _count(f)
     placed = police.fetch(f"SELECT count(DISTINCT case_no) AS n FROM facts WHERE {where} "
-                          f"AND {col} IS NOT NULL", params)[0]["n"]
+                          f"AND {has_place}", params)[0]["n"]
     return {"level": level, "unit": "case", "years": span, "full_years": whole,
             "total": model.shown_count(total), "without_place": model.shown_count(total - placed),
-            "without_shape": sum(1 for i in items if i["code"] not in shapes),
+            "without_shape": sum(1 for i in items if i["kind"] == "place" and i["code"] not in shapes),
             "population_year": residents.basis(span) if level == "settlement" else police_geo.POPULATION_YEAR,
             "items": items, "source": police.SOURCE}
+
+
+def _council_items(where: str, params: list, span: list[int], whole: bool, every: bool) -> list[dict]:
+    """Regional councils, for the map to fill the settlements counted in them."""
+    counts = {r["c"]: r["n"] for r in police.fetch(
+        f"SELECT council AS c, count(DISTINCT case_no) AS n FROM facts "
+        f"WHERE {where} AND council IS NOT NULL GROUP BY 1", params)}
+    out = []
+    for code in names()["councils"]:
+        n = counts.get(code, 0)
+        if not n and not every:
+            continue
+        pop = residents.average(councils.residents().get(code, {}), span)
+        rate = model.rate_per_1000(n, pop) if whole else None
+        out.append({"code": str(code), "name": councils.names()[code], "kind": "council",
+                    **model.shown_count(n), "population": pop,
+                    "rate": round(rate / len(span), 1) if rate is not None else None})
+    return out
 
 
 def _place_name(level: str, code: str, p: dict | None) -> str:

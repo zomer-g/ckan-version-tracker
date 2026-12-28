@@ -670,6 +670,11 @@ def test_the_crime_page_is_published_everywhere_at_once():
     page = open(os.path.join(front, "pages", "crime", "CrimePage.tsx"), encoding="utf-8").read()
     assert seo.CRIME_TITLE in page, "CrimePage's useDocumentTitle must equal CRIME_TITLE"
     assert '"/projects/crime"' in open(os.path.join(front, "components", "Navbar.tsx"), encoding="utf-8").read()
+    guide = seo._STATIC["/projects/crime/guide"]
+    assert '("/projects/crime/guide",' in src and not guide.noindex
+    assert any(p.match("/projects/crime/guide") for p in seo._SPA_ROUTES)
+    assert guide.title in open(os.path.join(front, "pages", "crime", "CrimeGuidePage.tsx"), encoding="utf-8").read()
+    assert 'path="/projects/crime/guide"' in open(os.path.join(front, "App.tsx"), encoding="utf-8").read()
 
 
 class _Man:
