@@ -125,6 +125,12 @@ _STATIC: dict[str, PageMeta] = {
                      "מפה, מגמה לאורך השנים, השוואה בין יישובים וטבלה להורדה."),
         canonical_path="/projects/crime",
     ),
+    "/projects/crime/guide": PageMeta(
+        title="פשיעה לעם: תיעוד הנתונים, המקורות והעיבוד",
+        description=("מאיפה נתוני הפשיעה, אילו יישובים מופיעים בהם, איך נספרים תיקי חקירה, "
+                     "מה נעשה בקבצים ומה אי אפשר ללמוד מהם."),
+        canonical_path="/projects/crime/guide",
+    ),
     "/projects/engagements": PageMeta(
         title="דוחות התקשרויות — משרדי הממשלה בטבלה אחת",
         description="דוחות ההתקשרויות הרבעוניים של משרדי הממשלה, מאוחדים מאלפי קובצי אקסל: ספק, מטרה, סכום, אופן רכישה ופטור ממכרז — עם קישור לקובץ המקורי.",
@@ -260,6 +266,7 @@ _SPA_ROUTES = tuple(re.compile(p) for p in (
     r"^/knesset/guide$",
     r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|engagements|models|crime|1933)$",
     r"^/projects/models/[^/]+$",
+    r"^/projects/crime/guide$",
     r"^/projects/1933/(decision|request)$",
     r"^/rationale/[^/]+$",
     r"^/admin(/.*)?$",

@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { TypePicker } from "./police";
 
 export const ready = true;
 
@@ -23,9 +24,9 @@ type Meta = {
   years: number[]; source_change: number; police_ready: boolean; partial: Record<string, string>;
   overlap: { foi: number; police: number }; source: string; population_source: string;
 };
-type Catalogue = Meta & { places: Place[]; groups: string[]; files: { title: string; url: string }[]; max_places: number };
+type Catalogue = Meta & { places: Place[]; groups: string[]; types: { code: number; name: string; group: string }[]; files: { title: string; url: string }[]; max_places: number };
 type Comparison = Meta & {
-  group: string; series: Series[];
+  group: string; typed: boolean; series: Series[];
   peers: null | {
     rule: { ratio: number; clusters: number; year: number } | null; places: Place[]; points: PeerPoint[];
   };
@@ -72,6 +73,7 @@ export default function CompareTab() {
   const codes = (params.get("cplaces") ?? DEFAULT_PLACES).split(",").filter(Boolean).slice(0, 5);
   const peers = params.get("cvs") === "peers";
   const group = params.get("cgroup") ?? "";
+  const type = params.get("ctype") ?? "";
   const measure: Measure = params.get("cmeasure") === "count" ? "count" : "rate";
   const shown = peers ? codes.slice(0, 1) : codes;
 
@@ -83,7 +85,7 @@ export default function CompareTab() {
   }, { replace: true });
 
   const query = shown.length
-    ? `/compare?places=${shown.join(",")}${group ? `&group=${encodeURIComponent(group)}` : ""}${peers ? "&peers=true" : ""}`
+    ? `/compare?places=${shown.join(",")}${type ? `&type=${type}` : group ? `&group=${encodeURIComponent(group)}` : ""}${peers ? "&peers=true" : ""}`
     : null;
   const cmp = useGet<Comparison>(query);
   const byCode = useMemo(() => new Map(cat.data?.places.map((p) => [p.code, p])), [cat.data]);
@@ -129,11 +131,20 @@ export default function CompareTab() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.8rem 1.5rem", alignItems: "end" }}>
           <label style={{ display: "grid", gap: "0.25rem", maxWidth: "100%" }}>
             <span className="text-sm text-muted">קבוצת עבירות</span>
-            <select value={group} onChange={(e) => set({ cgroup: e.target.value || null })} style={{ minHeight: 40, maxWidth: "100%" }}>
+            <select value={group} onChange={(e) => set({ cgroup: e.target.value || null, ctype: null })} style={{ minHeight: 40, maxWidth: "100%" }}>
               <option value="">כל התיקים</option>
               {(cat.data?.groups ?? []).map((g) => <option key={g} value={g}>{g}</option>)}
             </select>
           </label>
+          {(cat.data?.types.length ?? 0) > 0 && (
+            <div style={{ display: "grid", gap: "0.25rem", minWidth: "min(100%, 15rem)" }}>
+              <span className="text-sm text-muted">סוג עבירה (מ-2021)</span>
+              {group && !cat.data!.types.some((t) => t.group === group)
+                ? <span className="text-muted">אין פילוח בקבוצה הזאת</span>
+                : <TypePicker types={cat.data!.types} value={type} group={group || undefined}
+                    onPick={(v, g) => set({ ctype: v || null, ...(v ? { cgroup: g } : {}) })} />}
+            </div>
+          )}
           <Toggle legend="מה מודדים" value={measure} options={[["rate", "ל-1,000 תושבים"], ["count", "מספר תיקים"]]}
             onChange={(v) => set({ cmeasure: v === "count" ? "count" : null })} />
         </div>
@@ -325,7 +336,7 @@ function Chart({ d, measure, colorOf }: { d: Comparison; measure: Measure; color
         {years.filter((y) => (y - years[0]) % step === 0).map((y) => (
           <text key={y} x={X(y)} y={H - 10} textAnchor="middle" fontSize={12} style={{ fill: "var(--text-muted)" }}>{y}{partial(y) ? "*" : ""}</text>
         ))}
-        {has(d.source_change) && (
+        {has(d.source_change) && !d.typed && (
           <g>
             <line x1={change} x2={change} y1={M.t - 8} y2={H - M.b} style={{ stroke: "var(--text-muted)" }} strokeWidth={1.5} />
             <text x={change} y={14} textAnchor="middle" direction="rtl" fontSize={12} fontWeight={600} style={{ fill: "var(--text)" }}>שינוי מקור 2020/2021</text>
@@ -403,7 +414,9 @@ function Peers({ d }: { d: Comparison }) {
 }
 
 function Notes({ d, measure }: { d: Comparison; measure: Measure }) {
-  const notes = [
+  const notes = d.typed ? [
+    "סוגי עבירה מופיעים רק בקובצי המשטרה, ולכן הסדרה מתחילה ב-2021. תשובות חופש המידע ל-2010 עד 2020 מפרטות קבוצות עבירה בלבד.",
+  ] : [
     `עד 2020 המספרים הם מתשובות המשטרה לבקשות חופש מידע, ומ-${d.source_change} מקובצי המשטרה. בינואר עד מרץ 2021, שנמצאים בשני המקורות, יש ${nf(d.overlap.foi)} תיקים בתשובות ו-${nf(d.overlap.police)} בקבצים. הקו נקטע במעבר ביניהם.`,
     "2020 היא סכום של שלוש תשובות, שכל אחת מהן מכסה חלק אחר של השנה.",
   ];
@@ -420,7 +433,7 @@ function Notes({ d, measure }: { d: Comparison; measure: Measure }) {
     notes.push("״אין נתון״ אינו אפס. ברוב השנים מ-2014 המשטרה מפרטת כ-200 עד 250 יישובים, ושאר היישובים נספרים בתוך המועצה האזורית שלהם.");
   }
   if (d.series.some((s) => s.kind === "council")) {
-    notes.push("מועצה אזורית נספרת בלי היישובים שהמשטרה מפרטת בנפרד. ב-2010 עד 2013 (עיגול חלול) המספר הוא סכום של היישובים במועצה, כי בשנים האלה פורסמו יישובים בלבד.");
+    notes.push("מועצה אזורית נספרת בלי היישובים שהמשטרה מפרטת בנפרד." + (d.typed ? "" : " ב-2010 עד 2013 (עיגול חלול) המספר הוא סכום של היישובים במועצה, כי בשנים האלה פורסמו יישובים בלבד."));
   }
   if (d.series.some((s) => s.points.some((p) => p.small))) notes.push("מספר של 1 עד 4 תיקים מוצג כ״פחות מ-5״ בטבלה, ואין לו נקודה בגרף.");
   if (d.group) notes.push("תיק אחד יכול להופיע בכמה קבוצות עבירות, ולכן הקבוצות לא מסתכמות לסך התיקים.");

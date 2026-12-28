@@ -78,12 +78,26 @@ def load(directory: str | None = None) -> dict:
     db.execute("""
         CREATE TABLE stations AS SELECT row_number() OVER (ORDER BY name)::SMALLINT AS station_no, name
         FROM (SELECT DISTINCT station_area AS name FROM rows WHERE station_area IS NOT NULL)""")
+    # A case without a settlement of its own is its regional council's (councils.py).
+    from app.services.crime import councils
+    raw = [r[0] for r in db.execute("SELECT DISTINCT municipal FROM rows WHERE yeshuv_code IS NULL "
+                                    "AND municipal IS NOT NULL").fetchall()]
+    db.execute("CREATE TABLE council_names (raw VARCHAR, code INTEGER)")
+    db.execute("CREATE TABLE council_members (yeshuv INTEGER, code INTEGER)")
+    for table, pairs in (("council_names", [(n, c) for n in raw if (c := councils.code_of(n))]),
+                         ("council_members", list(councils.folded().items()))):
+        if pairs:                       # one statement: a thousand single inserts take seconds
+            db.execute(f"INSERT INTO {table} VALUES {', '.join(['(?, ?)'] * len(pairs))}",
+                       [v for pair in pairs for v in pair])
     db.execute("""
         CREATE TABLE facts AS
         SELECT r.year, r.quarter, r.case_no, r.yeshuv_code::INTEGER AS yeshuv_code,
                r.area_kod::INTEGER AS area_kod, s.station_no,
-               r.group_code::SMALLINT AS group_code, r.type_code::INTEGER AS type_code
-        FROM rows r LEFT JOIN stations s ON s.name = r.station_area""")
+               r.group_code::SMALLINT AS group_code, r.type_code::INTEGER AS type_code,
+               coalesce(m.code, n.code) AS council
+        FROM rows r LEFT JOIN stations s ON s.name = r.station_area
+        LEFT JOIN council_members m ON m.yeshuv = r.yeshuv_code
+        LEFT JOIN council_names n ON r.yeshuv_code IS NULL AND n.raw = r.municipal""")
     with _lock:
         _state.update(db=db, manifest=manifest, dir=directory)
     return manifest
