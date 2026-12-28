@@ -25,17 +25,17 @@ interface MapAnswer {
 }
 
 const LEVELS: { key: Level; label: string }[] = [
-  { key: "settlement", label: "יישובים ומועצות אזוריות" },
+  { key: "settlement", label: "יישובים ומועצות" },
   { key: "stat_area", label: "אזורים סטטיסטיים" },
   { key: "station", label: "תחנות משטרה" },
 ];
 const VIEWS = [
   { key: "time", label: "ציר זמן" },
   { key: "split", label: "לפני ואחרי" },
-  { key: "range", label: "סך הכול לטווח שנים" },
+  { key: "range", label: "טווח שנים" },
 ] as const;
 
-const FIELD: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.2rem", fontSize: "0.85rem" };
+const FIELD: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.2rem", minWidth: 0 };
 const NONE: MapItem[] = [];
 
 export default function MapTab() {
@@ -144,40 +144,43 @@ function View({ options }: { options: PoliceOptions }) {
         )}
       </FilterBar>
 
-      <div role="group" aria-label="תצוגת הזמן במפה" style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", marginBottom: "0.6rem" }}>
-        {VIEWS.map((v) => (
-          <button key={v.key} type="button" aria-pressed={v.key === view} style={{ minHeight: 40 }}
-            className={v.key === view ? "btn-primary" : "btn-secondary"}
-            onClick={() => patch({ view: v.key, ...(v.key === "range" ? {} : { from: null, to: null }) })}>{v.label}</button>
-        ))}
-      </div>
-
       {error && <Failed text={error} />}
       {shapes.error && <Failed text={shapes.error} />}
       {level === "stat_area" && wanted && !hasAreas && (
         <p role="status">במקום שנבחר אין בקבצים חלוקה לאזורים סטטיסטיים. המפה מציגה את כל האזורים בארץ.</p>
       )}
-      {time && view === "time" && <TimeSlider periods={periods} at={at} onAt={onAt} />}
-      {time && view === "split" && (
-        <TwoPeriods periods={periods} a={a} b={b}
-          onPick={(x, y) => patch({ a: periodKey(periods[x]), b: periodKey(periods[y]) })} />
-      )}
-      {time && view === "time" && total != null && (
-        <p style={{ margin: "0 0 0.6rem" }}>
-          <strong><Ltr>{shown(total).label}</Ltr></strong> תיקים נפתחו {city ? "ביישוב" : "בכל הארץ"} בתקופה הזאת, כולל תיקים שאין להם מקום במפה.
-        </p>
-      )}
-      {data && (
-        <p style={{ margin: "0 0 0.6rem" }}>
-          <strong><Ltr>{data.total.label}</Ltr></strong> תיקים נפתחו{" "}
-          {data.years.length > 1
-            ? <>בשנים <Ltr>{data.years[0]}</Ltr> עד <Ltr>{data.years[data.years.length - 1]}</Ltr></>
-            : <>בשנת <Ltr>{data.years[0]}</Ltr></>}
-          {data.without_place.label !== "0" && (
-            <>. ל-<Ltr>{data.without_place.label}</Ltr> מהם אין במקור {level === "station" ? "תחנה עם אזור" : level === "stat_area" ? "אזור סטטיסטי" : "יישוב או מועצה אזורית"}, והם אינם במפה</>
-          )}.
-        </p>
-      )}
+      <div className="card crime-time" style={{ padding: "0.55rem 0.8rem", marginBottom: "0.6rem", display: "grid", gap: "0.45rem" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.4rem 1rem" }}>
+          <div role="group" aria-label="תצוגת הזמן במפה" style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+            {VIEWS.map((v) => (
+              <button key={v.key} type="button" aria-pressed={v.key === view}
+                className={v.key === view ? "btn-primary" : "btn-secondary"}
+                onClick={() => patch({ view: v.key, ...(v.key === "range" ? {} : { from: null, to: null }) })}>{v.label}</button>
+            ))}
+          </div>
+          {time && view === "time" && total != null && (
+            <span style={{ fontSize: "0.9rem" }}>
+              <strong><Ltr>{shown(total).label}</Ltr></strong> תיקים נפתחו {city ? "ביישוב" : "בכל הארץ"} בתקופה הזאת, כולל תיקים שאין להם מקום במפה.{periods[at].partial && <strong> התקופה חלקית.</strong>}
+            </span>
+          )}
+          {data && (
+            <span style={{ fontSize: "0.9rem" }}>
+              <strong><Ltr>{data.total.label}</Ltr></strong> תיקים נפתחו{" "}
+              {data.years.length > 1
+                ? <>בשנים <Ltr>{data.years[0]}</Ltr> עד <Ltr>{data.years[data.years.length - 1]}</Ltr></>
+                : <>בשנת <Ltr>{data.years[0]}</Ltr></>}
+              {data.without_place.label !== "0" && (
+                <>. ל-<Ltr>{data.without_place.label}</Ltr> מהם אין במקור {level === "station" ? "תחנה עם אזור" : level === "stat_area" ? "אזור סטטיסטי" : "יישוב או מועצה אזורית"}, והם אינם במפה</>
+              )}.
+            </span>
+          )}
+        </div>
+        {time && view === "time" && <TimeSlider periods={periods} at={at} onAt={onAt} />}
+        {time && view === "split" && (
+          <TwoPeriods periods={periods} a={a} b={b}
+            onPick={(x, y) => patch({ a: periodKey(periods[x]), b: periodKey(periods[y]) })} />
+        )}
+      </div>
       {metric === "rate" && data && !data.full_years && (
         <p role="status">שיעור לתושב מוצג רק לשנים מלאות. בחרו שנים שפורסמו בהן ארבעה רבעונים.</p>
       )}
@@ -243,7 +246,7 @@ function View({ options }: { options: PoliceOptions }) {
         {level === "settlement" && !ranged && (
           <li>
             {periods.some((p) => p.source === "foi")
-              ? <>עד <Ltr>2020</Ltr> הנתונים הם מתשובות המשטרה לבקשות חופש מידע, ומ-<Ltr>2021</Ltr> מקובצי המשטרה באתר data.gov.il.</>
+              ? <>עד <Ltr>2020</Ltr> הנתונים הם מתשובות המשטרה לבקשות חופש מידע, ומ-<Ltr>2021</Ltr> מקובצי המשטרה באתר data.gov.il. הקו המקווקו בציר הזמן מסמן את המעבר.</>
               : <>ציר הזמן מתחיל ב-<Ltr>2021</Ltr>. לשנים קודמות פורסמו רק מספרים שנתיים לפי קבוצת עבירות.</>}
           </li>
         )}

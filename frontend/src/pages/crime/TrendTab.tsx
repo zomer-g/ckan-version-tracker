@@ -7,8 +7,8 @@ import {
 
 export const ready = true;
 
-interface Period extends Shown { year: number; quarter: number | null; partial: boolean; quarters: number | null }
-interface TrendAnswer { grain: "quarter" | "year"; yearly_only: boolean; total: Shown; data: Period[] }
+export interface Period extends Shown { year: number; quarter: number | null; partial: boolean; quarters: number | null }
+export interface TrendAnswer { grain: "quarter" | "year"; yearly_only: boolean; total: Shown; data: Period[] }
 interface BreakdownAnswer { by: "group" | "type" | null; total: Shown; data: (Shown & { code: number; name: string })[] }
 
 export default function TrendTab() {
@@ -30,7 +30,7 @@ function View({ options }: { options: PoliceOptions }) {
   return (
     <section aria-label="מגמה לאורך זמן">
       <FilterBar options={options}>
-        <label style={{ display: "flex", flexDirection: "column", gap: "0.2rem", fontSize: "0.85rem" }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
           <span>פירוט</span>
           <select style={{ padding: "0.35rem 0.5rem" }} value={trend.data?.yearly_only ? "year" : grain}
             disabled={trend.data?.yearly_only} onChange={(e) => patch({ grain: e.target.value === "year" ? "year" : null })}>
@@ -65,9 +65,7 @@ function View({ options }: { options: PoliceOptions }) {
           <Parts data={parts.data.data} onPick={parts.data.by === "group" ? (c) => patch({ group: String(c), type: null }) : undefined} />
         </div>
       )}
-      <PoliceNotes options={options}>
-        <li>שינוי במספר התיקים יכול לנבוע גם משינוי בדיווח, באכיפה או ברישום.</li>
-      </PoliceNotes>
+      <PoliceNotes options={options} />
     </section>
   );
 }
@@ -81,7 +79,7 @@ export function axisTop(max: number): number {
   return [1, 2, 4, 5, 10].map((k) => k * p).find((t) => t >= max) ?? 10 * p;
 }
 
-function Bars({ data }: { data: Period[] }) {
+export function Bars({ data }: { data: Period[] }) {
   const [at, setAt] = useState<number | null>(null);
   const top = axisTop(Math.max(...data.map((d) => d.count ?? 0), 0));
   const H = 220;

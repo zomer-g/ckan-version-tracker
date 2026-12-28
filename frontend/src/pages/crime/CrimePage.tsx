@@ -12,6 +12,22 @@ import OutcomesTab, { ready as outcomesReady } from "./OutcomesTab";
 import TableTab, { ready as tableReady } from "./TableTab";
 import SourcesTab, { ready as sourcesReady } from "./SourcesTab";
 
+/** Denser than the site's 44px controls where there is a mouse; a touch screen keeps 44px. */
+const CSS = `
+  .crime-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.5rem; margin-top: 0.5rem }
+  .crime-head h1 { margin: 0; font-size: 1.6rem }
+  .crime-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem }
+  .crime-filters { display: flex; flex-wrap: wrap; gap: 0.5rem 0.6rem; align-items: end }
+  .crime-filters > * { flex: 1 1 8.4rem; margin: 0; font-size: 0.8rem }
+  .crime-filters > .crime-years { flex-basis: 11rem }
+  @media (max-width: 640px) {
+    .crime-page :is(.crime-tabs, .crime-time) button { padding-inline: 0.7rem }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .crime-page :is(.crime-tabs, .crime-time) button { min-height: 36px; padding-block: 0.25rem }
+    .crime-page .crime-filters :is(select, input), .crime-page .crime-time select { min-height: 36px !important; height: 36px }
+  }`;
+
 const ALL = [
   { key: "map", label: "מפה", ready: mapReady, Tab: MapTab },
   { key: "trend", label: "מגמה", ready: trendReady, Tab: TrendTab },
@@ -28,12 +44,12 @@ export default function CrimePage() {
   const active = tabs.find((t) => t.key === params.get("tab")) ?? tabs[0];
 
   return (
-    <div className="container">
-      <h1>פשיעה לעם</h1>
-      <p>תיקי חקירה שנפתחו, לא כלל העבירות. המספרים תלויים גם בנכונות לדווח ובפעילות המשטרה. <Link to="/projects/crime/guide">תיעוד: המקורות, העיבוד והמגבלות</Link></p>
-      {active ? (
-        <>
-          <div role="tablist" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+    <div className="container crime-page">
+      <style>{CSS}</style>
+      <div className="crime-head">
+        <h1>פשיעה לעם</h1>
+        {active && (
+          <div role="tablist" className="crime-tabs">
             {tabs.map((t) => (
               <button
                 key={t.key} type="button" role="tab" aria-selected={t.key === active.key}
@@ -44,9 +60,13 @@ export default function CrimePage() {
               </button>
             ))}
           </div>
-          <active.Tab />
-        </>
-      ) : <p>העמוד בבנייה.</p>}
+        )}
+      </div>
+      <p style={{ margin: "0.5rem 0 0.7rem" }}>
+        <strong>אלה נתוני אכיפה, לא מדד לפשיעה.</strong> הם סופרים תיקים שהמשטרה פתחה.{" "}
+        <Link to="/projects/crime/enforcement">מה ההבדל</Link> · <Link to="/projects/crime/guide">תיעוד הנתונים</Link>
+      </p>
+      {active ? <active.Tab /> : <p>העמוד בבנייה.</p>}
     </div>
   );
 }

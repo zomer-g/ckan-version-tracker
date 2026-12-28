@@ -132,6 +132,12 @@ _STATIC: dict[str, PageMeta] = {
                      "מה נעשה בקבצים ומה אי אפשר ללמוד מהם."),
         canonical_path="/projects/crime/guide",
     ),
+    "/projects/crime/enforcement": PageMeta(
+        title="פשיעה או אכיפה: מה נתוני המשטרה מודדים",
+        description=("נתוני המשטרה הם נתוני אכיפה: תיקים שנפתחו, לא כלל העבירות. "
+                     "איך תת-דיווח ועבירות חשיפה, כמו סמים, משפיעים על המספרים."),
+        canonical_path="/projects/crime/enforcement",
+    ),
     # KEEP IN SYNC with useDocumentTitle in AviationPage.tsx.
     "/projects/aviation": PageMeta(
         title=AVIATION_TITLE,
@@ -274,7 +280,7 @@ _SPA_ROUTES = tuple(re.compile(p) for p in (
     r"^/knesset/guide$",
     r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|engagements|models|crime|aviation|1933)$",
     r"^/projects/models/[^/]+$",
-    r"^/projects/crime/guide$",
+    r"^/projects/crime/(guide|enforcement)$",
     r"^/projects/1933/(decision|request)$",
     r"^/rationale/[^/]+$",
     r"^/admin(/.*)?$",
