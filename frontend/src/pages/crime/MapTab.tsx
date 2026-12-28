@@ -14,7 +14,7 @@ const PoliceMap = lazy(() => import("./PoliceMap"));
 export interface MapItem extends Shown { code: string; name: string; population: number | null; rate: number | null }
 interface MapAnswer {
   level: Level; years: number[]; full_years: boolean; total: Shown; without_place: Shown;
-  population_year: number; items: MapItem[];
+  population_year: number | null; items: MapItem[];
 }
 
 const LEVELS: { key: Level; label: string }[] = [
@@ -109,7 +109,7 @@ function View({ options }: { options: PoliceOptions }) {
             <>
               <strong>{chosen.name}</strong>: <Ltr>{chosen.label}</Ltr> תיקים
               {chosen.rate != null && <>, <Ltr>{chosen.rate}</Ltr> ל-1,000 תושבים בשנה</>}
-              {chosen.population != null && <> (<Ltr>{num(chosen.population)}</Ltr> תושבים ב-<Ltr>{data?.population_year}</Ltr>)</>}
+              {chosen.population != null && <> (<Ltr>{num(chosen.population)}</Ltr> תושבים {data?.population_year != null ? <>ב-<Ltr>{data.population_year}</Ltr></> : "בממוצע לשנים האלה"})</>}
             </>
           ) : "למקום שנבחר אין נתונים בקובצי המשטרה."}
           {chosen && <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", marginTop: "0.4rem" }}>
@@ -131,9 +131,14 @@ function View({ options }: { options: PoliceOptions }) {
       )}
 
       <PoliceNotes options={options}>
-        {level !== "station" && (
+        {level === "settlement" && (
           <li>
-            השיעור מחושב לפי אוכלוסיית <Ltr>{options.population_year}</Ltr> של הלמ&quot;ס, רק במקום שיש בו 1,000 תושבים ומעלה.
+            השיעור מחושב לפי אוכלוסיית היישוב באותה שנה לפי הלמ&quot;ס (מ-<Ltr>2025</Ltr> לפי <Ltr>2024</Ltr>), רק ביישוב שיש בו 1,000 תושבים ומעלה.
+          </li>
+        )}
+        {level === "stat_area" && (
+          <li>
+            השיעור מחושב לפי אוכלוסיית האזור ב-<Ltr>{options.population_year}</Ltr>, השנה האחרונה שהלמ&quot;ס פרסמה לפי חלוקת <Ltr>2011</Ltr>, רק באזור שיש בו 1,000 תושבים ומעלה.
           </li>
         )}
         {level === "stat_area" && <li>האזורים הם לפי חלוקת 2011, כפי שהמשטרה מפרסמת. באזור מוצגות ארבע קבוצות עבירה והסך הכול.</li>}

@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import os
+import re
 
 import pytest
 
@@ -11,7 +12,7 @@ os.environ.setdefault("JWT_SECRET_KEY", "test")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.services.crime import (police, police_build, police_geo, police_layers,  # noqa: E402
+from app.services.crime import (model, police, police_build, police_geo, police_layers,  # noqa: E402
                                 police_refresh)
 
 PROPERTY, BODY, PERSON, SEX = ("עבירות כלפי הרכוש", "עבירות נגד גוף", "עבירות נגד אדם", "עבירות מין")
@@ -97,6 +98,27 @@ def test_map_rates_zeros_and_places_without_data(api):
     assert r["without_shape"] == 1 and r["total"]["count"] == 50
 
 
+def test_a_settlements_rate_is_the_one_of_the_comparison(api):
+    """One place in one year has one rate, whichever tab shows it."""
+    from app.services.crime import residents
+    pop = residents.by_settlement()["5000"]
+    one = api("map", level="settlement", year_from=2024, year_to=2024).json()
+    tlv = {i["code"]: i for i in one["items"]}["5000"]
+    assert one["population_year"] == 2024 and tlv["population"] == pop["2024"]
+    assert tlv["rate"] == model.rate_per_1000(tlv["count"], pop["2024"])
+    last = api("map", level="settlement", year_from=2025, year_to=2025).json()
+    assert last["population_year"] == 2024                     # the last one published
+    assert api("map", level="stat_area", year_from=2025, year_to=2025).json()["population_year"] == 2022
+
+
+def test_residents_over_several_years():
+    from app.services.crime import residents
+    pop = {"2022": 1000, "2023": 2000}
+    assert residents.average(pop, [2022, 2023, 2024]) == 1667
+    assert residents.average(pop, [2021]) == 1000 and residents.average({}, [2022]) is None
+    assert residents.basis([2024, 2025]) == 2024 and residents.basis([2023, 2024]) is None
+
+
 def test_a_rate_is_a_years_and_only_of_whole_years(api):
     two = items(api("map", level="stat_area", year_from=2024, year_to=2025))["50000511"]
     assert (two["count"], two["rate"]) == (94, 23.5)
@@ -166,7 +188,7 @@ def test_table_withholds_and_the_download_does_not(api):
 
 def test_csv_of_map_and_trend_hide_small_counts(api):
     text = api("map", level="settlement", year_from=2025, year_to=2025, format="csv").content.decode("utf-8-sig")
-    assert "4000,חיפה,פחות מ-5,," in text
+    assert re.search(r"^4000,חיפה,פחות מ-5,\d*,\r?$", text, re.M)      # no rate either
     assert api("trend", format="csv").text.count("\n") == 11
 
 

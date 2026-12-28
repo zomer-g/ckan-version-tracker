@@ -19,7 +19,7 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 
-from app.services.crime import model, police, police_geo
+from app.services.crime import model, police, police_geo, residents
 
 PAGE_MAX = 100
 CSV_MAX = 50_000
@@ -207,7 +207,10 @@ def map_view(level: str, f: Filter) -> dict:
         if p is None or not n:
             if not n and (p is None or crossed or not covered(p) or not inside(p)):
                 continue
-        pop = (p or {}).get("population")
+        # A settlement's residents are those of the years asked about, as in the
+        # comparison tab; an area has them for one year only.
+        pop = (residents.average(residents.by_settlement().get(code, {}), span)
+               if level == "settlement" else (p or {}).get("population"))
         rate = model.rate_per_1000(n, pop) if whole and level != "station" else None
         items.append({"code": code, "name": _place_name(level, code, p), **model.shown_count(n),
                       "population": pop,
@@ -218,7 +221,8 @@ def map_view(level: str, f: Filter) -> dict:
     return {"level": level, "unit": "case", "years": span, "full_years": whole,
             "total": model.shown_count(total), "without_place": model.shown_count(total - placed),
             "without_shape": sum(1 for i in items if i["code"] not in shapes),
-            "population_year": police_geo.POPULATION_YEAR, "items": items, "source": police.SOURCE}
+            "population_year": residents.basis(span) if level == "settlement" else police_geo.POPULATION_YEAR,
+            "items": items, "source": police.SOURCE}
 
 
 def _place_name(level: str, code: str, p: dict | None) -> str:

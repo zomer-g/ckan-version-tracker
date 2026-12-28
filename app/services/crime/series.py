@@ -28,6 +28,7 @@ import time
 
 from app.services import settlement_index as si
 from app.services.crime.model import MIN_POPULATION, SMALL_COUNT, allowed, rate_per_1000, shown_count
+from app.services.crime.residents import population
 
 logger = logging.getLogger(__name__)
 
@@ -195,14 +196,6 @@ def value(d: dict, code: str, group: str, year: int) -> int | None:
     if group == "":
         return n
     return (n or 0) if (code, year) in d["grouped"] else None
-
-
-def population(pop: dict[str, int], year: int) -> int | None:
-    """Residents that year, or in the nearest published year before it, or in the first."""
-    if not pop:
-        return None
-    before = [y for y in pop if int(y) <= year]
-    return pop[max(before) if before else min(pop)]
 
 
 def point(d: dict, code: str, group: str, year: int) -> dict:

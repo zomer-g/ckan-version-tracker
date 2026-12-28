@@ -6,7 +6,8 @@
 
 Shapes are simplified to about ten metres: they are drawn, not measured. CBS
 publishes population on the 2011 division for every year 2015-2022
-(``cbs-pub_file``); 2022 is the last, and it is the one used for every rate.
+(``cbs-pub_file``); 2022 is the last, and it is the one used for an area's rate.
+A settlement's rate takes the residents of each year (``residents.py``).
 """
 from __future__ import annotations
 
