@@ -3102,6 +3102,60 @@ async def _key_columns(table: str) -> frozenset[str]:
 
 _DIGITS = re.compile(r"\d+")
 
+# A text filter on an index-leading column (the deals register's settlement) is
+# answered through the column's own values: the few names that contain the
+# typed text are found by hopping along the index, and the rows by equality.
+# Same rows as the ILIKE, without reading the 3.2 M of them (seconds, against
+# 0.6 s at most for the biggest settlement, measured 2026-12-28). A column with
+# more distinct values than this is not a list of names and keeps the ILIKE.
+_MAX_DISTINCT = 3000
+_many_values: dict[tuple[str, str], float] = {}
+
+
+async def _matching_values(table: str, col: str, val: str) -> list[str] | None:
+    """The values of ``col`` that contain ``val``, or None for "use ILIKE"."""
+    hit = _many_values.get((table, col))
+    if hit is not None and time.monotonic() - hit < _KEY_COLS_TTL_S:
+        return None
+    c, t = _qi(col), _qi(table)
+    try:
+        async with public_read() as conn:
+            row = await conn.fetchrow(
+                f"""WITH RECURSIVE d AS (
+                      (SELECT {c}::text AS v, 1 AS n FROM {t}
+                        WHERE {c} IS NOT NULL ORDER BY {c} LIMIT 1)
+                      UNION ALL
+                      SELECT (SELECT x.{c}::text FROM {t} x
+                               WHERE x.{c} > d.v ORDER BY x.{c} LIMIT 1), d.n + 1
+                        FROM d WHERE d.v IS NOT NULL AND d.n <= {_MAX_DISTINCT})
+                    SELECT count(v) AS seen,
+                           array_agg(v) FILTER (WHERE v ILIKE $1) AS found FROM d""",
+                f"%{val}%")
+    except PublicReadBusy:
+        raise
+    except Exception:  # noqa: BLE001 — the ILIKE gives the same rows, slower
+        logger.info("append: values of %s.%s unreadable", table, col, exc_info=True)
+        return None
+    if row["seen"] > _MAX_DISTINCT:
+        _many_values[(table, col)] = time.monotonic()
+        return None
+    return list(row["found"] or [])
+
+
+async def _exact_filters(table: str, filters: dict[str, str]) -> dict[str, list[str]]:
+    """The text filters that can be an equality, with the values to look for."""
+    if not filters:
+        return {}
+    keys = await _key_columns(table)
+    out: dict[str, list[str]] = {}
+    for col, val in filters.items():
+        if col not in keys or val is None or val == "" or _DIGITS.fullmatch(str(val).strip()):
+            continue
+        found = await _matching_values(table, col, str(val))
+        if found is not None:
+            out[col] = found
+    return out
+
 
 def _number_variants(val: str) -> list[str]:
     """The spellings a register uses for one number: as typed, without leading
@@ -3113,6 +3167,7 @@ def _number_variants(val: str) -> list[str]:
 def _build_where(
     cols: list[str], q: str | None, filters: dict[str, str], start_param: int,
     key_cols: frozenset[str] | set[str] = frozenset(),
+    exact: dict[str, list[str]] | None = None,
 ) -> tuple[str, list]:
     """Build a WHERE clause: optional free-text ``q`` (every term ILIKE'd across
     every column, terms ANDed) AND per-column ILIKE ``filters``. Only known
@@ -3120,7 +3175,8 @@ def _build_where(
 
     A filter that is a plain number on a column in ``key_cols`` (see
     _key_columns) is an equality instead: גוש 6186 means that block, not every
-    block whose number contains 6186, and only the equality can use the index."""
+    block whose number contains 6186, and only the equality can use the index.
+    ``exact`` holds text filters already resolved to values (_exact_filters)."""
     conds: list[str] = []
     params: list = []
     p = start_param
@@ -3138,6 +3194,9 @@ def _build_where(
         if col in key_cols and _DIGITS.fullmatch(v):
             conds.append(f"{_qi(col)} = ANY(${p}::text[])")
             params.append(_number_variants(v))
+        elif exact and col in exact:
+            conds.append(f"{_qi(col)} = ANY(${p}::text[])")
+            params.append(exact[col])
         else:
             conds.append(f"{_qi(col)}::text ILIKE ${p}")
             params.append(f"%{val}%")
@@ -3253,7 +3312,8 @@ async def query(
 
     vcond, params = validity_where(as_of=as_of, current=current, has_last_seen=has_seen)
     where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1,
-                                  key_cols=await _key_columns(table) if filters else frozenset())
+                                  key_cols=await _key_columns(table) if filters else frozenset(),
+                                  exact=await _exact_filters(table, filters))
     params = params + wparams
     select_cols = _select_list(cols, geo)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
@@ -3477,7 +3537,8 @@ async def iter_csv(
     direction = "ASC" if str(order).lower() == "asc" else "DESC"
     vcond, params = validity_where(as_of=as_of, current=current, has_last_seen=has_seen)
     where, wparams = _build_where(cols, q, filters, start_param=len(params) + 1,
-                                  key_cols=await _key_columns(table) if filters else frozenset())
+                                  key_cols=await _key_columns(table) if filters else frozenset(),
+                                  exact=await _exact_filters(table, filters))
     params = params + wparams
     select_cols = _select_list(cols, geo)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
