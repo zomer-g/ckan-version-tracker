@@ -970,6 +970,24 @@ export default function AdminPage() {
     setProcessing((prev) => { const n = new Set(prev); n.delete(id); return n; });
   };
 
+  // Publication, the other half of the pair above: a hidden dataset stays
+  // tracked and administered here, and every public address of it answers 404.
+  const handleToggleHidden = async (id: string, hidden: boolean) => {
+    setProcessing((prev) => new Set(prev).add(id));
+    try {
+      const updated = await datasetsApi.update(id, { hidden });
+      setAllDatasets((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, status: updated.status } : d))
+      );
+      setPollToast({ id, ok: true, msg: hidden ? "הוסתר מהאתר" : "פורסם ✓" });
+      setTimeout(() => setPollToast(null), 4000);
+    } catch (e: any) {
+      setPollToast({ id, ok: false, msg: e?.message || "שגיאה בעדכון" });
+      setTimeout(() => setPollToast(null), 4000);
+    }
+    setProcessing((prev) => { const n = new Set(prev); n.delete(id); return n; });
+  };
+
   const handleUpdateStorageMode = async (
     id: string,
     storage_mode: "full_snapshot" | "append_only",
@@ -2687,6 +2705,27 @@ export default function AdminPage() {
                           onChange={(e) => handleToggleActive(ds.id, e.target.checked)}
                         />
                         {ds.is_active ? "פעיל" : "מושהה"}
+                      </label>
+                      <label
+                        title="מאגר מוסתר ממשיך להישמר ולהתעדכן, אבל לא מופיע באתר ואי אפשר לפתוח אותו או את הגרסאות שלו בלי הרשאת ניהול."
+                        style={{
+                          display: "flex", alignItems: "center", gap: "0.35rem",
+                          fontSize: "0.75rem", whiteSpace: "nowrap", cursor: "pointer",
+                          padding: "0.3rem 0.6rem", borderRadius: "4px",
+                          border: `1px solid ${ds.status === "hidden" ? "var(--tint-warn-bd)" : "var(--border)"}`,
+                          background: ds.status === "hidden" ? "var(--tint-warn-bg)" : "transparent",
+                          color: ds.status === "hidden" ? "var(--warning)" : "var(--text-muted)",
+                          fontWeight: ds.status === "hidden" ? 600 : 400,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`מוסתר מהאתר — ${ds.title}`}
+                          checked={ds.status === "hidden"}
+                          disabled={processing.has(ds.id)}
+                          onChange={(e) => handleToggleHidden(ds.id, e.target.checked)}
+                        />
+                        מוסתר
                       </label>
                       <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
                         <button

@@ -54,6 +54,9 @@ class TrackRequest(BaseModel):
 class UpdateRequest(BaseModel):
     poll_interval: int | None = None
     is_active: bool | None = None
+    # Unpublish (true) or publish again (false): status 'active' <-> 'hidden'.
+    # See app/services/dataset_visibility.py.
+    hidden: bool | None = None
     title: str | None = None
     organization_id: str | None = None  # "" or null to clear; UUID to assign
     storage_mode: str | None = None  # "full_snapshot" | "append_only"
@@ -1640,6 +1643,26 @@ async def update_tracked(
     if body.is_active is not None:
         reactivated = bool(body.is_active) and not ds.is_active
         ds.is_active = body.is_active
+    if body.hidden is not None:
+        from app.services.dataset_visibility import HIDDEN_STATUS
+        # Only between these two: a pending or rejected request, or a merged
+        # duplicate, has its own way back into the catalog.
+        if ds.status not in ("active", HIDDEN_STATUS):
+            raise HTTPException(
+                status_code=409,
+                detail="אפשר להסתיר או לפרסם רק מאגר שכבר אושר",
+            )
+        # Rows in the append DB are readable from the public SQL console
+        # whatever the status says, so hiding such a dataset would only look
+        # like hiding it.
+        from app.services import storage_client as storage
+        if body.hidden and storage.dataset_archives_neon(ds):
+            raise HTTPException(
+                status_code=409,
+                detail="השורות של המאגר זמינות בקונסולת ה-SQL הציבורית, "
+                       "ולכן הסתרה לא תסגור אותו",
+            )
+        ds.status = HIDDEN_STATUS if body.hidden else "active"
     if body.storage_mode is not None:
         ds.storage_mode = _validate_storage_mode(body.storage_mode)
     if body.resource_ids is not None:

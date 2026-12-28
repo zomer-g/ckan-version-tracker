@@ -314,7 +314,7 @@ export const datasets = {
       method: "POST",
       body: JSON.stringify({ source_type: "govmap", source_url, title, poll_interval }),
     }),
-  update: (id: string, data: { poll_interval?: number; is_active?: boolean; title?: string; organization_id?: string | null; storage_mode?: "full_snapshot" | "append_only"; append_key?: string | null; upload_mode?: "full" | "local_only"; storage_target?: StorageTarget; history_window_days?: number | null; capture_changes?: boolean; resource_ids?: string[]; dismiss_new_resources?: boolean; scraper_config_merge?: Record<string, unknown> }) =>
+  update: (id: string, data: { poll_interval?: number; is_active?: boolean; hidden?: boolean; title?: string; organization_id?: string | null; storage_mode?: "full_snapshot" | "append_only"; append_key?: string | null; upload_mode?: "full" | "local_only"; storage_target?: StorageTarget; history_window_days?: number | null; capture_changes?: boolean; resource_ids?: string[]; dismiss_new_resources?: boolean; scraper_config_merge?: Record<string, unknown> }) =>
     request<TrackedDataset>(`/datasets/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
