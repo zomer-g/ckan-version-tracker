@@ -79,6 +79,7 @@ class PageMeta:
 
 
 DEALS_TITLE = 'עסקאות נדל"ן של רשות המסים — מחירי דירות שנמכרו'
+CRIME_TITLE = "נתוני פשיעה לפי יישוב — מפה, מגמה והשוואה"
 
 # ── static routes ───────────────────────────────────────────────────────────
 # Written out rather than derived from the router: these strings are the search
@@ -117,11 +118,12 @@ _STATIC: dict[str, PageMeta] = {
         description='פריטים בשכבות GovMap שנמצאים מחוץ לגבולות ישראל, איו"ש והמרחב הימי: לפי גוף מפרסם ושכבה, עם רשימה מלאה של הפריטים להורדה.',
         canonical_path="/projects/abroad",
     ),
-    # noindex until its first tab is live (docs/crime-project/parallel-work.md).
+    # KEEP IN SYNC with useDocumentTitle in CrimePage.tsx.
     "/projects/crime": PageMeta(
-        title="פשיעה לעם",
+        title=CRIME_TITLE,
+        description=("תיקי חקירה שפתחה משטרת ישראל, לפי יישוב, אזור סטטיסטי, תחנה וסוג עבירה: "
+                     "מפה, מגמה לאורך השנים, השוואה בין יישובים וטבלה להורדה."),
         canonical_path="/projects/crime",
-        noindex=True,
     ),
     "/projects/engagements": PageMeta(
         title="דוחות התקשרויות — משרדי הממשלה בטבלה אחת",

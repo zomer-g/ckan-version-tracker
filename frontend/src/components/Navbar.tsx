@@ -148,6 +148,7 @@ export default function Navbar() {
         { to: "/projects/nadlan", label: t("nav.nadlan", 'נדל"ן לעם') },
         { to: "/projects/deals", label: t("nav.deals", 'עסקאות נדל"ן') },
         { to: "/projects/prices", label: t("nav.prices", "שקיפות מחירים") },
+        { to: "/projects/crime", label: t("nav.crime", "פשיעה לעם") },
         { to: "/projects/engagements", label: t("nav.engagements", "דוחות התקשרויות") },
         { to: "/projects/models", label: t("nav.models", "מודלים של בניינים") },
         // The rationale and the decision-1933 analysis used to sit under
