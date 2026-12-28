@@ -79,6 +79,7 @@ class PageMeta:
 
 
 DEALS_TITLE = 'עסקאות נדל"ן של רשות המסים — מחירי דירות שנמכרו'
+AVIATION_TITLE = "תעופה בישראל — הודעות NOTAM, אזורים אסורים ונתיבי טיסה"
 CRIME_TITLE = "נתוני פשיעה לפי יישוב — מפה, מגמה והשוואה"
 
 # ── static routes ───────────────────────────────────────────────────────────
@@ -124,6 +125,13 @@ _STATIC: dict[str, PageMeta] = {
         description=("תיקי חקירה שפתחה משטרת ישראל, לפי יישוב, אזור סטטיסטי, תחנה וסוג עבירה: "
                      "מפה, מגמה לאורך השנים, השוואה בין יישובים וטבלה להורדה."),
         canonical_path="/projects/crime",
+    ),
+    # KEEP IN SYNC with useDocumentTitle in AviationPage.tsx.
+    "/projects/aviation": PageMeta(
+        title=AVIATION_TITLE,
+        description=("הודעות NOTAM, אזורים אסורים ומוגבלים, אזורי רחפנים, נתיבי טיסה ושדות תעופה "
+                     "על מפה אחת, עם מסמכי הפמ\"ת של רשות התעופה האזרחית. לא לניווט."),
+        canonical_path="/projects/aviation",
     ),
     "/projects/engagements": PageMeta(
         title="דוחות התקשרויות — משרדי הממשלה בטבלה אחת",
@@ -258,7 +266,7 @@ _SPA_ROUTES = tuple(re.compile(p) for p in (
     r"^/cbs/feedback$",
     r"^/data/(explore|guide|normalize)$",
     r"^/knesset/guide$",
-    r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|engagements|models|crime|1933)$",
+    r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|engagements|models|crime|aviation|1933)$",
     r"^/projects/models/[^/]+$",
     r"^/projects/1933/(decision|request)$",
     r"^/rationale/[^/]+$",
