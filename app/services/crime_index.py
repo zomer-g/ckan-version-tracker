@@ -11,10 +11,10 @@ The area code is the national 8-digit form (settlement * 10000 + area) of the
 CBS **2011** division, the same one the socio-economic index uses
 (``nadlan_query.stat_areas`` -> ``socio.yishuv_stat``), not the 2022 one.
 
-Rates need residents, and CBS publishes population only on the 2022 division.
-Each 2022 area is put into the 2011 area that holds its point-on-surface and
-its population (2024) is added there: an estimate, said as such, used for
-every year.
+Rates need residents. CBS publishes population on this same 2011 division for
+every year 2015-2022 (``cbs-pub_file``); the last, 2022, is attached by code and
+used for every year. (Before 28.12.2026 the 2024 figures of the 2022 division
+were moved here by point-in-polygon, an estimate the published table replaces.)
 
 Each 2011 area also gets its point-on-surface, socio-economic cluster, main
 use and neighbourhood (GovMap layer 22, the latest load; 1,718 of 3,187 areas
@@ -23,9 +23,12 @@ within a kilometre, its settlement, the areas of the same cluster and the
 country. Areas without cases in a year count as zero when their settlement is
 in that year's file.
 
-Only 2023 onwards: the 2021 and 2022 files hold about half as many cases
-(Tel Aviv 20,220 and 17,345 rows against 36,573 in 2023), a change in what is
-published rather than in crime, so they would fake a trend.
+2021 and 2022 were left out until 28.12.2026 because their tables held about
+half as many cases, which was read as a change in what is published. It was a
+load fault: an unclosed quote in the source's file made whole stretches of rows
+the text of one cell, in data.gov.il's datastore and so in ours
+(services/csv_repair). A year whose table still holds such cells is skipped
+(``whole_sql``) until it is read again.
 
 Everything is read once a day into a few dictionaries (about 3,000 areas), so a
 card costs no query for this part. A failed build keeps the previous copy.
@@ -38,8 +41,8 @@ import math
 import time
 
 from app.services import append_store, postgis_schema
-from app.services.nadlan_index import (STAT_AREA_POP_SRC, STAT_AREA_SOCIO_SRC,
-                                       STAT_AREA_SRC, _t)
+from app.services.crime.police_geo import STAT_AREA_TABLE
+from app.services.nadlan_index import STAT_AREA_SOCIO_SRC, _t
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,8 @@ CRIME_TABLES: dict[int, str] = {
     2025: "append_crime_records_data_69a37f7d",
     2024: "append_crime_records_data_a7958e37",
     2023: "append_crime_records_data_daa38036",
+    2022: "append_crime_records_data_5fe1a12f",
+    2021: "append_crime_records_data_97dc679b",
 }
 HOODS = "idx.govmap_22_bd519a1c_f6a7046f"
 SOURCE = "משטרת ישראל, נתוני פשיעה לפי אזור סטטיסטי (data.gov.il); הלמ\"ס; מפ\"י (שכונות). דרך גרסאות לעם"
@@ -92,27 +97,24 @@ def groups_sql(table: str) -> str:
         GROUP BY 1, 2"""
 
 
-def population_sql(pg: str) -> str:
-    """2011 area -> residents, summed from the 2022 areas whose point-on-surface
-    lies in it."""
+def whole_sql(table: str) -> str:
+    """False while some cell holds rows an unclosed quote took in: no cell of
+    these files has a line break of its own."""
+    cells = " OR ".join(f'position(chr(10) in "{c}") > 0' for c in (
+        "StatisticType", "StatisticGroup", "PoliceStation", "Yeshuv", "municipalName", "StatisticArea"))
     return f"""
-        WITH a22 AS (
-            SELECT DISTINCT ON (btrim(a."YISHUV_STAT_2022")) btrim(a."YISHUV_STAT_2022") AS k,
-                   {pg}.ST_PointOnSurface(a.geom) AS p
-            FROM {_t(STAT_AREA_SRC)} a
-            WHERE a.last_seen IS NULL AND a.geom IS NOT NULL
-            ORDER BY 1, a.first_seen DESC
-        )
-        SELECT k11, sum(pop)::bigint AS pop FROM (
-            SELECT nullif(btrim(pop."Pop_Total"), '')::numeric AS pop,
-                   (SELECT btrim(b."YISHUV_STAT11") FROM {_t(STAT_AREA_SOCIO_SRC)} b
-                    WHERE b.last_seen IS NULL AND b.geom OPERATOR({pg}.&&) a22.p
-                      AND {pg}.ST_Contains(b.geom, a22.p) LIMIT 1) AS k11
-            FROM a22 LEFT JOIN {_t(STAT_AREA_POP_SRC)} pop
-                   ON btrim(pop."YISHUV_STAT22") = a22.k
-        ) j
-        WHERE k11 IS NOT NULL AND pop IS NOT NULL
-        GROUP BY k11"""
+        SELECT NOT EXISTS (SELECT 1 FROM public.{append_store._qi(table)}
+                           WHERE last_seen IS NULL AND ({cells})) AS ok"""
+
+
+def population_sql() -> str:
+    """2011 area -> its residents in 2022, as CBS published them."""
+    return f"""
+        SELECT DISTINCT ON (btrim("YISHUV_STAT11")) btrim("YISHUV_STAT11") AS k11,
+               nullif(btrim("Pop_Total"), '')::numeric::bigint AS pop
+        FROM {STAT_AREA_TABLE}
+        WHERE last_seen IS NULL
+        ORDER BY btrim("YISHUV_STAT11"), first_seen DESC"""
 
 
 def meta_sql(pg: str) -> str:
@@ -223,11 +225,14 @@ async def index() -> dict | None:
 
 
 async def warm() -> None:
-    """Build the index at boot, in the background. Never raises."""
+    """Build the index at boot, in the background, and then the police figures
+    behind /api/crime (services/crime/police_refresh). Never raises."""
     try:
         await _build()
     except Exception:  # noqa: BLE001
         logger.warning("crime index: warm-up failed", exc_info=True)
+    from app.services.crime import police_refresh
+    await police_refresh.boot()
 
 
 def _refresh_in_background() -> None:
@@ -244,11 +249,11 @@ async def _build() -> dict | None:
         try:
             by_year = {}
             for year, table in CRIME_TABLES.items():
-                if await _exists(table):
+                if await _exists(table) and (await _fetch(whole_sql(table)))[0]["ok"]:
                     by_year[year] = {"tot": await _fetch(totals_sql(table)),
                                      "grp": await _fetch(groups_sql(table))}
             pg = postgis_schema.qschema()
-            _state["data"] = fold(by_year, await _fetch(population_sql(pg)),
+            _state["data"] = fold(by_year, await _fetch(population_sql()),
                                   await _fetch(meta_sql(pg)))
             _state["at"] = time.monotonic()
         except Exception as e:  # keep the old copy; try again in ten minutes

@@ -104,8 +104,12 @@ def test_sql_counts_cases_not_rows_and_reads_the_2011_polygons():
     assert 'count(DISTINCT "FictiveIDNumber")' in ci.totals_sql("t")
     assert 'count(DISTINCT "FictiveIDNumber")' in ci.groups_sql("t")
     assert "last_seen IS NULL" in ci.totals_sql("t")
-    pop = ci.population_sql("postgis")
-    assert "ST_PointOnSurface" in pop and "YISHUV_STAT11" in pop and "Pop_Total" in pop
+    # The population CBS publishes on the 2011 division itself, by code.
+    pop = ci.population_sql()
+    assert "ST_" not in pop and "YISHUV_STAT11" in pop and "Pop_Total" in pop
+    # 2021 and 2022 count too, but not while their tables hold swallowed rows.
+    assert sorted(ci.CRIME_TABLES) == [2021, 2022, 2023, 2024, 2025]
+    assert "chr(10)" in ci.whole_sql("t") and "last_seen IS NULL" in ci.whole_sql("t")
     meta = ci.meta_sql("postgis")
     assert ci.HOODS in meta and "eshkol_madad2021" in meta and "max(_first_seen)" in meta
     area = pc.area_median_sql("postgis")
@@ -191,6 +195,25 @@ def test_stale_crime_index_answers_at_once_and_refreshes_in_background(monkeypat
         assert len(builds) == 2 and await ci.index() == {"v": 2}
 
     asyncio.run(run())
+
+
+def test_a_year_with_swallowed_rows_is_left_out(monkeypatch):
+    seen = []
+
+    async def fetch(sql):
+        if "NOT EXISTS" in sql:
+            return [{"ok": "5fe1a12f" not in sql}]
+        if "to_regclass" in sql:
+            return [{"ok": True}]
+        seen.append(sql)
+        return []
+
+    monkeypatch.setattr(ci, "_fetch", fetch)
+    monkeypatch.setattr(ci, "_state", {"at": 0.0, "data": None})
+    monkeypatch.setattr(ci, "_lock", asyncio.Lock())
+    out = asyncio.run(ci._build())
+    assert sorted(out["years"]) == [2021, 2023, 2024, 2025]
+    assert not any("5fe1a12f" in s for s in seen)
 
 
 def test_warm_never_raises(monkeypatch):

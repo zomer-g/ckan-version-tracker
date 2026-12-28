@@ -84,12 +84,12 @@ _NAME = {"settlement": "yeshuv", "station": "station", "stat_area": "area_name"}
 
 
 def _cube_sql(level: str) -> list[str]:
-    """Counted on integers (place, group, type, a 64-bit hash of the case id):
+    """Counted on integers (place, group, type, case number):
     distinct counts over text took minutes. Names are joined at the end."""
     code, raw = (x.replace("{none}", NO_PLACE) for x in _PLACE[level])
     allowed = f"g.grp IN {_in(model.AREA_GROUPS)}" if level == "stat_area" else "true"
     name = f"arg_max({_NAME[level]}, year)" if level in _NAME else "NULL::VARCHAR"
-    counted = "year, quarter, count(DISTINCT cid)::INTEGER AS cases FROM k GROUP BY"
+    counted = "year, quarter, count(DISTINCT case_no)::INTEGER AS cases FROM k GROUP BY"
     return [f"""
         CREATE OR REPLACE TEMP TABLE places AS
         SELECT row_number() OVER ()::INTEGER AS pid, * FROM (
@@ -97,7 +97,7 @@ def _cube_sql(level: str) -> list[str]:
                    {name} AS newest_name
             FROM rows GROUP BY ALL)""", f"""
         CREATE OR REPLACE TEMP TABLE k AS
-        SELECT DISTINCT p.pid, r.year, r.quarter, r.group_code AS gk, r.type_code AS tk, r.cid
+        SELECT DISTINCT p.pid, r.year, r.quarter, r.group_code AS gk, r.type_code AS tk, r.case_no
         FROM (SELECT *, {code} AS area_code, {raw} AS raw_place FROM rows) r
         JOIN places p ON p.area_code = r.area_code
                      AND p.raw_place IS NOT DISTINCT FROM r.raw_place""", f"""
@@ -168,14 +168,18 @@ def build(files: dict[int, dict], out: str) -> dict:
             src, alias = col.split(" AS ")
             db.execute(f"CREATE TEMP TABLE {table} AS SELECT {key}, "
                        f"coalesce(arg_max({src}, year), '{NO_PLACE}') AS {alias} FROM t GROUP BY 1")
+        # A case is an id within its year's file (three ids appear in two years).
+        db.execute("CREATE TEMP TABLE case_ids AS SELECT row_number() OVER ()::INTEGER AS case_no, "
+                   "year, id FROM (SELECT DISTINCT year, id FROM t)")
         db.execute("""
             CREATE TABLE rows AS
-            SELECT t.* EXCLUDE (g, ty), gn.grp, tn.typ, s.name AS station_area, hash(id) AS cid
-            FROM t LEFT JOIN group_names gn ON gn.group_code IS NOT DISTINCT FROM t.group_code
+            SELECT t.* EXCLUDE (g, ty), gn.grp, tn.typ, s.name AS station_area, c.case_no
+            FROM t JOIN case_ids c ON c.year = t.year AND c.id = t.id
+                   LEFT JOIN group_names gn ON gn.group_code IS NOT DISTINCT FROM t.group_code
                    LEFT JOIN type_names tn ON tn.type_code IS NOT DISTINCT FROM t.type_code
                    LEFT JOIN stations s ON s.code = t.station_code""")
         db.execute("DROP TABLE t")
-        db.execute(f"COPY (SELECT * EXCLUDE (cid) FROM rows ORDER BY year, yeshuv_code, area_kod, quarter, id) "
+        db.execute(f"COPY (SELECT * FROM rows ORDER BY year, yeshuv_code, area_kod, quarter, id) "
                    f"TO '{rows}' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 50000)")
         for level in police.LEVELS:
             path = os.path.join(tmp, f"cube_{level}.parquet").replace("'", "''")
@@ -185,9 +189,9 @@ def build(files: dict[int, dict], out: str) -> dict:
             logger.info("crime police: cube %s at %.0fs", level, time.monotonic() - t0)
         years = {}
         for y, n, cases, q, area, settled in db.execute("""
-                SELECT year, count(*), count(DISTINCT id), max(quarter),
-                       count(DISTINCT id) FILTER (area_kod IS NOT NULL),
-                       count(DISTINCT id) FILTER (yeshuv_code IS NOT NULL)
+                SELECT year, count(*), count(DISTINCT case_no), max(quarter),
+                       count(DISTINCT case_no) FILTER (area_kod IS NOT NULL),
+                       count(DISTINCT case_no) FILTER (yeshuv_code IS NOT NULL)
                 FROM rows GROUP BY 1 ORDER BY 1""").fetchall():
             f = files.get(y, {})
             years[str(y)] = {"rows": n, "cases": cases, "quarters": q, "cases_with_area": area,
@@ -203,3 +207,18 @@ def build(files: dict[int, dict], out: str) -> dict:
     shutil.rmtree(out, ignore_errors=True)
     os.replace(tmp, out)
     return manifest
+
+
+def main(spec_path: str, out: str) -> None:
+    """``python -m app.services.crime.police_build spec.json out``: the build in
+    a process of its own, so its memory goes back to the system when it ends."""
+    with open(spec_path, encoding="utf-8") as fh:
+        files = {int(y): v for y, v in json.load(fh).items()}
+    print(json.dumps(build(files, out), ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    import sys
+
+    logging.basicConfig(level=logging.INFO)
+    main(sys.argv[1], sys.argv[2])

@@ -57,7 +57,10 @@ def station_areas() -> dict[str, str]:
 
 
 def load(directory: str | None = None) -> dict:
-    """Load the cubes of ``directory`` into memory; returns the manifest."""
+    """Open the build in ``directory``; returns its manifest.
+
+    ``facts`` (one narrow row per offence, all integers) is held in memory and
+    answers the page; the cubes and the full rows are read from their files."""
     import duckdb
 
     directory = directory or data_dir()
@@ -69,9 +72,18 @@ def load(directory: str | None = None) -> dict:
     db = duckdb.connect(config={"threads": 2, "memory_limit": "512MB"})
     for level in LEVELS:
         file = os.path.join(directory, f"cube_{level}.parquet").replace("'", "''")
-        db.execute(f"CREATE TABLE cube_{level} AS SELECT * FROM read_parquet('{file}')")
+        db.execute(f"CREATE VIEW cube_{level} AS SELECT * FROM read_parquet('{file}')")
     rows = os.path.join(directory, "rows.parquet").replace("'", "''")
     db.execute(f"CREATE VIEW rows AS SELECT * FROM read_parquet('{rows}')")
+    db.execute("""
+        CREATE TABLE stations AS SELECT row_number() OVER (ORDER BY name)::SMALLINT AS station_no, name
+        FROM (SELECT DISTINCT station_area AS name FROM rows WHERE station_area IS NOT NULL)""")
+    db.execute("""
+        CREATE TABLE facts AS
+        SELECT r.year, r.quarter, r.case_no, r.yeshuv_code::INTEGER AS yeshuv_code,
+               r.area_kod::INTEGER AS area_kod, s.station_no,
+               r.group_code::SMALLINT AS group_code, r.type_code::INTEGER AS type_code
+        FROM rows r LEFT JOIN stations s ON s.name = r.station_area""")
     with _lock:
         _state.update(db=db, manifest=manifest, dir=directory)
     return manifest
@@ -79,6 +91,11 @@ def load(directory: str | None = None) -> dict:
 
 def is_ready() -> bool:
     return _state["db"] is not None
+
+
+def directory() -> str:
+    """Where the loaded build lives (its geo_<level>.json are served from there)."""
+    return _state["dir"] or data_dir()
 
 
 def manifest() -> dict:
