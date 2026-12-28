@@ -1,0 +1,178 @@
+{
+ "edition": "2/26",
+ "effective_from": "2026-11-26",
+ "extracted": "2026-12-28",
+ "layers": [
+  {
+   "key": "restricted_areas",
+   "title": "אזורים אסורים, מוגבלים ומסוכנים (א-17)",
+   "records": 93,
+   "shapes": 93,
+   "matched": 72,
+   "review": 21,
+   "unchecked": 0
+  },
+  {
+   "key": "drone_prohibited_areas",
+   "title": "אזורים אסורים לכטב\"ם קטן, LLU (א-17)",
+   "records": 73,
+   "shapes": 73,
+   "matched": 73,
+   "review": 0,
+   "unchecked": 0
+  },
+  {
+   "key": "drone_flying_areas",
+   "title": "אזורי טיסה לכטב\"ם (ב-09)",
+   "records": 43,
+   "shapes": 43,
+   "matched": 40,
+   "review": 3,
+   "unchecked": 0
+  },
+  {
+   "key": "nature_areas",
+   "title": "שמורות טבע, גנים ואתרי קינון (א-17 נספח ה')",
+   "records": 544,
+   "shapes": 544,
+   "matched": 523,
+   "review": 21,
+   "unchecked": 0
+  },
+  {
+   "key": "airfields",
+   "title": "שדות תעופה ומנחתים",
+   "records": 23,
+   "shapes": 23,
+   "matched": 20,
+   "review": 3,
+   "unchecked": 0
+  },
+  {
+   "key": "helipads",
+   "title": "מנחתי מסוקים",
+   "records": 13,
+   "shapes": 13,
+   "matched": 11,
+   "review": 2,
+   "unchecked": 0
+  },
+  {
+   "key": "lla_drone_activities",
+   "title": "פעילויות רחפנים, LLA",
+   "records": 21,
+   "shapes": 18,
+   "matched": 0,
+   "review": 21,
+   "unchecked": 0
+  },
+  {
+   "key": "offshore_rigs",
+   "title": "אסדות ימיות",
+   "records": 3,
+   "shapes": 3,
+   "matched": 0,
+   "review": 3,
+   "unchecked": 0
+  },
+  {
+   "key": "published_lines",
+   "title": "קווי הגבלה וגבולות",
+   "records": 2,
+   "shapes": 2,
+   "matched": 0,
+   "review": 0,
+   "unchecked": 2
+  },
+  {
+   "key": "control_zones",
+   "title": "אזורי פיקוח CTR, ATZ ו-CTA",
+   "records": 39,
+   "shapes": 39,
+   "matched": 0,
+   "review": 1,
+   "unchecked": 38
+  },
+  {
+   "key": "tma",
+   "title": "TMA",
+   "records": 9,
+   "shapes": 9,
+   "matched": 0,
+   "review": 0,
+   "unchecked": 9
+  },
+  {
+   "key": "fir",
+   "title": "FIR",
+   "records": 1,
+   "shapes": 1,
+   "matched": 0,
+   "review": 0,
+   "unchecked": 1
+  },
+  {
+   "key": "runways",
+   "title": "מסלולים",
+   "records": 42,
+   "shapes": 42,
+   "matched": 37,
+   "review": 2,
+   "unchecked": 3
+  },
+  {
+   "key": "cvfr_points",
+   "title": "נקודות דיווח CVFR",
+   "records": 198,
+   "shapes": 198,
+   "matched": 198,
+   "review": 0,
+   "unchecked": 0
+  },
+  {
+   "key": "cvfr_routes",
+   "title": "נתיבי CVFR",
+   "records": 275,
+   "shapes": 275,
+   "matched": 272,
+   "review": 3,
+   "unchecked": 0
+  },
+  {
+   "key": "light_aviation_points",
+   "title": "נקודות תעופה ספורטיבית",
+   "records": 215,
+   "shapes": 215,
+   "matched": 215,
+   "review": 0,
+   "unchecked": 0
+  },
+  {
+   "key": "light_aviation_routes",
+   "title": "נתיבי תעופה ספורטיבית",
+   "records": 229,
+   "shapes": 229,
+   "matched": 222,
+   "review": 0,
+   "unchecked": 7
+  },
+  {
+   "key": "ifr_points",
+   "title": "נקודות IFR",
+   "records": 93,
+   "shapes": 93,
+   "matched": 93,
+   "review": 0,
+   "unchecked": 0
+  },
+  {
+   "key": "ifr_routes",
+   "title": "נתיבי IFR",
+   "records": 140,
+   "shapes": 140,
+   "matched": 140,
+   "review": 0,
+   "unchecked": 0
+  }
+ ]
+}
