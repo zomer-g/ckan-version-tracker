@@ -37,7 +37,9 @@ import os
 import re
 import socket
 import ssl
+import time
 import uuid as _uuid
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 
 from app.pg_ssl import asyncpg_ssl_for
@@ -3143,6 +3145,81 @@ def _build_where(
     return (" WHERE " + " AND ".join(conds)) if conds else "", params
 
 
+# ── the "total" beside a page of rows ────────────────────────────────────────
+# Every page of /rows and datastore_search carries how many rows match. With no
+# filter, or a substring one, that count(*) reads the whole table: measured
+# 2026-12-28, one view of the 3.2 M-row deals register was one full read (7 s)
+# for 50 rows that came straight off the first_seen index, and the dataset page
+# asks twice. The number only moves when the table does, so it is kept until
+# the table's own change counters move.
+_COUNT_TTL_S = 6 * 3600.0
+_COUNT_MAX = 2000
+_count_cache: "OrderedDict[tuple, tuple[float, tuple, int]]" = OrderedDict()
+_count_running: dict[tuple, asyncio.Future] = {}
+
+
+async def _change_mark(table: str) -> tuple | None:
+    """What the table's contents are, as cheaply as Postgres can say it: its
+    write counters, plus the file it lives in (TRUNCATE moves no counter but
+    does replace the file). The counters may trail a commit by some seconds.
+    None when unreadable, which means "count as before"."""
+    try:
+        async with public_read() as conn:
+            r = await conn.fetchrow(
+                """SELECT c.oid::bigint AS oid, c.relfilenode::bigint AS file,
+                          s.n_tup_ins, s.n_tup_upd, s.n_tup_del
+                     FROM pg_class c
+                     JOIN pg_namespace n ON n.oid = c.relnamespace
+                     JOIN pg_stat_user_tables s ON s.relid = c.oid
+                    WHERE n.nspname = 'public' AND c.relname = $1""", table)
+        return tuple(int(v or 0) for v in r.values()) if r else None
+    except PublicReadBusy:
+        raise
+    except Exception:  # noqa: BLE001
+        logger.info("append: change counters of %s unreadable", table, exc_info=True)
+        return None
+
+
+async def _count_rows(sql: str, params: list) -> int:
+    async with public_read() as conn:
+        return int(await conn.fetchval(sql, *params))
+
+
+async def cached_count(table: str, sql: str, params: list) -> int:
+    """``sql`` (a count over ``table`` alone), run once per state of the table.
+
+    Requests for a count already running wait for it, without holding a
+    connection, and share its outcome, a time-out included."""
+    # Read BEFORE counting: rows landing in between then change the mark, and
+    # the next request counts again.
+    mark = await _change_mark(table)
+    if mark is None:
+        return await _count_rows(sql, params)
+    key = (table, sql, repr(params))
+    hit = _count_cache.get(key)
+    if hit and hit[1] == mark and time.monotonic() - hit[0] < _COUNT_TTL_S:
+        _count_cache.move_to_end(key)
+        return hit[2]
+    run_key = (key, mark)
+    running = _count_running.get(run_key)
+    if running is None:
+        running = asyncio.ensure_future(_count_rows(sql, params))
+        _count_running[run_key] = running
+
+        def _done(f: asyncio.Future) -> None:
+            _count_running.pop(run_key, None)
+            if f.cancelled() or f.exception() is not None:
+                return
+            _count_cache[key] = (time.monotonic(), mark, f.result())
+            _count_cache.move_to_end(key)
+            while len(_count_cache) > _COUNT_MAX:
+                _count_cache.popitem(last=False)
+
+        running.add_done_callback(_done)
+    # Shielded: one visitor leaving must not cancel the count for the others.
+    return await asyncio.shield(running)
+
+
 async def query(
     table: str,
     *,
@@ -3182,8 +3259,8 @@ async def query(
     select_cols = _select_list(cols, geo)
     source = latest_source(table, cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
+    total = await cached_count(table, f'SELECT count(*) FROM {source}{where}', params)
     async with public_read() as conn:
-        total = int(await conn.fetchval(f'SELECT count(*) FROM {source}{where}', *params))
         rows = await conn.fetch(
             f'SELECT {select_cols} FROM {source}{where} '
             f'ORDER BY {_qi(sort_col)} {direction} NULLS LAST '
@@ -3342,12 +3419,12 @@ async def datastore_search(
     source = latest_source(table, all_cols, key_col=latest_key, order_col=latest_order,
                            where=vcond)
 
+    total = None
+    if include_total:
+        count_sql = (f"SELECT count(*) FROM ({select} FROM {source}{where}) d"
+                     if distinct else f"SELECT count(*) FROM {source}{where}")
+        total = await cached_count(table, count_sql, params)
     async with public_read() as conn:
-        total = None
-        if include_total:
-            count_sql = (f"SELECT count(*) FROM ({select} FROM {source}{where}) d"
-                         if distinct else f"SELECT count(*) FROM {source}{where}")
-            total = int(await conn.fetchval(count_sql, *params))
         recs = await conn.fetch(
             f"{select} FROM {source}{where}{order} "
             f"LIMIT ${len(params)+1} OFFSET ${len(params)+2}",
