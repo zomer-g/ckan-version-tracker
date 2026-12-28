@@ -659,6 +659,19 @@ def test_deals_title_matches_what_people_search_and_the_react_title():
     assert seo.DEALS_TITLE in page, "DealsPage's useDocumentTitle must equal DEALS_TITLE"
 
 
+def test_the_crime_page_is_published_everywhere_at_once():
+    from app.api import seo as seo_api
+    meta = seo._STATIC["/projects/crime"]
+    assert not meta.noindex and "תיקי חקירה" in meta.description
+    assert "noindex" not in seo.head_html(meta)
+    src = open(seo_api.__file__, encoding="utf-8").read()
+    assert '("/projects/crime",' in src
+    front = os.path.join(os.path.dirname(__file__), "..", "frontend", "src")
+    page = open(os.path.join(front, "pages", "crime", "CrimePage.tsx"), encoding="utf-8").read()
+    assert seo.CRIME_TITLE in page, "CrimePage's useDocumentTitle must equal CRIME_TITLE"
+    assert '"/projects/crime"' in open(os.path.join(front, "components", "Navbar.tsx"), encoding="utf-8").read()
+
+
 class _Man:
     def __init__(self, id, label_he, prefix, short=None):
         self.id, self.label_he, self.ckan_id_prefix, self.methodology_short_he = id, label_he, prefix, short

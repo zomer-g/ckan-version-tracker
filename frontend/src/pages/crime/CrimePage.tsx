@@ -22,7 +22,7 @@ const ALL = [
 ];
 
 export default function CrimePage() {
-  useDocumentTitle("פשיעה לעם");
+  useDocumentTitle("נתוני פשיעה לפי יישוב — מפה, מגמה והשוואה");
   const [params, setParams] = useSearchParams();
   const tabs = ALL.filter((t) => t.ready);
   const active = tabs.find((t) => t.key === params.get("tab")) ?? tabs[0];
