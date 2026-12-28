@@ -160,3 +160,11 @@ def test_the_default_order_can_use_the_first_seen_index(db, sort, order, expecte
     """NULLS LAST on a NOT NULL column only rules its index out."""
     asyncio.run(append_store.query("append_x", sort=sort, order=order))
     assert expected in db.page_sql
+
+
+@pytest.mark.parametrize("kw", [{"filters": {"settlement": "חדרה"}}, {"q": "חדרה"}])
+def test_a_filtered_page_does_not_walk_the_first_seen_index(db, kw):
+    """It read the whole register in first_seen order to find one gush."""
+    asyncio.run(append_store.query("append_x", **kw))
+    assert " WHERE " in db.page_sql
+    assert 'ORDER BY "first_seen" DESC NULLS LAST LIMIT' in db.page_sql
