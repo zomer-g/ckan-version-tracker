@@ -40,6 +40,7 @@ const DealsPage = lazyPage(() => import("./pages/DealsPage"));
 const PricesPage = lazyPage(() => import("./pages/PricesPage"));
 const CrimePage = lazyPage(() => import("./pages/crime/CrimePage"));
 const CrimeGuidePage = lazyPage(() => import("./pages/crime/CrimeGuidePage"));
+const AviationPage = lazyPage(() => import("./pages/aviation/AviationPage"));
 const QuestionsPage = lazyPage(() => import("./pages/QuestionsPage"));
 const EngagementsPage = lazyPage(() => import("./pages/EngagementsPage"));
 const OrganizationsPage = lazyPage(() => import("./pages/OrganizationsPage"));
@@ -193,6 +194,7 @@ export default function App() {
           {/* Not in the menu until its first tab is ready. */}
           <Route path="/projects/crime" element={<CrimePage />} />
           <Route path="/projects/crime/guide" element={<CrimeGuidePage />} />
+          <Route path="/projects/aviation" element={<AviationPage />} />
           <Route path="/projects/engagements" element={<EngagementsPage />} />
           <Route path="/projects/models" element={<ModelsPage />} />
           <Route path="/projects/models/:modelId" element={<ModelPage />} />
