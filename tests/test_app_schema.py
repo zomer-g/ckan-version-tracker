@@ -43,7 +43,8 @@ CREATED_IN_APP_LATER = {"api_access_log", "history_parts", "health_runs",  # 068
                         "building_plans", "building_models", "building_model_plans",  # 088
                         "building_model_jobs", "building_model_parcels", "building_model_spend",  # 089, 090
                         "building_files",  # 091
-                        "crime_sources"}  # 095
+                        "crime_sources",  # 095
+                        "stored_aggregates"}  # 096
 
 
 def test_migration_moves_exactly_the_runtime_app_tables():

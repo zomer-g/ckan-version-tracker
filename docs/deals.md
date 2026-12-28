@@ -70,10 +70,15 @@ building, and one such row moves an average by millions.
 * **`total` is capped at 10,000** and reports `total_capped: true` past it. An
   exact count of a city's whole history is real compute for a number nobody
   reads past the first page.
-* **The pick lists are cached 15 minutes.** `/settlements`, `/natures` and
-  `/stats` are whole-table aggregates that only move when the scraper appends,
-  and they are called on every page load. Same rationale, and the same shape, as
-  `nadlan_query.stats()`.
+* **The pick lists are cached until the register changes.** `/settlements`,
+  `/natures` and `/stats` are whole-table aggregates that only move when the
+  scraper appends, and they are called on every page load. Checked hourly
+  against Postgres' own write counters (`deals_query._data_mark()`).
+* **`/stats` and `/natures` outlive the process.** Their last result is kept in
+  `app.stored_aggregates`, so a restart answers at once instead of reading the
+  whole register while the boot warm-ups run. When the register changed
+  meanwhile, the stored value is served until `warm_aggregates()` replaces it.
+  Raise `_STORED_SHAPE` when either changes what it returns.
 
 ## An unset filter is absent from the SQL
 
