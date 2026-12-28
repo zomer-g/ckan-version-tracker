@@ -17,6 +17,7 @@ from app.services.ckan_client import ckan_client
 from app.services.dataset_lookup import find_datasets_for_url
 from app.services.odata_client import odata_client
 from app.services import archive_state, ckan_coverage, source_registry
+from app.services.storage_client import is_parquet_only
 from app.services.swr_cache import SWRCache
 from app.config import settings
 
@@ -195,7 +196,7 @@ def storage_target_of(scraper_config: dict | None) -> str:
     backend = sc.get("storage_backend") or settings.storage_backend
     if backend == "neon":
         return "neon"
-    if sc.get("archive_neon"):
+    if sc.get("archive_neon") and not is_parquet_only(sc):
         return f"{backend}+neon"
     return backend
 
@@ -291,6 +292,8 @@ def dataset_is_neon_eligible(ds) -> bool:
     ``TABULAR_SCRAPER_KINDS`` (e.g. registries.health.gov.il) — those emit
     tabular rows and get their NEON table populated from the push payload.
     """
+    if is_parquet_only(getattr(ds, "scraper_config", None)):
+        return False
     if (getattr(ds, "source_type", None) or "ckan") == "ckan":
         return True
     kind = (getattr(ds, "scraper_config", None) or {}).get("kind")
@@ -367,6 +370,20 @@ def _invalid_scraper_url_detail() -> str:
     return detail
 
 
+def _apply_neon_opt_in(manifest, sc: dict) -> dict:
+    """Turn on the dual R2+SQL write for a dataset of a ``neon_eligible``
+    manifest, in place. The one rule for every creation path (admin, request,
+    companion, per-file).
+
+    A manifest speaks for the whole source; one of its url_patterns may say its
+    datasets are ``parquet_only``, and those never get a row table."""
+    if is_parquet_only(sc):
+        sc.pop("archive_neon", None)
+    elif getattr(manifest, "neon_eligible", False):
+        sc.setdefault("archive_neon", True)
+    return sc
+
+
 def _apply_registry_match(match, sc: dict) -> dict:
     """Merge a manifest's scraper_config under the caller-supplied one.
 
@@ -385,9 +402,7 @@ def _apply_registry_match(match, sc: dict) -> dict:
     """
     merged = dict(match.scraper_config)
     merged.update(sc)
-    if getattr(match.manifest, "neon_eligible", False):
-        merged.setdefault("archive_neon", True)
-    return merged
+    return _apply_neon_opt_in(match.manifest, merged)
 
 
 # A page's file list, not a file system: bounded, and each entry a plain path.
@@ -2222,8 +2237,7 @@ async def _create_companion_requests(db: AsyncSession, match, *,
                 continue  # already tracked; nothing to open
             sc = dict(companion.scraper_config)
             sc.setdefault("download_files", False)
-            if companion.manifest.neon_eligible:
-                sc.setdefault("archive_neon", True)
+            _apply_neon_opt_in(companion.manifest, sc)
             slug = scraper_url_slug(companion.collector_name, url)
             ds = TrackedDataset(
                 ckan_id=f"{companion.manifest.slug_prefix}-{slug}",
@@ -2358,8 +2372,7 @@ async def _create_file_requests(
                     continue
             sc = dict(match.scraper_config)
             sc.setdefault("download_files", True)
-            if match.manifest.neon_eligible:
-                sc.setdefault("archive_neon", True)
+            _apply_neon_opt_in(match.manifest, sc)
             slug = scraper_url_slug(match.collector_name, url)
             # The picker's label for this file beats the manifest's, which can
             # only be built from the URL. Both are provisional: push_version
@@ -2746,8 +2759,7 @@ async def submit_tracking_request(
             # _apply_registry_match for why a manifest that calls itself
             # neon_eligible must carry it into the config, and what silently
             # broke when it didn't.
-            if registry_match.manifest.neon_eligible:
-                sc.setdefault("archive_neon", True)
+            _apply_neon_opt_in(registry_match.manifest, sc)
             sc = _apply_file_selection(registry_match, sc, body.selected_files)
         ds = TrackedDataset(
             ckan_id=f"{slug_prefix}-{unique_slug}",

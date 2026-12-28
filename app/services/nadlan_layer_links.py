@@ -501,7 +501,24 @@ def _count(tag) -> int:
         return 0
 
 
+async def _is_parquet_only(dataset_id: str) -> bool:
+    from sqlalchemy import select
+
+    from app.database import async_session
+    from app.models.tracked_dataset import TrackedDataset
+    from app.services.storage_client import is_parquet_only
+    async with async_session() as db:
+        return is_parquet_only((await db.execute(
+            select(TrackedDataset.scraper_config)
+            .where(TrackedDataset.id == uuid.UUID(dataset_id))
+        )).scalar_one_or_none())
+
+
 async def _build(dataset_id: str, *, radius_m: float, force: bool) -> dict:
+    if await _is_parquet_only(dataset_id):
+        # The build copies every feature of the layer into SQL.
+        return {"dataset_id": dataset_id, "status": "parquet_only",
+                "note": "this layer's rows are kept only as Parquet"}
     await ensure_tables()
     latest = await latest_version(dataset_id)
     if latest is None:
