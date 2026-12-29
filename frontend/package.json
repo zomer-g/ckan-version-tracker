@@ -10,12 +10,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@streamparser/json": "^0.0.22",
     "cytoscape": "^3.34.1",
     "cytoscape-fcose": "^2.2.0",
     "i18next": "^24.2.2",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
+    "maplibre-gl": "^6.23.1",
     "marked": "^18.0.6",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
