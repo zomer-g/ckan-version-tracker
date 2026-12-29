@@ -1,6 +1,6 @@
 """/api/aviation: NOTAMs, the AIP documents and the airspace layers."""
 from fastapi import APIRouter, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.rate_limit import limiter
 from app.services import aviation
@@ -17,6 +17,14 @@ async def notams(request: Request, response: Response):
     out = await aviation.notams()
     response.headers.update(_LIVE)
     return out
+
+
+@router.get("/notams.geojson")
+@limiter.limit("60/minute")
+async def notams_geojson(request: Request):
+    """The NOTAMs in force now that have a shape, as GeoJSON (WGS-84). Not for navigation."""
+    return JSONResponse(aviation.notams_geojson(await aviation.notams()),
+                        media_type="application/geo+json", headers=_LIVE)
 
 
 @router.get("/documents")

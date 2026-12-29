@@ -15,6 +15,10 @@ export default function SourcesTab() {
     <>
       <h2>מאגרים</h2>
       <ul>{RELATED.map(([id, title, body]) => <li key={id}><a href={`/versions/${id}`}>{title}</a> · {body}</li>)}</ul>
+      <p>
+        <a href="/api/aviation/notams.geojson" download="aviation-notams.geojson">הודעות ה-NOTAM שבתוקף עכשיו, GeoJSON</a>.
+        הקובץ כולל רק הודעות שיש להן מיקום, ולצדן את מועד העדכון האחרון שנשמר.
+      </p>
       <h2>שכבות המפה</h2>
       {failed && <p role="alert">רשימת השכבות לא נטענה. רעננו את העמוד.</p>}
       {data && (

@@ -102,6 +102,28 @@ async def notams() -> dict:
             "changed": max((r["first_seen"] for r in rows), default=""), "rows": out}
 
 
+def notams_geojson(found: dict) -> dict:
+    """The NOTAMs in force that have a shape, for a map to load as one file.
+
+    In force is what the page calls it: "overdue" ones are in, since only a
+    replacement or a cancellation ends them. ``data_as_of`` is when the newest row
+    was stored. The dataset's last_polled_at is not used: the scheduler moves it
+    every interval even when the collector is down. It is on every feature too,
+    because a map's popup sees only the feature.
+    """
+    m = re.match(r"(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)", found["changed"])
+    as_of = f"{m[1]}T{m[2]}Z" if m else ""
+    now = [r for r in found["rows"] if r["status"] in ("active", "overdue")]
+    drawn = [{"type": "Feature", "id": r["notam_id"], "geometry": r["geometry"],
+              "properties": {**{k: v for k, v in r.items() if k not in ("geometry", "first_seen")},
+                             "data_as_of": as_of}}
+             for r in now if r["geometry"]]
+    return {"type": "FeatureCollection", "data_as_of": as_of, "in_force": len(now),
+            "without_shape": len(now) - len(drawn),
+            "source": "רשות שדות התעופה, אתר Aeroinfo",
+            "notice": "לא לניווט ולא לתכנון טיסה", "features": drawn}
+
+
 async def documents() -> dict:
     rows = await _rows(DOCUMENTS, _DOC_COLS)
     return {"dataset_id": DOCUMENTS["dataset_id"], "table": DOCUMENTS["table"],
