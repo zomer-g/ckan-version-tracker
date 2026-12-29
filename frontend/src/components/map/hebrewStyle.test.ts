@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createExpression } from "@maplibre/maplibre-gl-style-spec";
-import { HEBREW_NAME, inHebrew } from "./hebrewStyle";
+import { HEBREW_NAME, inHebrew, withHouseNumbers } from "./hebrewStyle";
 
 function label(properties: Record<string, string>): unknown {
   const made = createExpression(HEBREW_NAME, "layers[0].layout.text-field");
@@ -31,5 +31,9 @@ describe("the Hebrew base map", () => {
     const out = inHebrew(style);
     expect(out.layers.slice(0, 2)).toEqual(style.layers.slice(0, 2));
     expect(out.layers[2].layout).toEqual({ "text-field": HEBREW_NAME, "text-size": 12 });
+  });
+  it("adds house numbers over the other layers", () => {
+    const out = withHouseNumbers({ layers: [{ id: "bg" }] });
+    expect(out.layers.map((l) => l.id)).toEqual(["bg", "house-numbers"]);
   });
 });

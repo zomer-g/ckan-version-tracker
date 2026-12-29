@@ -1,5 +1,6 @@
 /**
- * A light base map with Hebrew labels, for a react-leaflet map.
+ * The site's base map with Hebrew labels, for a react-leaflet map. It stands
+ * where a <TileLayer> would, also inside a <LayersControl.BaseLayer>.
  *
  * The standard openstreetmap.org tiles are pictures that name each place in its
  * local language, so a map of the whole country opens mostly in Arabic. These
@@ -7,18 +8,27 @@
  * where the page picks the language. With no WebGL, or when the service does
  * not answer, the map falls back to the standard tiles.
  */
-import { useEffect, useState } from "react";
-import { TileLayer, useMap } from "react-leaflet";
-import type L from "leaflet";
-import { inHebrew } from "./hebrewStyle";
+import { createElementObject, createLayerComponent, type LayerProps } from "@react-leaflet/core";
+import L from "leaflet";
+import { inHebrew, withHouseNumbers } from "./hebrewStyle";
 
-const STYLE = "https://tiles.openfreemap.org/styles/positron";
+/** "light" is a grey map to colour over; "streets" has colours, shops and house numbers. */
+type Look = "light" | "streets";
+const STYLE = { light: "positron", streets: "bright" };
+const MAX_ZOOM = 19;
 const OSM = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 const CREDIT = `<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/">OpenMapTiles</a> ${OSM}`;
 
-async function hebrewLayer(signal: AbortSignal): Promise<L.Layer> {
+function hasWebGL(): boolean {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return !!gl;
+}
+
+async function hebrewLayer(look: Look): Promise<L.Layer> {
+  if (!hasWebGL()) throw new Error("no WebGL");
   const [style, gl, { default: workerUrl }, { maplibreGL }] = await Promise.all([
-    fetch(STYLE, { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) }).then((r) => {
+    fetch(`https://tiles.openfreemap.org/styles/${STYLE[look]}`, { signal: AbortSignal.timeout(8000) }).then((r) => {
       if (!r.ok) throw new Error(`base map style: ${r.status}`);
       return r.json();
     }),
@@ -28,26 +38,26 @@ async function hebrewLayer(signal: AbortSignal): Promise<L.Layer> {
     import("maplibre-gl/dist/maplibre-gl.css"),
   ]);
   gl.setWorkerUrl(workerUrl);
-  return maplibreGL({ style: inHebrew(style), attributionControl: { customAttribution: CREDIT } });
+  const hebrew = inHebrew(style);
+  return maplibreGL({ style: look === "streets" ? withHouseNumbers(hebrew) : hebrew,
+    attributionControl: { customAttribution: CREDIT } });
 }
 
-export default function HebrewBasemap() {
-  const map = useMap();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const stop = new AbortController();
-    let layer: L.Layer | undefined;
-    hebrewLayer(stop.signal).then((made) => {
-      if (stop.signal.aborted) return;
-      layer = made;
-      made.addTo(map);   // throws when the browser has no WebGL
-    }).catch(() => {
-      if (stop.signal.aborted) return;
-      try { layer?.remove(); } catch { /* it was never fully added */ }
-      layer = undefined;
-      setFailed(true);
+/** An ordinary layer at once; the map itself is put in it when it arrives. */
+class Basemap extends L.LayerGroup {
+  constructor(look: Look) {
+    super();
+    hebrewLayer(look).then((l) => this.addLayer(l)).catch(() => {
+      this.clearLayers();
+      this.addLayer(L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: OSM, maxZoom: MAX_ZOOM }));
     });
-    return () => { stop.abort(); layer?.remove(); };
-  }, [map]);
-  return failed ? <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" attribution={OSM} /> : null;
+  }
+  // A tile layer limits how far the map zooms in; this one has to say so itself.
+  beforeAdd(map: L.Map): this {
+    if (map.options.maxZoom === undefined) map.setMaxZoom(MAX_ZOOM);
+    return this;
+  }
 }
+
+export default createLayerComponent<Basemap, LayerProps & { look: Look }>(
+  ({ look }, context) => createElementObject(new Basemap(look), context));

@@ -16,7 +16,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
-import { MapContainer, TileLayer, GeoJSON, useMap } from "react-leaflet";
+import { MapContainer, GeoJSON, useMap } from "react-leaflet";
+import HebrewBasemap from "./map/HebrewBasemap";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 // Marker clustering. Point layers (e.g. the גני-ילדים dataset) render
@@ -1066,11 +1067,7 @@ export default function GovmapView({ geojsonDownloadUrl }: GovmapViewProps) {
               mapRef.current = m;
             }}
           >
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-              maxZoom={19}
-            />
+            <HebrewBasemap look="streets" />
             <GeoJSON
               key={filterKey}
               data={filteredCollection}

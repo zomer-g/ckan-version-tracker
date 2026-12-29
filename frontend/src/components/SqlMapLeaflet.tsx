@@ -16,24 +16,15 @@
 import { useEffect } from "react";
 import { MapContainer, TileLayer, GeoJSON, useMap } from "react-leaflet";
 import L from "leaflet";
+import HebrewBasemap from "./map/HebrewBasemap";
 import "leaflet/dist/leaflet.css";
 import type { MapFeatureCollection } from "../utils/mapFeatures";
 
 export type Basemap = "streets" | "satellite" | "none";
 
-// Same tile endpoints GovmapView and GrowthPage already use. NOT the {s}
-// subdomain form (a./b./c.) — OSM retired it, and it fails SILENTLY: shapes
-// draw fine over a blank grey background, which reads as a styling bug rather
-// than a dead tile host.
-const TILES: Record<Exclude<Basemap, "none">, { url: string; attr: string }> = {
-  streets: {
-    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    attr: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  },
-  satellite: {
-    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-    attr: "Esri, Maxar, Earthstar Geographics",
-  },
+const SATELLITE = {
+  url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  attr: "Esri, Maxar, Earthstar Geographics",
 };
 
 const DEFAULT_COLOR = "var(--success)";
@@ -88,7 +79,6 @@ export default function SqlMapLeaflet({
    *  over a street basemap means the shape loses its boundary entirely. */
   strokeColor?: string;
 }) {
-  const tiles = basemap === "none" ? null : TILES[basemap];
   return (
     <MapContainer
       preferCanvas
@@ -97,7 +87,8 @@ export default function SqlMapLeaflet({
       style={{ height, width: "100%", borderRadius: 6, background: "var(--surface-2)" }}
       scrollWheelZoom
     >
-      {tiles && <TileLayer url={tiles.url} attribution={tiles.attr} maxZoom={19} />}
+      {basemap === "streets" && <HebrewBasemap look="streets" />}
+      {basemap === "satellite" && <TileLayer url={SATELLITE.url} attribution={SATELLITE.attr} maxZoom={19} />}
       <GeoJSON
         // Remount when the data or the styling knobs change — Leaflet's GeoJSON
         // layer reads style/pointToLayer once, at creation.

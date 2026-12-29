@@ -283,7 +283,7 @@ export default function PoliceMap({ shapes, level, items, after, names, values, 
         <MapContainer className="crime-map" center={[31.6, 34.9]} zoom={8} zoomSnap={0.5} zoomControl={false} style={{ borderRadius: "var(--radius)" }}>
           <ZoomControl zoomInTitle="הגדלה" zoomOutTitle="הקטנה" />
           <Named />
-          <HebrewBasemap />
+          <HebrewBasemap look="light" />
           <WheelGuard />
           <Fit features={focus} fitKey={`${level}:${onlySettlement ?? ""}:${selected ?? ""}`} skip={skip} />
           {features.length > 0 && (after && !asChange ? (

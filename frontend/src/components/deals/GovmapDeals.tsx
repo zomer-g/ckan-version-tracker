@@ -13,7 +13,8 @@
  * API refuses it.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CircleMarker, MapContainer, Popup, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { CircleMarker, MapContainer, Popup, useMap, useMapEvents } from "react-leaflet";
+import HebrewBasemap from "../map/HebrewBasemap";
 import "leaflet/dist/leaflet.css";
 import {
   govmapDeals as api, GovmapDeal, GovmapDealFilters, GovmapPoint, GovmapStats,
@@ -255,8 +256,7 @@ export default function GovmapDeals() {
           of the site's own dialogs; a stacking context keeps them inside it. */}
       <div style={{ height: 420, border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", marginBottom: "0.4rem", position: "relative", isolation: "isolate", zIndex: 0 }}>
         <MapContainer center={ISRAEL} zoom={8} style={{ height: "100%", width: "100%" }} preferCanvas>
-          <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' />
+          <HebrewBasemap look="streets" />
           <ViewWatcher onView={onView} />
           {hasFilter && <FitTo points={fitPoints} />}
           {points.map((p) => (
