@@ -15,6 +15,7 @@ import ArchiveChips from "../components/ArchiveChips";
 import SourceGoneNotice from "../components/SourceGoneNotice";
 import { GovmapLayerRemovedNotice, govmapLayerIdOf } from "../components/GovmapRemovedLayers";
 import ImportWarningNotice from "../components/ImportWarningNotice";
+import { AddressGazetteerNotice, ProcessedChip } from "../components/AddressGazetteer";
 import SourceChip from "../components/SourceChip";
 import TagChips from "../components/TagChips";
 import DriveExportButton from "../components/DriveExportButton";
@@ -627,6 +628,7 @@ export default function VersionsPage() {
                 organization={dataset.organization}
                 ckanId={dataset.ckan_id}
               />
+              <ProcessedChip ckanId={dataset.ckan_id} />
               {dataset.organization_title && (
                 dataset.organization_id ? (
                   <Link
@@ -642,6 +644,12 @@ export default function VersionsPage() {
               )}
               <TagChips tags={dataset.tags} />
             </div>
+          )}
+          {dataset && (
+            <AddressGazetteerNotice
+              ckanId={dataset.ckan_id}
+              summary={versionsList[0]?.change_summary}
+            />
           )}
           {/* What this dataset actually holds. Until now the page never said —
               a visitor inferred it from WHICH call-to-action appeared ("צפה

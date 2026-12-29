@@ -391,6 +391,12 @@ function looksLikeKnesset(
  *   most reliable signal for the IDF-vs-gov.il split because it
  *   doesn't drift when admins reassign organizations.
  */
+/** The extended address gazetteer, built by this site
+ *  (app/services/address_extended.py, DATASET_SLUG). */
+export function isAddressGazetteer(ckan_id: string | null | undefined): boolean {
+  return ckan_id === "over-address-gazetteer";
+}
+
 export function sourceBadgeFor(
   source_type: string | null | undefined,
   organization: string | null | undefined = null,
@@ -428,6 +434,19 @@ export function sourceBadgeFor(
       label: 'למ"ס',
       accent: "var(--tint-teal-bd)",
       sourceLinkKey: "home.source_link_cbs",
+    };
+  }
+  if (isAddressGazetteer(ckan_id)) {
+    // Ours, not a government site's: without this it would fall through the
+    // scraper ladder to the generic GOV.IL chip.
+    return {
+      bg: "var(--tint-violet-bg)",
+      fg: "var(--tint-violet-fg)",
+      id: "over",
+      label: "גרסאות לעם",
+      accent: "var(--tint-violet-bd)",
+      sourceLinkKey: "home.source_link",
+      sourceLinkLabel: "שאילתות על הטבלה",
     };
   }
   if (source_type === "scraper") {
