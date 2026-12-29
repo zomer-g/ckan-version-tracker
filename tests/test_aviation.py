@@ -160,13 +160,12 @@ def test_heights_for_drawing_agree_with_the_text():
 
 
 def test_the_planning_limits_say_where_they_are_from():
-    plans = [x for x in aviation.layer_index()["layers"] if x.get("plan")]
+    plans = [x for x in aviation.layer_index()["layers"] if x.get("dataset_id")]
     assert [(x["key"], x["records"]) for x in plans] == [
         ("herzliya_height", 7), ("herzliya_noise", 4), ("natbag_limits", 2), ("natbag_noise", 4),
         ("natbag_height", 22)]
     tab = open(os.path.join(FRONT, "pages", "aviation", "MapTab.tsx"), encoding="utf-8").read()
     for x in plans:
-        assert x.get("dataset_id") or x["source_url"].startswith("https://")
         assert tab.count(x["key"]) == 2, x["key"]  # its colour and its group
         feats = json.loads(aviation.layer_path(x["key"]).read_text(encoding="utf-8"))["features"]
         for p in (f["properties"] for f in feats):

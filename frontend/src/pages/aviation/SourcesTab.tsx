@@ -14,8 +14,8 @@ function Download({ layer: l }: { layer: Layer }) {
 
 export default function SourcesTab() {
   const { data, failed } = useGet<LayerIndex>("layers");
-  const aip = (data?.layers ?? []).filter((l) => !l.plan);
-  const plans = (data?.layers ?? []).filter((l) => l.plan);
+  const aip = (data?.layers ?? []).filter((l) => !l.dataset_id);
+  const plans = (data?.layers ?? []).filter((l) => l.dataset_id);
   const sum = (k: "records" | "matched" | "review" | "unchecked") => aip.reduce((a, l) => a + l[k], 0);
   return (
     <>
@@ -61,7 +61,7 @@ export default function SourcesTab() {
           </p>
           <ul>
             {plans.map((l) => (
-              <li key={l.key}><a href={l.dataset_id ? `/versions/${l.dataset_id}` : l.source_url}>{l.title}</a> · {l.plan}, {l.source} · <Download layer={l} /></li>
+              <li key={l.key}><a href={`/versions/${l.dataset_id}`}>{l.title}</a> · {l.plan}, {l.source} · <Download layer={l} /></li>
             ))}
           </ul>
           <h2>מה לא חולץ מהפמ"ת</h2>

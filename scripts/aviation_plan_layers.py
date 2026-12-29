@@ -18,7 +18,6 @@ NATBAG = "הנוסח המחייב הוא התכנית עצמה. תוקף המג�
 TAMA_2_4 = ("הנוסח המחייב הוא התכנית עצמה. באתר מינהל התכנון היא רשומה כמאושרת (נבדק ב-29.12.2026). "
             'לפי שינוי 2 מ-2014 הוועדה למר"מ רשאית לצמצם את המגבלות באזורים מסוימים, '
             "והקלות כאלה אינן מסומנות כאן.")
-# A layer whose dataset is not open in OVER yet has None, and links to the plan's page instead.
 LAYERS = [
     ("herzliya_height", "height", "הרצליה: מישורי הגבלת גובה לבנייה",
      'תמ"א 15/ב', "eafb7690-8432-481c-a2b4-772848d9afb4", HERZLIYA),
@@ -29,7 +28,7 @@ LAYERS = [
     ("natbag_noise", "natbag_noise", 'נתב"ג: קווי מגבלות רעש',
      'תמ"מ 3/21', "a808c1ac-5fd0-4276-a3b5-e9d7e6e84edd", NATBAG),
     ("natbag_height", "natbag_height", 'נתב"ג: מישורי הגבלת גובה לבנייה',
-     'תמ"א 2/4', None, TAMA_2_4),
+     'תמ"א 2/4', "debe56b9-73b3-4a36-b41f-252fc5f2de0c", TAMA_2_4),
 ]
 
 
@@ -110,8 +109,7 @@ def build(src: Path) -> list[dict]:
             {"type": "FeatureCollection", "features": rows},
             ensure_ascii=False, separators=(",", ":")), encoding="utf-8", newline="\n")
         index.append({"key": key, "title": title, "records": len(rows), "shapes": len(rows), **count,
-                      "plan": plan, "source": "מינהל התכנון",
-                      **({"dataset_id": dataset} if dataset else {"source_url": rows[0]["properties"]["source_url"]})})
+                      "plan": plan, "source": "מינהל התכנון", "dataset_id": dataset})
     (OUT / "plans.json").write_text(json.dumps({"layers": index}, ensure_ascii=False, indent=1) + "\n",
                                     encoding="utf-8", newline="\n")
     return index

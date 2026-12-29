@@ -5,7 +5,7 @@ dataset as they stand now, and the airspace layers of data/aviation, which
 scripts/aviation_layers.py builds from the AIP. The layers were extracted by a
 program and no record was approved by a person; every one says how it was checked.
 The planning limits around airfields (plans.json) are layers of the same form,
-each with its ``plan``, and most from one tracked dataset, which ``dataset_id`` names.
+each from one tracked dataset, which its ``dataset_id`` names.
 """
 import json
 import math
