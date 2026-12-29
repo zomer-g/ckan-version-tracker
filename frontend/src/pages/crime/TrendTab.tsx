@@ -1,15 +1,17 @@
 /** Cases per quarter or year, and what they are made of. */
 import { useState } from "react";
+import { Link } from "react-router-dom";
+import Answer from "./Answer";
 import {
-  apiQuery, Failed, FilterBar, Ltr, PoliceNotes, TABLE_CSS, useCrime, useFilter, WithOptions,
+  apiQuery, chosenNames, Failed, FilterBar, Ltr, PoliceNotes, tabHref, tidy, useCrime, useFilter, WithOptions,
   type PoliceOptions, type Shown,
 } from "./police";
 
 export const ready = true;
 
 export interface Period extends Shown { year: number; quarter: number | null; partial: boolean; quarters: number | null }
-export interface TrendAnswer { grain: "quarter" | "year"; yearly_only: boolean; total: Shown; data: Period[] }
-interface BreakdownAnswer { by: "group" | "type" | null; total: Shown; data: (Shown & { code: number; name: string })[] }
+export interface TrendAnswer { grain: "quarter" | "year"; yearly_only: boolean; total: Shown; data: Period[]; area_name?: string | null }
+export interface BreakdownAnswer { by: "group" | "type" | null; total: Shown; data: (Shown & { code: number; name: string })[] }
 
 export default function TrendTab() {
   return <WithOptions>{(o) => <View options={o} />}</WithOptions>;
@@ -21,11 +23,8 @@ function View({ options }: { options: PoliceOptions }) {
   const q = apiQuery(filter, { grain });
   const trend = useCrime<TrendAnswer>(`trend?${q}`);
   const parts = useCrime<BreakdownAnswer>(`breakdown?${apiQuery(filter)}`);
-  const place = filter.area ? `אזור סטטיסטי ${filter.area}`
-    : filter.settlement ? options.settlements.find((s) => String(s.code) === filter.settlement)?.name
-      : filter.station ?? "כל הארץ";
-  const group = options.groups.find((g) => String(g.code) === filter.group);
-  const type = group?.types.find((t) => String(t.code) === filter.type);
+  const { group, offence, place: named } = chosenNames(options, filter);
+  const place = (filter.area && trend.data?.area_name) || named || "כל הארץ";
 
   return (
     <section aria-label="מגמה לאורך זמן">
@@ -39,18 +38,22 @@ function View({ options }: { options: PoliceOptions }) {
           </select>
         </label>
       </FilterBar>
-      {trend.error ? <Failed text={trend.error} /> : trend.data && (
+      <Answer options={options} filter={filter}>
+        <Link to={tabHref(params, "map", { from: null, to: null, grain: null })}>במפה</Link>
+        {filter.settlement && <Link to={tabHref(params, "compare", { cplaces: null, cgroup: null, ctype: null, cvs: null })}>השוואה למקומות דומים</Link>}
+        <Link to={tabHref(params, "table", {})}>השורות מהמקור</Link>
+      </Answer>
+      {trend.error ? <Failed text={trend.error} retry={trend.retry} /> : trend.data && (
         <div className="card" style={{ padding: "0.9rem", opacity: trend.loading ? 0.6 : 1 }}>
-          <h2 style={{ fontSize: "1.05rem", margin: "0 0 0.2rem" }}>תיקים שנפתחו: {place}, {type?.name ?? group?.name ?? "כל העבירות"}</h2>
+          <h2 style={{ fontSize: "1.05rem", margin: "0 0 0.2rem" }}>תיקים שנפתחו: {place}, {offence ?? "כל העבירות"}</h2>
           <p style={{ margin: "0 0 0.6rem" }}>סך הכול <strong><Ltr>{trend.data.total.label}</Ltr></strong> תיקים.
             {trend.data.yearly_only && " הקבוצה הזאת מוצגת לפי שנה בלבד."}</p>
           <Bars data={trend.data.data} />
           <details style={{ marginTop: "0.6rem" }}>
             <summary>הנתונים כטבלה</summary>
-            <style>{TABLE_CSS}</style>
             <table className="crime-table">
               <thead><tr><th scope="col">תקופה</th><th scope="col">תיקים</th></tr></thead>
-              <tbody>{trend.data.data.map((d) => <tr key={name(d)}><td>{name(d)}</td><td><Ltr>{d.label}</Ltr></td></tr>)}</tbody>
+              <tbody>{trend.data.data.map((d) => <tr key={name(d)}><th scope="row">{name(d)}</th><td><Ltr>{d.label}</Ltr></td></tr>)}</tbody>
             </table>
           </details>
           <a href={`/api/crime/trend?${q}&format=csv`} download>הורדה כ-CSV</a>
@@ -72,11 +75,11 @@ function View({ options }: { options: PoliceOptions }) {
 
 const name = (d: Period) => `${d.quarter ? `רבעון ${d.quarter}, ` : ""}${d.year}${d.partial ? ` (${d.quarters} רבעונים)` : ""}`;
 
-/** A round axis top at or above ``max``. */
+/** An axis top at or above ``max`` whose quarters are round, whole numbers. */
 export function axisTop(max: number): number {
-  if (max <= 4) return 4;
-  const p = 10 ** Math.floor(Math.log10(max));
-  return [1, 2, 4, 5, 10].map((k) => k * p).find((t) => t >= max) ?? 10 * p;
+  const step = Math.max(max, 4) / 4;
+  const p = 10 ** Math.floor(Math.log10(step));
+  return 4 * ([1, 2, 5, 10].map((k) => k * p).find((s) => s >= step) ?? 10 * p);
 }
 
 export function Bars({ data }: { data: Period[] }) {
@@ -84,6 +87,7 @@ export function Bars({ data }: { data: Period[] }) {
   const top = axisTop(Math.max(...data.map((d) => d.count ?? 0), 0));
   const H = 220;
   const shown = at != null ? data[at] : null;
+  const numbers = data.length <= 8;
   return (
     <div>
       <div aria-live="polite" style={{ minHeight: "1.6em", fontSize: "0.9rem" }}>
@@ -95,18 +99,19 @@ export function Bars({ data }: { data: Period[] }) {
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div onMouseLeave={() => setAt(null)} style={{
-            height: H, display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--text-muted)",
+            height: H, paddingTop: 0, display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--text-muted)",
             backgroundImage: "linear-gradient(to bottom, var(--border) 1px, transparent 1px)", backgroundSize: "100% 25%",
           }}>
             {data.map((d, i) => (
               <div key={name(d)} role="img" tabIndex={0} aria-label={`${name(d)}: ${d.label} תיקים`}
                 onMouseEnter={() => setAt(i)} onFocus={() => setAt(i)} onClick={() => setAt(i)}
-                style={{ flex: 1, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingInline: 1, marginInlineStart: d.quarter === 1 && i ? 6 : 0 }}>
+                style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center", fontSize: "0.78rem", paddingInline: 1, marginInlineStart: d.quarter === 1 && i ? 6 : 0 }}>
+                {numbers && <span aria-hidden="true">{d.small ? "<5" : d.label}</span>}
                 <div style={{
-                  width: "100%", maxWidth: 44, borderRadius: "4px 4px 0 0",
+                  flex: "none", width: "100%", maxWidth: 44, borderRadius: "4px 4px 0 0",
                   height: d.small ? 3 : `${(100 * (d.count ?? 0)) / top}%`,
                   background: at === i ? "var(--primary-700)" : "var(--primary-500)",
-                  opacity: d.partial ? 0.55 : 1,
+                  ...(d.partial ? { background: "transparent", border: "2px dashed var(--primary-500)", borderBottom: 0 } : {}),
                 }} />
               </div>
             ))}
@@ -123,7 +128,7 @@ export function Bars({ data }: { data: Period[] }) {
   );
 }
 
-function Parts({ data, onPick }: { data: BreakdownAnswer["data"]; onPick?: (code: number) => void }) {
+export function Parts({ data, onPick }: { data: BreakdownAnswer["data"]; onPick?: (code: number) => void }) {
   const max = Math.max(...data.map((d) => d.count ?? 0), 1);
   return (
     <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "0.45rem" }}>
@@ -131,8 +136,8 @@ function Parts({ data, onPick }: { data: BreakdownAnswer["data"]; onPick?: (code
         <li key={d.code}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.8rem", fontSize: "0.9rem" }}>
             {onPick
-              ? <button type="button" onClick={() => onPick(d.code)} style={{ background: "none", border: 0, padding: 0, color: "var(--primary-700)", textDecoration: "underline", textAlign: "start" }}>{d.name}</button>
-              : <span>{d.name}</span>}
+              ? <button type="button" className="crime-link" onClick={() => onPick(d.code)}>{tidy(d.name)}</button>
+              : <span>{tidy(d.name)}</span>}
             <Ltr>{d.label}</Ltr>
           </div>
           <div style={{ height: 10, borderRadius: "0 4px 4px 0", width: d.small ? 3 : `${(100 * (d.count ?? 0)) / max}%`, background: "var(--primary-500)", borderStartEndRadius: 4, borderEndEndRadius: 4 }} />

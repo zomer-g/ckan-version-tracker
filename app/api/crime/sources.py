@@ -4,6 +4,7 @@
     GET  /api/crime/sources.csv    the same filters, every match, copies included
     POST /api/crime/sources/load   admin: replace the table with the checked-in list
 """
+import asyncio
 import csv
 import io
 
@@ -45,8 +46,15 @@ class Filters:
         preference: str | None = Query(None, max_length=16),
         checked: str | None = Query(None, max_length=8),
         source: str | None = Query(None, max_length=80, description="source_id"),
+        used: bool = Query(False, description="רק מקורות שהמפות והגרפים נשענים עליהם"),
     ):
-        self.args = {k: v for k, v in locals().items() if k != "self"}
+        self.args = {k: v for k, v in locals().items() if k not in ("self", "used")}
+        self.used = used
+
+    async def search(self, rows: list[dict]):
+        # The first call reads files, so it goes to a thread.
+        only = await asyncio.to_thread(lib.used_ids) if self.used else None
+        return lib.search(rows, only=only, **self.args)
 
 
 def _cell(col: str, value):
@@ -70,7 +78,7 @@ async def list_sources(
     db: AsyncSession = Depends(get_db),
 ):
     rows = await lib.all_rows(db)
-    found, facets = lib.search(rows, **f.args)
+    found, facets = await f.search(rows)
     start = (page - 1) * per_page
     return {
         "loaded": bool(rows),
@@ -88,7 +96,7 @@ async def list_sources(
 @limiter.limit("10/minute")
 async def sources_csv(request: Request, f: Filters = Depends(),
                       db: AsyncSession = Depends(get_db)):
-    found, _ = lib.search(await lib.all_rows(db), **f.args)
+    found, _ = await f.search(await lib.all_rows(db))
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(CSV_HEADERS.values())

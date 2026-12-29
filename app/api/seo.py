@@ -86,6 +86,11 @@ def _url(loc: str, lastmod: str | None, changefreq: str, priority: str) -> str:
     return out
 
 
+def _crime_places() -> list[int]:
+    from app.services.crime import police, police_query
+    return [s["code"] for s in police_query.options()["settlements"]] if police.is_ready() else []
+
+
 async def _build_sitemap() -> str:
     from app.database import async_session
     from app.models.organization import Organization
@@ -94,6 +99,12 @@ async def _build_sitemap() -> str:
 
     body = "".join(_url(p, None, freq, pri) for p, freq, pri in _STATIC_ROUTES)
     count = len(_STATIC_ROUTES)
+    try:
+        for code in await asyncio.to_thread(_crime_places):
+            body += _url(f"/projects/crime/place/{code}", None, "monthly", "0.4")
+            count += 1
+    except Exception:  # noqa: BLE001
+        logger.warning("sitemap: crime places skipped", exc_info=True)
 
     try:
         async with async_session() as db:
