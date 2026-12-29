@@ -89,8 +89,18 @@ export function tabHref(params: URLSearchParams, tab: string, next: Record<strin
 // The options are asked for by the page and by every tab: one request serves them all.
 const kept = new Map<string, Promise<unknown>>();
 
-async function ask(path: string, signal?: AbortSignal): Promise<unknown> {
-  const r = await fetch(`/api/crime/${path}`, { signal });
+// 503: the server has just started and is still loading the figures. That takes
+// seconds, so the page keeps saying "loading" and asks again, for a minute.
+const WAIT_MS = 4000;
+const TRIES = 15;
+
+export async function ask(path: string, signal?: AbortSignal): Promise<unknown> {
+  let r = await fetch(`/api/crime/${path}`, { signal });
+  for (let i = 1; r.status === 503 && i < TRIES; i++) {
+    await new Promise((next) => setTimeout(next, WAIT_MS));
+    signal?.throwIfAborted();
+    r = await fetch(`/api/crime/${path}`, { signal });
+  }
   const body = await r.json().catch(() => null);
   if (!r.ok) throw new Error(typeof body?.detail === "string" ? body.detail : "הנתונים לא נטענו.");
   return body;

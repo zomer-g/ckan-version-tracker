@@ -20,8 +20,8 @@ _CACHE = {"Cache-Control": "public, max-age=3600"}
 def _ready() -> None:
     police_refresh.check_soon()
     if not police.is_ready():
-        raise HTTPException(status_code=503, headers={"Retry-After": "60"},
-                            detail="נתוני המשטרה נטענים. נסו שוב בעוד כמה דקות.")
+        raise HTTPException(status_code=503, headers={"Retry-After": "5"},
+                            detail="נתוני המשטרה נטענים. נסו שוב בעוד דקה.")
 
 
 def police_filter(

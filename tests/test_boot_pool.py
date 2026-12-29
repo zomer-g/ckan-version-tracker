@@ -206,6 +206,8 @@ def test_lifespan_hands_the_heavy_warmups_to_run_staggered():
                  "_nr.warm()", "union_views.ensure_views_safely()",
                  "current_views.ensure_views_safely()"):
         assert f"_spawn({name})" not in src, name
+    # The stored police figures are the exception: /api/crime is 503 without them.
+    assert "_spawn(_police_refresh.boot_stored())" in src
 
 
 # ── the catalog build gives its connection back ──────────────────────────────

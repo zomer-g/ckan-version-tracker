@@ -4,7 +4,7 @@ vi.mock("leaflet", () => ({ default: {} }));
 vi.mock("react-leaflet", () => ({}));
 vi.mock("../../components/map/HebrewBasemap", () => ({ default: () => null }));
 
-import { apiQuery, tabHref } from "./police";
+import { apiQuery, ask, tabHref } from "./police";
 import { axisTop } from "./TrendTab";
 import { classes } from "./PoliceMap";
 
@@ -27,5 +27,25 @@ describe("scales", () => {
   });
   it("tops the axis at a round number", () => {
     expect([0, 3, 7, 80093, 21, 400].map(axisTop)).toEqual([4, 4, 8, 200000, 40, 400]);
+  });
+});
+
+describe("asking while the server starts", () => {
+  it("waits through 503 and returns the answer", async () => {
+    vi.useFakeTimers();
+    const codes = [503, 503, 200];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"ok":1}', { status: codes.shift() })));
+    const got = ask("police");
+    await vi.runAllTimersAsync();
+    expect(await got).toEqual({ ok: 1 });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  it("does not ask again after another error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"detail":"לא"}', { status: 400 })));
+    await expect(ask("map")).rejects.toThrow("לא");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 });
