@@ -154,6 +154,17 @@ FACETS = {
     "preference": lambda r: [r["preference"]] if r["preference"] else [],
     "checked": lambda r: [r["checked"]],
 }
+
+
+def used_ids() -> set[str]:
+    """The sources behind the page's own maps and charts, as the other stages declare them."""
+    from app.services.crime import outcomes_import, police, series
+    out = {f"odata:{s[1]}" for s in outcomes_import.SOURCES.values()}
+    out |= {"odata:" + f["url"].rsplit("/", 1)[1] for f in series.source_files()}
+    years = (police.manifest() or {}).get("years", {}) if police.is_ready() else {}
+    return out | {f"over:{y['dataset_id']}" for y in years.values() if y.get("dataset_id")}
+
+
 _TIER_ORDER = {"core": 0, "adjacent": 1}
 _PREF_ORDER = {"preferred": 0, "partial": 1, None: 2, "superseded": 3}
 
@@ -165,9 +176,10 @@ def _order(r: dict):
 
 def search(rows: list[dict], *, q: str | None = None, year_from: int | None = None,
            year_to: int | None = None, source: str | None = None,
-           **chosen: str | None) -> tuple[list[dict], dict]:
+           only: set[str] | None = None, **chosen: str | None) -> tuple[list[dict], dict]:
     """The main rows that match, each with its ``copies``, and the facet counts.
 
+    ``only`` keeps the families that hold one of these source_ids.
     A copy is never a result of its own: text (or a source_id) found only in a
     copy brings up the main row. A facet is counted under all the other
     filters, so its options say what choosing them would give.
@@ -183,6 +195,8 @@ def search(rows: list[dict], *, q: str | None = None, year_from: int | None = No
             continue
         family = [r, *copies.get(r["key"], [])]
         if source and all(x["source_id"] != source for x in family):
+            continue
+        if only is not None and all(x["source_id"] not in only for x in family):
             continue
         if words and not any(all(w in h for w in words) for h in map(_haystack, family)):
             continue

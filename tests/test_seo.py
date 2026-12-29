@@ -154,7 +154,7 @@ def test_every_route_in_the_app_is_known():
     paths = set(re.findall(r'path="(/[^"]*)"', app_tsx))
     assert paths, "could not read routes from App.tsx"
     for p in paths:
-        concrete = re.sub(r":[A-Za-z]+", "x", p).replace("*", "x")
+        concrete = re.sub(r":[A-Za-z]+", "x", p.replace(":code", "1")).replace("*", "x")
         assert seo.is_spa_route(concrete.rstrip("/") or "/"), p
     for nested in ("/projects/1933/decision", "/projects/1933/request"):
         assert seo.is_spa_route(nested)

@@ -1,12 +1,14 @@
 /**
  * Stage 2: cases by place and offence group, 2010 to now. Up to five places, or
  * one place against places of similar size and socio-economic cluster. State is
- * in the query string under c-prefixed names. Places are shown in the order the
+ * in the query string under c-prefixed names; what is missing there comes from the
+ * place and offence chosen in the other tabs. Places are shown in the order the
  * reader picked them or by name: there is no ranking.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { TypePicker } from "./police";
+import { Link, useSearchParams } from "react-router-dom";
+import { countedIn } from "./Answer";
+import { chosenNames, tidy, TypePicker, useCrime, useFilter, type PoliceOptions } from "./police";
 
 type Place = { code: string; name: string; kind: "settlement" | "council"; cluster: number | null; population: number | null };
 type Point = {
@@ -35,11 +37,11 @@ const DEFAULT_PLACES = "3000,5000,4000";
 // Validated order (adjacent pairs, colour-blind safe); the table carries the numbers too.
 const COLORS = [1, 2, 3, 4, 5].map((i) => `var(--crime-${i})`);
 const PEER_COLOR = "var(--text-muted)";
-const LIGHT = "--crime-1:#257de0;--crime-2:#f47230;--crime-3:#00b894;--crime-4:#f2a600;--crime-5:#ee7fac";
-const DARK = "--crime-1:#338ced;--crime-2:#e76624;--crime-3:#00a888;--crime-4:#d28e05;--crime-5:#e24d8b";
-const PALETTE = `.crime-compare{${LIGHT}}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .crime-compare{${DARK}}}
-:root[data-theme="dark"] .crime-compare{${DARK}}`;
+// Each line has its own dashes too, so the colour is never the only sign.
+const DASHES = ["", "8 4", "2 4", "12 4 2 4", "16 6"];
+const dashOf = (color: string) => DASHES[COLORS.indexOf(color)] ?? "";
+/** Two decimals under 10, as the server rounds them. */
+const rateText = (v: number) => nf(v, v < 10 ? 2 : 1);
 const nf = (v: number, digits = 0) =>
   v.toLocaleString("he-IL", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
@@ -54,6 +56,7 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 
 function useGet<T>(path: string | null) {
   const [state, setState] = useState<{ path: string | null; data: T | null; error: string }>({ path: null, data: null, error: "" });
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     if (!path) return;
     const ctl = new AbortController();
@@ -61,28 +64,39 @@ function useGet<T>(path: string | null) {
       .then((data) => setState({ path, data, error: "" }))
       .catch((e) => { if (!ctl.signal.aborted) setState({ path, data: null, error: e.message }); });
     return () => ctl.abort();
-  }, [path]);
-  return { data: state.data, error: state.path === path ? state.error : "", loading: !!path && state.path !== path };
+  }, [path, again]);
+  return { retry: () => setAgain((n) => n + 1), data: state.data, error: state.path === path ? state.error : "", loading: !!path && state.path !== path };
 }
 
 export default function CompareTab() {
   const [params, setParams] = useSearchParams();
   const cat = useGet<Catalogue>("/series");
-  const codes = (params.get("cplaces") ?? DEFAULT_PLACES).split(",").filter(Boolean).slice(0, 5);
-  const peers = params.get("cvs") === "peers";
-  const group = params.get("cgroup") ?? "";
-  const type = params.get("ctype") ?? "";
+  const { filter } = useFilter();
+  const inherits = !!(filter.settlement || filter.group || filter.type);
+  const police = useCrime<PoliceOptions>(inherits ? "police" : null);
+  const waiting = inherits && police.loading;
+  const own = params.get("cplaces");
+  const from = police.data && filter.settlement && own === null ? countedIn(police.data, filter.settlement) : undefined;
+  const codes = (own ?? from ?? DEFAULT_PLACES).split(",").filter(Boolean).slice(0, 5);
+  const peers = params.has("cvs") ? params.get("cvs") === "peers" : !!from;
+  const chosen = chosenNames(police.data, filter);
+  // "all" is a choice made here: it keeps the other tabs' offence out.
+  const pickOf = (key: string, other: string) => { const v = params.get(key); return v === "all" ? "" : v ?? other; };
+  const fresh = !params.has("cgroup") && !params.has("ctype");
+  const type = pickOf("ctype", fresh && chosen.type ? filter.type! : "");
+  const group = pickOf("cgroup", fresh ? chosen.group?.name ?? "" : "");
   const measure: Measure = params.get("cmeasure") === "count" ? "count" : "rate";
   const shown = peers ? codes.slice(0, 1) : codes;
 
   const set = (patch: Record<string, string | null>) => setParams((p) => {
-    for (const [k, v] of Object.entries(patch)) {
+    const now = { cplaces: codes.join(","), cvs: peers ? "peers" : "places", cgroup: group || "all", ctype: type || "all" };
+    for (const [k, v] of Object.entries({ ...now, ...patch })) {
       if (v === null) p.delete(k); else p.set(k, v);
     }
     return p;
   }, { replace: true });
 
-  const query = shown.length
+  const query = shown.length && !waiting
     ? `/compare?places=${shown.join(",")}${type ? `&type=${type}` : group ? `&group=${encodeURIComponent(group)}` : ""}${peers ? "&peers=true" : ""}`
     : null;
   const cmp = useGet<Comparison>(query);
@@ -106,16 +120,15 @@ export default function CompareTab() {
 
   return (
     <section aria-label="השוואה בין יישובים" className="crime-compare">
-      <style>{PALETTE}</style>
       <div className="card" style={{ padding: "1rem", marginBottom: "1rem", display: "grid", gap: "0.8rem" }}>
         <Toggle legend="מה משווים" value={peers ? "peers" : "places"}
           options={[["places", "עד חמישה יישובים"], ["peers", "יישוב מול דומים לו"]]}
-          onChange={(v) => set({ cvs: v === "peers" ? "peers" : null, ...(v === "peers" ? { cplaces: codes[0] ?? "3000" } : {}) })} />
+          onChange={(v) => set({ cvs: v, ...(v === "peers" ? { cplaces: codes[0] ?? "3000" } : {}) })} />
         <PlacePicker places={cat.data?.places ?? []} taken={shown} full={!peers && codes.length >= 5}
           label={peers ? "החלפת יישוב" : "הוספת יישוב או מועצה אזורית"} onPick={add} />
         <ul style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", listStyle: "none", margin: 0, padding: 0 }}>
           {shown.map((c) => (
-            <li key={c} style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", border: "1px solid var(--border)", borderRadius: "var(--radius-full)", padding: "0.15rem 0.7rem" }}>
+            <li key={c} style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", border: "1px solid var(--tint-neutral-bd)", borderRadius: "var(--radius-full)", padding: "0.15rem 0.7rem" }}>
               <Swatch color={colorOf(c)} />
               {byCode.get(c)?.name ?? c}
               {!peers && (
@@ -129,7 +142,7 @@ export default function CompareTab() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.8rem 1.5rem", alignItems: "end" }}>
           <label style={{ display: "grid", gap: "0.25rem", maxWidth: "100%" }}>
             <span className="text-sm text-muted">קבוצת עבירות</span>
-            <select value={group} onChange={(e) => set({ cgroup: e.target.value || null, ctype: null })} style={{ minHeight: 40, maxWidth: "100%" }}>
+            <select value={group} onChange={(e) => set({ cgroup: e.target.value || "all", ctype: "all" })} style={{ minHeight: 40, maxWidth: "100%" }}>
               <option value="">כל התיקים</option>
               {(cat.data?.groups ?? []).map((g) => <option key={g} value={g}>{g}</option>)}
             </select>
@@ -140,7 +153,7 @@ export default function CompareTab() {
               {group && !cat.data!.types.some((t) => t.group === group)
                 ? <span className="text-muted">אין פילוח בקבוצה הזאת</span>
                 : <TypePicker types={cat.data!.types} value={type} group={group || undefined}
-                    onPick={(v, g) => set({ ctype: v || null, ...(v ? { cgroup: g } : {}) })} />}
+                    onPick={(v, g) => set({ ctype: v || "all", ...(v ? { cgroup: g } : {}) })} />}
             </div>
           )}
           <Toggle legend="מה מודדים" value={measure} options={[["rate", "ל-1,000 תושבים"], ["count", "מספר תיקים"]]}
@@ -148,19 +161,25 @@ export default function CompareTab() {
         </div>
       </div>
 
-      {(cat.error || cmp.error) && <p role="alert">{cmp.error || cat.error}</p>}
+      {(cat.error || cmp.error) && (
+        <p role="alert" style={{ color: "var(--danger)" }}>{cmp.error || cat.error}{" "}
+          <button type="button" className="btn-secondary" onClick={cmp.error ? cmp.retry : cat.retry}>נסו שוב</button></p>
+      )}
       {!shown.length && <p>בחרו יישוב כדי לראות את הסדרה שלו.</p>}
       {d && !d.police_ready && (
         <p role="status" className="card" style={{ padding: "0.7rem 1rem" }}>
           נתוני המשטרה מ-{d.source_change} ואילך לא זמינים כרגע. מוצגות השנים 2010 עד 2020.
         </p>
       )}
-      {!d && cmp.loading && <p role="status">טוען…</p>}
+      {!d && (cmp.loading || waiting) && <p role="status">טוען…</p>}
       {d && !cmp.error && (
         <div style={{ opacity: cmp.loading ? 0.55 : 1 }} aria-busy={cmp.loading}>
           <h2 style={{ fontSize: "1.15rem", margin: "0 0 0.3rem" }}>
-            תיקים שנפתחו{measure === "rate" ? " ל-1,000 תושבים" : ""}, {d.group || "כל התיקים"}
+            תיקי חקירה{measure === "rate" ? " ל-1,000 תושבים" : ""}, {tidy(d.group) || "כל התיקים"}
           </h2>
+          <div className="crime-links" style={{ marginBottom: "0.4rem" }}>
+            {d.series.map((s) => <Link key={s.code} to={`/projects/crime/place/${s.code}`}>עמוד היישוב: {s.name}</Link>)}
+          </div>
           <Legend d={d} colorOf={colorOf} />
           <Chart d={d} measure={measure} colorOf={colorOf} />
           {d.peers && <Peers d={d} />}
@@ -174,7 +193,11 @@ export default function CompareTab() {
 }
 
 function Swatch({ color }: { color: string }) {
-  return <span aria-hidden="true" style={{ width: 14, height: 4, borderRadius: 2, background: color, display: "inline-block" }} />;
+  return (
+    <svg aria-hidden="true" width={34} height={8} style={{ flex: "none", direction: "ltr" }}>
+      <line x1={0} x2={34} y1={4} y2={4} strokeWidth={3} strokeDasharray={dashOf(color)} style={{ stroke: color }} />
+    </svg>
+  );
 }
 
 function Toggle({ legend, value, options, onChange }: {
@@ -209,7 +232,7 @@ function PlacePicker({ places, taken, full, label, onPick }: {
     <div style={{ position: "relative", maxWidth: 420 }}>
       <label style={{ display: "grid", gap: "0.25rem" }}>
         <span className="text-sm text-muted">{full ? "אפשר להשוות עד חמישה. הסירו יישוב כדי להוסיף אחר." : label}</span>
-        <input type="text" role="combobox" aria-expanded={hits.length > 0} aria-controls="crime-place-hits" autoComplete="off"
+        <input type="text" role="combobox" aria-expanded={!!q} aria-controls="crime-place-hits" autoComplete="off"
           aria-activedescendant={hits[at] ? `crime-place-${hits[at].code}` : undefined}
           value={text} disabled={full} placeholder="שם יישוב" style={{ minHeight: 40, width: "100%" }}
           onChange={(e) => { setText(e.target.value); setAt(0); }}
@@ -226,11 +249,11 @@ function PlacePicker({ places, taken, full, label, onPick }: {
           {hits.map((p, i) => (
             <li key={p.code} id={`crime-place-${p.code}`} role="option" aria-selected={i === at}
               onMouseEnter={() => setAt(i)} onClick={() => pick(p)}
-              style={{ padding: "0.5rem 0.6rem", cursor: "pointer", borderRadius: 6, background: i === at ? "var(--surface-2)" : undefined }}>
+              style={{ padding: "0.5rem 0.6rem", cursor: "pointer", borderRadius: 6, ...(i === at ? { background: "var(--surface-2)", outline: "2px solid var(--primary-700)", outlineOffset: -2 } : {}) }}>
               {p.name}{p.population ? <span className="text-sm text-muted"> · {nf(p.population)} תושבים</span> : null}
             </li>
           ))}
-          {!hits.length && <li className="text-muted" style={{ padding: "0.5rem 0.6rem" }}>אין יישוב כזה בנתונים</li>}
+          {!hits.length && <li role="option" aria-disabled="true" aria-selected={false} className="text-muted" style={{ padding: "0.5rem 0.6rem" }}>אין יישוב כזה בנתונים</li>}
         </ul>
       )}
     </div>
@@ -281,7 +304,7 @@ function Chart({ d, measure, colorOf }: { d: Comparison; measure: Measure; color
   const val = (p: Point | PeerPoint) => (measure === "rate" ? p.rate : p.count);
   const band = (p: PeerPoint) => (measure === "rate" ? p.rate_band : p.count_band);
   const peerPoints = d.peers?.points ?? [];
-  const max = Math.max(1, ...d.series.flatMap((s) => s.points.map((p) => val(p) ?? 0)),
+  const max = Math.max(measure === "rate" ? 0.1 : 1, ...d.series.flatMap((s) => s.points.map((p) => val(p) ?? 0)),
     ...peerPoints.map((p) => band(p)?.[1] ?? 0));
   const ys = ticks(max);
   const top = ys[ys.length - 1];
@@ -311,13 +334,13 @@ function Chart({ d, measure, colorOf }: { d: Comparison; measure: Measure; color
     setHover(years[Math.max(0, Math.min(years.length - 1, i))]);
   };
   const step = narrow ? 4 : 2;
-  const digits = ys.some((v) => v % 1) ? 1 : 0;
+  const digits = [0, 1, 2].find((n) => ys.every((v) => Math.abs(v - +v.toFixed(n)) < 1e-9)) ?? 3;
 
   return (
     <div ref={box} style={{ position: "relative", direction: "ltr", touchAction: "pan-y", margin: "0.4rem 0" }}
       onPointerMove={(e) => at(e.clientX)} onPointerDown={(e) => at(e.clientX)} onPointerLeave={() => setHover(null)}>
       <svg width={W} height={H} role="img" tabIndex={0} style={{ display: "block", maxWidth: "100%" }}
-        aria-label={`תיקים שנפתחו לפי שנה: ${d.series.map((s) => s.name).join(", ")}. החיצים עוברים בין השנים, והמספרים גם בטבלה.`}
+        aria-label={`תיקי חקירה לפי שנה: ${d.series.map((s) => s.name).join(", ")}. החיצים עוברים בין השנים, והמספרים גם בטבלה.`}
         onBlur={() => setHover(null)}
         onKeyDown={(e) => {
           if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -355,7 +378,7 @@ function Chart({ d, measure, colorOf }: { d: Comparison; measure: Measure; color
         {d.series.map((s) => (
           <g key={s.code} style={{ stroke: colorOf(s.code) }}>
             {runs(s.points, (p) => val(p) !== null).map((r) => (
-              <path key={r[0].year} fill="none" strokeWidth={2} strokeLinejoin="round" d={path(r.map((p) => [X(p.year), Y(val(p)!)]))} />
+              <path key={r[0].year} fill="none" strokeWidth={2.5} strokeDasharray={dashOf(colorOf(s.code))} strokeLinejoin="round" d={path(r.map((p) => [X(p.year), Y(val(p)!)]))} />
             ))}
             {s.points.filter((p) => has(p.year) && val(p) !== null).map((p) => (
               <circle key={p.year} cx={X(p.year)} cy={Y(val(p)!)} strokeWidth={2} r={hover === p.year ? 5 : 3}
@@ -389,11 +412,11 @@ function Chart({ d, measure, colorOf }: { d: Comparison; measure: Measure; color
 
 function text(p: Point, measure: Measure): string {
   if (p.missing || measure === "count" || p.small) return p.label;
-  return p.rate === null ? "אין שיעור" : nf(p.rate, 1);
+  return p.rate === null ? "אין שיעור" : rateText(p.rate);
 }
 function peerText(p: PeerPoint, measure: Measure): string {
   const v = measure === "rate" ? p.rate : p.count;
-  return v === null ? "אין נתון" : nf(v, measure === "rate" ? 1 : 0);
+  return v === null ? "אין נתון" : measure === "rate" ? rateText(v) : nf(v);
 }
 
 function Peers({ d }: { d: Comparison }) {
@@ -414,8 +437,10 @@ function Peers({ d }: { d: Comparison }) {
 function Notes({ d, measure }: { d: Comparison; measure: Measure }) {
   const notes = d.typed ? [
     "סוגי עבירה מופיעים רק בקובצי המשטרה, ולכן הסדרה מתחילה ב-2021. תשובות חופש המידע ל-2010 עד 2020 מפרטות קבוצות עבירה בלבד.",
+    "השנה היא השנה שבה התרחשה העבירה, ולא שנת פתיחת התיק.",
   ] : [
     `עד 2020 המספרים הם מתשובות המשטרה לבקשות חופש מידע, ומ-${d.source_change} מקובצי המשטרה. בינואר עד מרץ 2021, שנמצאים בשני המקורות, יש ${nf(d.overlap.foi)} תיקים בתשובות ו-${nf(d.overlap.police)} בקבצים. הקו נקטע במעבר ביניהם.`,
+    `מ-${d.source_change} השנה היא השנה שבה התרחשה העבירה, ולא שנת פתיחת התיק. בתשובות לשנים הקודמות לא בדקנו לפי איזה מועד נספרו התיקים.`,
     "2020 היא סכום של שלוש תשובות, שכל אחת מהן מכסה חלק אחר של השנה.",
   ];
   const partial = Object.entries(d.partial);
@@ -445,6 +470,7 @@ function Table({ d, measure }: { d: Comparison; measure: Measure }) {
       <summary style={{ cursor: "pointer" }}>המספרים בטבלה</summary>
       <div style={{ overflowX: "auto" }} tabIndex={0} role="region" aria-label="טבלת הנתונים">
         <table style={{ borderCollapse: "collapse", fontSize: "0.9rem" }}>
+          <caption className="sr-only">{measure === "rate" ? "תיקים ל-1,000 תושבים" : "מספר תיקים"} לפי שנה ומקום</caption>
           <thead><tr>
             <th style={cell} scope="col">שנה</th>
             {d.series.map((s) => <th key={s.code} style={cell} scope="col">{s.name}</th>)}

@@ -2,9 +2,11 @@
  * פשיעה לעם: the shell. Each tab is a file of its own. All state lives in
  * the query string, so a tab reads and writes only its own parameters.
  */
-import { useSearchParams } from "react-router-dom";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
-import CrimeHead from "./CrimeHead";
+import { CopyButton } from "./Answer";
+import CrimeHead, { VIEWS } from "./CrimeHead";
+import { chosenNames, useCrime, useFilter, type PoliceOptions } from "./police";
+import { CRIME_CSS } from "./styles";
 import MapTab from "./MapTab";
 import TrendTab from "./TrendTab";
 import CompareTab from "./CompareTab";
@@ -12,38 +14,32 @@ import OutcomesTab from "./OutcomesTab";
 import TableTab from "./TableTab";
 import SourcesTab from "./SourcesTab";
 
-/** Denser than the site's 44px controls where there is a mouse; a touch screen keeps 44px. */
-const CSS = `
-  .crime-filters { display: flex; flex-wrap: wrap; gap: 0.5rem 0.6rem; align-items: end }
-  .crime-filters > * { flex: 1 1 8.4rem; margin: 0; font-size: 0.8rem }
-  .crime-filters > .crime-years { flex-basis: 11rem }
-  @media (max-width: 640px) {
-    .crime-page .crime-time button { padding-inline: 0.7rem }
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .crime-page .crime-time button { min-height: 36px; padding-block: 0.25rem }
-    .crime-page .crime-filters :is(select, input), .crime-page .crime-time select { min-height: 36px !important; height: 36px }
-  }`;
-
-/** Keyed as in CrimeHead, which holds the labels and the order. */
-const TABS: Record<string, React.ComponentType> = {
+const TABS: Record<(typeof VIEWS)[number]["key"], React.ComponentType> = {
   map: MapTab, trend: TrendTab, compare: CompareTab, outcomes: OutcomesTab, table: TableTab, sources: SourcesTab,
 };
 
+const TITLE = "נתוני פשיעה לפי יישוב — מפה, מגמה והשוואה"; // Keep in sync with CRIME_TITLE in app/services/seo.py.
+
 export default function CrimePage() {
-  useDocumentTitle("נתוני פשיעה לפי יישוב — מפה, מגמה והשוואה");
-  const [params] = useSearchParams();
-  const asked = params.get("tab") ?? "";
-  const active = Object.keys(TABS).includes(asked) ? asked : "map";
-  const Tab = TABS[active];
+  const { filter, params } = useFilter();
+  const options = useCrime<PoliceOptions>("police").data;
+  const active = VIEWS.find((t) => t.key === params.get("tab")) ?? VIEWS[0];
+  const Tab = TABS[active.key];
+
+  const { place, offence } = chosenNames(options, filter);
+  const about = ["map", "trend", "table"].includes(active.key) ? [place, offence].filter(Boolean).join(", ") : "";
+  useDocumentTitle(about ? `${about}: ${active.label}, פשיעה לעם` : params.get("tab") ? `${active.label}, פשיעה לעם` : TITLE);
 
   return (
     <div className="container crime-page">
-      <style>{CSS}</style>
-      <CrimeHead main active={active} />
-      <p style={{ margin: "0.5rem 0 0.7rem" }}>
-        <strong>אלה נתוני אכיפה, לא מדד לפשיעה.</strong> הם סופרים תיקים שהמשטרה פתחה.
-      </p>
+      <style>{CRIME_CSS}</style>
+      <CrimeHead main active={active.key} />
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0 1.5rem", margin: "0.5rem 0 0.7rem" }}>
+        <p style={{ margin: 0 }}>
+          <strong>אלה נתוני אכיפה, לא מדד לפשיעה.</strong> הם סופרים תיקי חקירה של המשטרה.
+        </p>
+        <CopyButton label="העתקת קישור לתצוגה הזאת" text={() => window.location.href} />
+      </div>
       <Tab />
     </div>
   );

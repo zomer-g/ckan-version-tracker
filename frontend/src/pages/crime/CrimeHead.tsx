@@ -17,14 +17,14 @@ const CSS = `
   @media (hover: hover) and (pointer: fine) { .crime-tabs a { min-height: 36px } }`;
 
 const HOME = "/projects/crime";
-const VIEWS = [
+export const VIEWS = [
   { key: "map", label: "מפה" },
   { key: "trend", label: "מגמה" },
   { key: "compare", label: "השוואה" },
   { key: "outcomes", label: "אחרי התיק" },
   { key: "table", label: "טבלה" },
   { key: "sources", label: "מקורות" },
-];
+] as const;
 const PAGES = [
   { key: "enforcement", label: "פשיעה או אכיפה" },
   { key: "guide", label: "תיעוד הנתונים" },

@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import SearchableSelect from "../../components/SearchableSelect";
+import { Ltr, useCrime, useFilter, type PoliceOptions } from "./police";
 import OutcomesChart from "./OutcomesChart";
 import { Cell, Point, Topic, View, getTopics, getView, downloadUrl } from "./outcomesApi";
 
@@ -40,7 +41,7 @@ export default function OutcomesTab() {
 function Outcomes({ topics }: { topics: Topic[] }) {
   const [params, setParams] = useSearchParams();
   const get = (k: string) => params.get(`o_${k}`) ?? "";
-  const topic = topics.find((t) => t.key === get("topic")) ?? topics[0];
+  const topic = topics.find((t) => t.key === get("topic")) ?? topics.find((t) => t.key === "closure") ?? topics[0];
   const measure = topic.measures.find((m) => m.key === get("measure")) ?? topic.measures[0];
   const place = topic.places.find((p) => p.value === get("place"));
   const grain = topic.quarters && get("grain") === "quarter" ? "quarter" : "year";
@@ -129,11 +130,13 @@ function Outcomes({ topics }: { topics: Topic[] }) {
         )}
       </div>
 
+      <ForPlace topics={topics} topic={topic} place={place?.value} set={set} />
       {waiting && <p>בנושא הזה אין מספר ארצי. בחרו רשות כדי לראות נתונים.</p>}
-      {!waiting && error && !loading && <p role="alert">{error}</p>}
+      {!waiting && error && !loading && <p role="alert" style={{ color: "var(--danger)" }}>{error}</p>}
       {!waiting && !view && loading && <p role="status">טוען…</p>}
       {!waiting && view && (
         <div aria-busy={loading} style={{ opacity: loading ? 0.6 : 1 }}>
+          {(topic.key === "closure" || topic.key === "exposure") && <OutOfHundred view={view} exposure={topic.key === "exposure"} />}
           <div className="card" style={{ marginBottom: "1rem" }}>
             <h2 style={{ marginTop: 0, fontSize: "1.1rem" }}>{title}</h2>
             <p style={{ color: "var(--text-muted)", marginTop: 0 }}>יחידת הספירה: {view.unit}</p>
@@ -176,6 +179,70 @@ function Outcomes({ topics }: { topics: Topic[] }) {
         )}
       </div>
     </section>
+  );
+}
+
+/** The place chosen in the other tabs: which topics have it, and that this one does not. */
+function ForPlace({ topics, topic, place, set }: {
+  topics: Topic[]; topic: Topic; place?: string; set: (c: Record<string, string>) => void;
+}) {
+  const { filter } = useFilter();
+  const code = filter.settlement;
+  const options = useCrime<PoliceOptions>(code ? "police" : null).data;
+  if (!code || place === code) return null;
+  const name = topics.flatMap((t) => t.places).find((p) => p.value === code)?.name
+    ?? options?.settlements.find((s) => String(s.code) === code)?.name;
+  if (!name) return null;
+  const having = topics.filter((t) => t.places.some((p) => p.value === code));
+  const here = having.includes(topic);
+  return (
+    <div className="card" style={{ padding: "0.7rem 1rem", marginBottom: "1rem", display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
+      <span>{here ? `כאן לא נבחר מקום. בשאר הלשוניות בחרתם את ${name}.` : `המספרים בנושא הזה אינם של ${name}: התשובה לא מפרטת יישובים.`}</span>
+      {(here ? [topic] : having).map((t) => (
+        <button key={t.key} type="button" className="btn-secondary"
+          onClick={() => set({ topic: t.key, place: code, ...(here ? {} : { measure: "", group: "", kind: "", grain: "", from: "", to: "" }) })}>
+          {here ? `הצגת ${name}` : `${name}: ${t.title}`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const ENDS = ["closed", "closed_unknown", "closed_interest", "closed_evidence", "indicted"];
+
+/** The same reply as shares of the cases opened that year. */
+function OutOfHundred({ view, exposure }: { view: View; exposure: boolean }) {
+  const { kind, rows, years } = view.table;
+  const opened = rows.find((r) => r.key === "opened");
+  if (kind !== "measure" || !opened) return null;
+  const cell: React.CSSProperties = { padding: "0.45rem 0.6rem", borderBottom: "1px solid var(--border)", textAlign: "start" };
+  return (
+    <div className="card" style={{ marginBottom: "1rem" }}>
+      <h2 style={{ marginTop: 0, fontSize: "1.1rem" }}>מתוך 100 תיקים{exposure && " של עבירות חשיפה"}, כמה נסגרו וכמה הגיעו לכתב אישום</h2>
+      <p>
+        השנה היא שנת פתיחת התיק. בשנים האחרונות חלק מהתיקים עוד היו בטיפול כשהנתונים הופקו, ולכן ירידה בסוף הטבלה אינה בהכרח שינוי.
+      </p>
+      <div className="scroll-region" tabIndex={0} role="region" aria-label="שיעורים מתוך 100 תיקים" style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <caption className="sr-only">מתוך 100 תיקים שנפתחו בכל שנה</caption>
+          <thead><tr><th scope="col" style={cell}>מה קרה בתיק</th>{years.map((y) => <th key={y} scope="col" style={cell}><Ltr>{y}</Ltr></th>)}</tr></thead>
+          <tbody>
+            {ENDS.map((k) => rows.find((r) => r.key === k)).filter((r) => !!r).map((r) => (
+              <tr key={r.key}>
+                <th scope="row" style={{ ...cell, fontWeight: ["closed", "indicted"].includes(r.key) ? 700 : 400, paddingInlineStart: r.key.startsWith("closed_") ? "1.6rem" : "0.6rem" }}>{r.label}</th>
+                {r.cells.map((c, i) => {
+                  const all = opened.cells[i]?.count;
+                  return <td key={years[i]} style={cell}>{c?.count != null && all ? <Ltr>{Math.round((100 * c.count) / all)}</Ltr> : "—"}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-muted text-sm" style={{ marginBottom: 0 }}>
+        השורות אינן מסתכמות ל-100: יש עילות סגירה נוספות, ותיק יכול להיספר גם כסגור וגם עם כתב אישום.
+      </p>
+    </div>
   );
 }
 

@@ -3,7 +3,8 @@
  * did, and not a measure of crime. Our own figures are read from the API; the
  * outside ones are by hand, each with its source beside it.
  */
-import { Link } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import CrimeHead from "./CrimeHead";
 import { Failed, Ltr, num, TABLE_CSS, useCrime } from "./police";
@@ -29,6 +30,13 @@ export default function CrimeEnforcementPage() {
   const all = useCrime<Outcome>("outcomes/series?topic=closure&measure=opened");
   const found = useCrime<Outcome>("outcomes/series?topic=exposure&measure=opened");
 
+  // The table comes after the page: a link to a section waits for it.
+  const { hash } = useLocation();
+  const ready = !all.loading && !found.loading && !quarters.loading;
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [hash, ready]);
+
   const q = (y: number, n: number) => quarters.data?.data.find((d) => d.year === y && d.quarter === n)?.count;
   const [before, after] = [q(2022, 1), q(2022, 2)];
   const share = all.data && found.data ? found.data.points.map((p) => {
@@ -38,7 +46,7 @@ export default function CrimeEnforcementPage() {
 
   return (
     <div className="container crime-enf" dir="rtl">
-      <style>{`${TABLE_CSS} .crime-enf > :is(section, p) { max-width: 75ch } .crime-enf > section { margin-top: 2rem } .crime-enf h2 { font-size: 1.35rem }
+      <style>{`${TABLE_CSS} .crime-enf > :is(section, p) { max-width: 75ch } .crime-enf > section { margin-top: 2rem } .crime-enf :is(p, li) a { text-decoration: underline } .crime-table th[scope="row"] { font-weight: 400 } .crime-enf h2 { font-size: 1.35rem }
         .crime-enf h3 { font-size: 1.05rem; margin: 1.2rem 0 0.3rem } .crime-enf li { margin-bottom: 0.4rem } .crime-enf p { margin-bottom: 0.8rem } .crime-enf .scroll-region { margin-bottom: 0.8rem } .crime-enf section :is(ul, ol) { padding-inline-start: 1.3rem }`}</style>
       <CrimeHead active="enforcement" />
       <h1>פשיעה או אכיפה: מה הנתונים מודדים</h1>
@@ -79,28 +87,28 @@ export default function CrimeEnforcementPage() {
         <p style={{ marginTop: 0 }}>
           בתשובת המשטרה לבקשת חופש מידע, לשנים 2013 עד 2018, כחמישית מהתיקים היו עבירות חשיפה. סך התיקים ירד בשנים האלה, ותיקי החשיפה לא ירדו איתו.
         </p>
-        {(all.error || found.error) && <Failed text={(all.error || found.error)!} />}
+        {(all.error || found.error) && <Failed text={(all.error || found.error)!} retry={all.error ? all.retry : found.retry} />}
         {share && (
           <div className="scroll-region" tabIndex={0} role="region" aria-label="עבירות חשיפה מתוך כלל התיקים" style={{ overflowX: "auto" }}>
             <table className="crime-table">
               <thead><tr><th scope="col">שנה</th><th scope="col">כלל התיקים</th><th scope="col">עבירות חשיפה</th><th scope="col">חלקן</th></tr></thead>
               <tbody>{share.map((r) => (
-                <tr key={r.year}><td><Ltr>{r.year}</Ltr></td><td>{r.total != null ? num(r.total) : "—"}</td><td>{r.found != null ? num(r.found) : "—"}</td><td>{r.pct != null ? <Ltr>{r.pct}%</Ltr> : "—"}</td></tr>
+                <tr key={r.year}><th scope="row"><Ltr>{r.year}</Ltr></th><td>{r.total != null ? num(r.total) : "—"}</td><td>{r.found != null ? num(r.found) : "—"}</td><td>{r.pct != null ? <Ltr>{r.pct}%</Ltr> : "—"}</td></tr>
               ))}</tbody>
             </table>
           </div>
         )}
-        <p className="text-muted text-sm">הקובץ עצמו אינו מגדיר מהי עבירת חשיפה. ההגדרה מתיאור הקבצים במידע לעם. <Link to="/projects/crime?tab=outcomes">הנתונים והקבצים בלשונית אחרי התיק</Link></p>
+        <p className="text-muted text-sm">הקובץ עצמו אינו מגדיר מהי עבירת חשיפה. ההגדרה מתיאור הקבצים במידע לעם. <Link to="/projects/crime?tab=outcomes&o_topic=exposure">הנתונים והקבצים בלשונית אחרי התיק</Link></p>
 
         <h3>הדוגמה: תיקי שימוש בסמים</h3>
-        {quarters.error ? <Failed text={quarters.error} /> : quarters.data && (
+        {quarters.error ? <Failed text={quarters.error} retry={quarters.retry} /> : quarters.data && (
           <div className="card" style={{ padding: "0.9rem" }}>
-            <strong>תיקים שנפתחו בסוג &quot;שימוש בסמים מסוכנים&quot;, לפי רבעון</strong>
+            <strong>תיקים בסוג &quot;שימוש בסמים מסוכנים&quot;, לפי הרבעון שבו התרחשה העבירה</strong>
             <Bars data={quarters.data.data} />
           </div>
         )}
         <p>
-          {before != null && after != null && <>ברבעון הראשון של 2022 נפתחו <Ltr>{num(before)}</Ltr> תיקים, וברבעון השני <Ltr>{num(after)}</Ltr>. </>}
+          {before != null && after != null && <>על עבירות מהרבעון הראשון של 2022 יש <Ltr>{num(before)}</Ltr> תיקים, ועל עבירות מהרבעון השני <Ltr>{num(after)}</Ltr>. </>}
           ב-1 באפריל 2022, בדיוק בין שני הרבעונים, <Out to={FOI_CANNABIS}>נכנסו לתוקף תקנות</Out> שקבעו קנס מינהלי על החזקת קנאביס ושימוש בו לצריכה עצמית.
           הירידה התלכדה עם שינוי באופן האכיפה. מי שרואה רק את הגרף יכול לחשוב בטעות שהשימוש בסמים צנח.
         </p>
@@ -111,7 +119,7 @@ export default function CrimeEnforcementPage() {
               <table className="crime-table">
                 <thead><tr><th scope="col">שנה</th><th scope="col">שימוש</th><th scope="col">סחר, יבוא ויצוא</th></tr></thead>
                 <tbody>{use.data.data.map((d) => (
-                  <tr key={d.year}><td><Ltr>{d.year}</Ltr>{d.partial && " (חלקית)"}</td><td><Ltr>{d.label}</Ltr></td><td><Ltr>{trade.data!.data.find((t) => t.year === d.year)?.label ?? "—"}</Ltr></td></tr>
+                  <tr key={d.year}><th scope="row"><Ltr>{d.year}</Ltr>{d.partial && " (חלקית)"}</th><td><Ltr>{d.label}</Ltr></td><td><Ltr>{trade.data!.data.find((t) => t.year === d.year)?.label ?? "—"}</Ltr></td></tr>
                 ))}</tbody>
               </table>
             </div>
@@ -123,7 +131,7 @@ export default function CrimeEnforcementPage() {
       <section id="reading">
         <h2>איך לקרוא את המספרים</h2>
         <ul>
-          <li><b>אפשר לומר:</b> &quot;נפתחו פחות תיקים&quot;. <b>אי אפשר לומר רק לפי הנתונים:</b> &quot;יש פחות פשיעה&quot;.</li>
+          <li><b>אפשר לומר:</b> &quot;יש פחות תיקים על עבירות מהתקופה הזאת&quot;. <b>אי אפשר לומר רק לפי הנתונים:</b> &quot;יש פחות פשיעה&quot;.</li>
           <li><b>מספר נמוך ביישוב</b> יכול להעיד על מעט עבירות, על מעט דיווחים או על מעט אכיפה. גם <Out to={KNESSET}>מרכז המחקר של הכנסת</Out> כותב שהנתונים אינם מאפשרים להבחין ביניהם (עמ&#39; 12).</li>
           <li><b>לפני שמסבירים שינוי</b>, כדאי לבדוק אם מדובר בעבירה שמדווחים עליה או בעבירת חשיפה, ואם השתנו החוק, הנוהל או סדר העדיפויות של המשטרה.</li>
           <li><b>יש הבדל בין סוגי עבירות.</b> ככל שרוב הנפגעים מדווחים, מספר התיקים קרוב יותר למספר העבירות. בעבירות שכמעט אין עליהן דיווח, הוא רחוק ממנו מאוד.</li>

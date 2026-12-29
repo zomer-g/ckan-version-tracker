@@ -1,18 +1,20 @@
 /**
  * Cases on the map, by settlement, statistical area or police station area.
  *
- * Three views of time: a slider with play (the default), two periods split by a
- * divider, and one sum over a range of years. The first two hold every period
+ * Three views of time: a slider with play (the default), the change between two
+ * periods (inside a settlement: the two of them split by a divider), and one sum
+ * over a range of years. The first two hold every period
  * of the map at once (/map/timeline), so moving in time asks for nothing.
  */
-import { lazy, Suspense, useCallback, useMemo } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { FeatureCollection } from "geojson";
 import {
-  apiQuery, Failed, FilterBar, Ltr, num, PoliceNotes, TABLE_CSS, tabHref, useCrime, useFilter, WithOptions,
+  apiQuery, Failed, FilterBar, Ltr, num, PoliceNotes, tabHref, useCrime, useFilter, WithOptions,
   type Filter, type Level, type PoliceOptions, type Shown,
 } from "./police";
-import { allValues, change, itemsAt, onShapes, ownPlaces, periodKey, periodName, shown, type MapItem, type Timeline } from "./time";
+import Answer, { countedIn } from "./Answer";
+import { allValues, change, itemsAt, MIN_CHANGE, percent, onShapes, ownPlaces, periodKey, periodName, shown, type MapItem, type Timeline } from "./time";
 import { TimeSlider, TwoPeriods } from "./TimeControls";
 
 const PoliceMap = lazy(() => import("./PoliceMap"));
@@ -29,7 +31,7 @@ const LEVELS: { key: Level; label: string }[] = [
 ];
 const VIEWS = [
   { key: "time", label: "ציר זמן" },
-  { key: "split", label: "לפני ואחרי" },
+  { key: "split", label: "מה השתנה" },
   { key: "range", label: "טווח שנים" },
 ] as const;
 
@@ -73,6 +75,8 @@ function View({ options }: { options: PoliceOptions }) {
   };
   const lastWhole = periods.reduce((best, p, i) => (p.partial ? best : i), 0);
   const at = index("at", lastWhole);
+  // Across the country a divider would compare the west in one year with the east in another.
+  const curtain = view === "split" && !!city;
   const a = index("a", periods.findIndex((p) => p.source === "police"));
   const b = index("b", lastWhole);
 
@@ -85,6 +89,9 @@ function View({ options }: { options: PoliceOptions }) {
   const own = useMemo(() => (time ? ownPlaces(time) : new Set((data?.items ?? NONE).map((i) => i.code))), [time, data]);
   const drawn = useMemo(() => (members ? onShapes(now, codes, members, own) : now), [now, codes, members, own]);
   const drawnThen = useMemo(() => (then && members ? onShapes(then, codes, members, own) : then), [then, codes, members, own]);
+  // A settlement with no figure of its own -> the council it is drawn with, as one area.
+  const councilOf = useMemo(() => Object.fromEntries(Object.entries(members ?? {})
+    .filter(([c]) => !own.has(c)).map(([c, k]) => [c, String(k)])), [members, own]);
   const values = useMemo(() => (time ? allValues(time, metric)
     : (data?.items ?? NONE).map((i) => (metric === "rate" ? i.rate : i.count)).filter((v): v is number => !!v)),
   [time, data, metric]);
@@ -105,12 +112,28 @@ function View({ options }: { options: PoliceOptions }) {
   const figure = (i: MapItem | undefined) => (!i ? "אין נתון" : <><Ltr>{i.label}</Ltr> תיקים{i.rate != null && <> (<Ltr>{i.rate}</Ltr> ל-1,000 תושבים)</>}</>);
   const diff = change(chosen, chosenThen, metric);
   const total = periods[at]?.total;
+  const place = !!(filter.settlement || filter.area || filter.station);
+  const answered: Filter = level === "stat_area" ? { ...filter, type: undefined } : filter;
+  // One whole year of the police files is what the answer card says by itself.
+  const plain = !!time && view === "time" && !periods[at]?.quarter && periods[at]?.source === "police";
+  const lead = plain || !selected || loading ? undefined : then ? (
+    chosen || chosenThen ? (
+      <>
+        <strong>{(chosen ?? chosenThen)!.name}</strong>: {periodName(periods[a])}, {figure(chosen)}. {periodName(periods[b])}, {figure(chosenThen)}.
+        {diff && <> שינוי: <strong><Ltr>{diff}</Ltr></strong>.</>}
+      </>
+    ) : "למקום שנבחר אין נתונים בשתי התקופות."
+  ) : chosen ? (
+    <>
+      <strong>{chosen.name}</strong>: {figure(chosen)}{time ? <>, {periodName(periods[at])}</> : <>, <Ltr>{data!.years[0]}</Ltr> עד <Ltr>{data!.years[data!.years.length - 1]}</Ltr></>}
+    </>
+  ) : "למקום שנבחר אין נתון בתקופה הזאת.";
 
   return (
     <section aria-label="מפת תיקי החקירה">
       <FilterBar options={options} level={level} defaultYear={options.default_year} hideYears={!ranged}>
         <label style={FIELD}>
-          <span>חלוקה</span>
+          <span>הצגה לפי</span>
           <select style={{ padding: "0.35rem 0.5rem" }} value={level}
             onChange={(e) => patch({
               level: e.target.value,
@@ -142,8 +165,17 @@ function View({ options }: { options: PoliceOptions }) {
         )}
       </FilterBar>
 
-      {error && <Failed text={error} />}
-      {shapes.error && <Failed text={shapes.error} />}
+      {error && <Failed text={error} retry={ranged ? sum.retry : line.retry} />}
+      {shapes.error && <Failed text={shapes.error} retry={shapes.retry} />}
+      <Answer options={options} filter={answered} lead={lead} year={plain ? periods[at].year : undefined}>
+        <Link to={tabHref(params, "trend", { from: null, to: null })}>המגמה במקום הזה</Link>
+        {filter.settlement && <Link to={tabHref(params, "compare", { cplaces: null, cgroup: null, ctype: null, cvs: null })}>השוואה למקומות דומים</Link>}
+        <Link to={tabHref(params, "table", {})}>השורות מהמקור</Link>
+        {level === "settlement" && hasAreas && (
+          <Link to={tabHref(params, "map", { level: "stat_area", type: null })}>לפי שכונות ואזורים ביישוב</Link>
+        )}
+        {filter.settlement && <Link to={`/projects/crime/place/${countedIn(options, filter.settlement)}`}>עמוד היישוב</Link>}
+      </Answer>
       {level === "stat_area" && wanted && !hasAreas && (
         <p role="status">במקום שנבחר אין בקבצים חלוקה לאזורים סטטיסטיים. המפה מציגה את כל האזורים בארץ.</p>
       )}
@@ -153,17 +185,17 @@ function View({ options }: { options: PoliceOptions }) {
             {VIEWS.map((v) => (
               <button key={v.key} type="button" aria-pressed={v.key === view}
                 className={v.key === view ? "btn-primary" : "btn-secondary"}
-                onClick={() => patch({ view: v.key, ...(v.key === "range" ? {} : { from: null, to: null }) })}>{v.label}</button>
+                onClick={() => patch({ view: v.key, ...(v.key === "range" ? {} : { from: null, to: null }) })}>{v.key === "split" && city ? "לפני ואחרי" : v.label}</button>
             ))}
           </div>
           {time && view === "time" && total != null && (
-            <span style={{ fontSize: "0.9rem" }}>
-              <strong><Ltr>{shown(total).label}</Ltr></strong> תיקים נפתחו {city ? "ביישוב" : "בכל הארץ"} בתקופה הזאת, כולל תיקים שאין להם מקום במפה.{periods[at].partial && <strong> התקופה חלקית.</strong>}
+            <span className={place ? "text-muted" : undefined} style={{ fontSize: place ? "0.82rem" : "0.9rem" }}>
+              <strong><Ltr>{shown(total).label}</Ltr></strong> תיקים {city ? "ביישוב" : "בכל הארץ"} בתקופה הזאת, כולל תיקים שאין להם מקום במפה.{periods[at].partial && <strong> התקופה חלקית.</strong>}
             </span>
           )}
           {data && (
             <span style={{ fontSize: "0.9rem" }}>
-              <strong><Ltr>{data.total.label}</Ltr></strong> תיקים נפתחו{" "}
+              <strong><Ltr>{data.total.label}</Ltr></strong> תיקים{" "}
               {data.years.length > 1
                 ? <>בשנים <Ltr>{data.years[0]}</Ltr> עד <Ltr>{data.years[data.years.length - 1]}</Ltr></>
                 : <>בשנת <Ltr>{data.years[0]}</Ltr></>}
@@ -173,9 +205,10 @@ function View({ options }: { options: PoliceOptions }) {
             </span>
           )}
         </div>
-        {time && view === "time" && <TimeSlider periods={periods} at={at} onAt={onAt} />}
+        {time && view === "time" && <TimeSlider periods={periods} at={at} onAt={onAt}
+          note={filter.type && level === "settlement" ? "סוגי עבירה קיימים רק מ-2021. לשנים קודמות יש קבוצות עבירה בלבד." : undefined} />}
         {time && view === "split" && (
-          <TwoPeriods periods={periods} a={a} b={b}
+          <TwoPeriods sides={curtain} periods={periods} a={a} b={b}
             onPick={(x, y) => patch({ a: periodKey(periods[x]), b: periodKey(periods[y]) })} />
         )}
       </div>
@@ -187,46 +220,24 @@ function View({ options }: { options: PoliceOptions }) {
       )}
 
       <div style={{ position: "relative", opacity: loading || shapes.loading ? 0.6 : 1 }}>
-        <Suspense fallback={<div style={{ height: "min(75vh, 680px)" }}>טוען מפה…</div>}>
+        {(loading || shapes.loading) && <p role="status" className="crime-map-wait">טוען את המפה…</p>}
+        <Suspense fallback={<div className="crime-map">טוען מפה…</div>}>
           <PoliceMap
             shapes={shapes.data} level={level} items={drawn} after={drawnThen} values={values} metric={metric}
             names={time && view === "split" ? [periodName(periods[a]), periodName(periods[b])] : undefined}
+            change={view === "split" && !curtain} councilOf={councilOf}
             onlySettlement={city} selected={selected} onPick={pick} />
         </Suspense>
       </div>
 
-      {selected && !loading && (
-        <div className="card" role="status" style={{ marginTop: "0.8rem", padding: "0.8rem" }}>
-          {then ? (
-            chosen || chosenThen ? (
-              <>
-                <strong>{(chosen ?? chosenThen)!.name}</strong>: {periodName(periods[a])}, {figure(chosen)}. {periodName(periods[b])}, {figure(chosenThen)}.
-                {diff && <> שינוי: <Ltr>{diff}</Ltr>.</>}
-              </>
-            ) : "למקום שנבחר אין נתונים בשתי התקופות."
-          ) : chosen ? (
-            <>
-              <strong>{chosen.name}</strong>: {figure(chosen)}{time && <>, {periodName(periods[at])}</>}
-              {chosen.population != null && <>. תושבים{data?.population_year != null ? <> ב-<Ltr>{data.population_year}</Ltr></> : " בממוצע לשנים האלה"}: <Ltr>{num(chosen.population)}</Ltr></>}
-            </>
-          ) : "למקום שנבחר אין נתון בתקופה הזאת."}
-          <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", marginTop: "0.4rem" }}>
-            <Link to={tabHref(params, "trend", { from: null, to: null })}>המגמה במקום הזה</Link>
-            {level === "settlement" && <Link to={tabHref(params, "compare", { cplaces: (chosen ?? chosenThen)?.code ?? selected })}>השוואה למקומות אחרים</Link>}
-            <Link to={tabHref(params, "table", {})}>השורות מהמקור</Link>
-            {level === "settlement" && hasAreas && (
-              <Link to={tabHref(params, "map", { level: "stat_area", type: null })}>לפי אזורים ביישוב</Link>
-            )}
-          </div>
-        </div>
-      )}
-
       {(data || time) && (
-        <details style={{ marginTop: "0.8rem" }}>
-          <summary>הנתונים כטבלה, לפי סדר האלף-בית</summary>
-          {data ? <AsTable items={data.items} rates={level !== "station"} />
-            : then ? <Both before={now} after={then} names={[periodName(periods[a]), periodName(periods[b])]} metric={metric} />
-              : <AsTable items={[...now.values()]} rates={level !== "station" && grain === "year"} noPopulation />}
+        <details key={then && level === "station" ? "sorted" : "plain"} open={!!then && level === "station"} style={{ marginTop: "0.8rem" }}>
+          <summary>{then && level === "station" ? "הנתונים כטבלה, עם מיון לפי שינוי" : "הנתונים כטבלה, לפי סדר האלף-בית"}</summary>
+          <p style={{ margin: "0.3rem 0", fontSize: "0.85rem" }}>לחיצה על שם בוחרת את המקום.
+            {then && level !== "station" && " אין כאן מיון לפי שינוי: יישובים ושכונות לא מדורגים."}</p>
+          {data ? <AsTable onPick={pick} items={data.items} rates={level !== "station"} />
+            : then ? <Both onPick={pick} sortable={level === "station"} before={now} after={then} names={[periodName(periods[a]), periodName(periods[b])]} metric={metric} />
+              : <AsTable onPick={pick} items={[...now.values()]} rates={level !== "station" && grain === "year"} noPopulation />}
           <a href={data ? `/api/crime/map?${apiQuery(asked, { level, format: "csv" })}`
             : `/api/crime/map/timeline?${apiQuery(offence, { level, grain, format: "csv" })}`} download>
             {data ? "הורדה כ-CSV" : "הורדת כל התקופות כ-CSV"}
@@ -235,16 +246,18 @@ function View({ options }: { options: PoliceOptions }) {
       )}
 
       <PoliceNotes options={options}>
-        {!ranged && <li>הצבעים קבועים לאורך כל התקופות, ולכן שינוי בצבע הוא שינוי במספר.</li>}
+        {view === "split" && !curtain && <li>שינוי באחוזים מוצג רק במקום שיש בו לפחות <Ltr>{MIN_CHANGE}</Ltr> תיקים בכל אחת מהתקופות. שינוי בתיקים יכול לנבוע מפשיעה, מדיווח, מאכיפה או מרישום.</li>}
+        {level === "station" && <li>גבולות התחנות הם העדכניים, גם בשנים קודמות.</li>}
+        {(view === "time" || curtain) && <li>הצבעים קבועים לאורך כל התקופות, ולכן שינוי בצבע הוא שינוי במספר.</li>}
         {level === "settlement" && (
           <li>
-            המשטרה מפרסמת בשמו יישוב שהוא רשות מקומית, ועוד כמה עשרות מקומות. תיק ביישוב אחר נרשם במועצה האזורית שלו, ולכן יישובי המועצה צבועים לפי המספר של המועצה כולה.
+            המשטרה מפרסמת בשמו יישוב שהוא רשות מקומית, ועוד כמה עשרות מקומות. תיק ביישוב אחר נרשם במועצה האזורית שלו, ולכן כל יישובי המועצה מוצגים כשטח אחד, עם המספר של המועצה כולה.
           </li>
         )}
         {level === "settlement" && !ranged && (
           <li>
             {periods.some((p) => p.source === "foi")
-              ? <>עד <Ltr>2020</Ltr> הנתונים הם מתשובות המשטרה לבקשות חופש מידע, ומ-<Ltr>2021</Ltr> מקובצי המשטרה באתר data.gov.il. הקו המקווקו בציר הזמן מסמן את המעבר.</>
+              ? <>עד <Ltr>2020</Ltr> הנתונים הם מתשובות המשטרה לבקשות חופש מידע, ומ-<Ltr>2021</Ltr> מקובצי המשטרה באתר data.gov.il. בתשובות לא בדקנו אם השנה היא שנת העבירה או שנת פתיחת התיק. הקו המקווקו בציר הזמן מסמן את המעבר.</>
               : <>ציר הזמן מתחיל ב-<Ltr>2021</Ltr>. לשנים קודמות פורסמו רק מספרים שנתיים לפי קבוצת עבירות.</>}
           </li>
         )}
@@ -271,13 +284,12 @@ const byName = (x: { name: string }, y: { name: string }) => x.name.localeCompar
 function Scroll({ children }: { children: React.ReactNode }) {
   return (
     <div className="scroll-region" tabIndex={0} role="region" aria-label="תיקים לפי מקום" style={{ maxHeight: 360, overflow: "auto", margin: "0.5rem 0" }}>
-      <style>{TABLE_CSS}</style>
       <table className="crime-table">{children}</table>
     </div>
   );
 }
 
-function AsTable({ items, rates, noPopulation }: { items: MapItem[]; rates: boolean; noPopulation?: boolean }) {
+function AsTable({ items, rates, noPopulation, onPick }: { onPick: (code: string) => void; items: MapItem[]; rates: boolean; noPopulation?: boolean }) {
   const sorted = useMemo(() => [...items].sort(byName), [items]);
   return (
     <Scroll>
@@ -285,7 +297,7 @@ function AsTable({ items, rates, noPopulation }: { items: MapItem[]; rates: bool
       <tbody>
         {sorted.map((i) => (
           <tr key={i.code}>
-            <td>{i.name}</td><td><Ltr>{i.label}</Ltr></td>
+            <th scope="row"><Pick i={i} onPick={onPick} /></th><td><Ltr>{i.label}</Ltr></td>
             {rates && <>{!noPopulation && <td><Ltr>{i.population != null ? num(i.population) : "—"}</Ltr></td>}<td><Ltr>{i.rate ?? "—"}</Ltr></td></>}
           </tr>
         ))}
@@ -294,18 +306,42 @@ function AsTable({ items, rates, noPopulation }: { items: MapItem[]; rates: bool
   );
 }
 
-function Both({ before, after, names, metric }: {
+function Pick({ i, onPick }: { i: MapItem; onPick: (code: string) => void }) {
+  return <button type="button" className="crime-link" onClick={() => onPick(i.code)}>{i.name}</button>;
+}
+
+/** Sorted by change on request, for stations alone: settlements and areas are not ranked. */
+function Both({ before, after, names, metric, sortable, onPick }: {
+  sortable: boolean; onPick: (code: string) => void;
   before: Map<string, MapItem>; after: Map<string, MapItem>; names: [string, string]; metric: "count" | "rate";
 }) {
-  const rows = useMemo(() => [...new Map([...before, ...after]).values()].sort(byName), [before, after]);
+  const [sort, setSort] = useState<"name" | "up" | "down">("name");
+  const pct = (i: MapItem) => percent(before.get(i.code), after.get(i.code), metric);
+  const rows = useMemo(() => {
+    const all = [...new Map([...before, ...after]).values()].sort(byName);
+    if (!sortable || sort === "name") return all;
+    const known = all.filter((i) => typeof pct(i) === "number");
+    known.sort((x, y) => ((pct(x) as number) - (pct(y) as number)) * (sort === "up" ? 1 : -1));
+    return [...known, ...all.filter((i) => !known.includes(i))];
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pct reads before, after and metric
+  }, [before, after, metric, sortable, sort]);
   const cell = (i: MapItem | undefined) => (!i ? "אין נתון" : metric === "rate" ? i.rate ?? "—" : i.label);
   return (
     <Scroll>
-      <thead><tr><th scope="col">מקום</th><th scope="col">{names[0]}</th><th scope="col">{names[1]}</th><th scope="col">שינוי</th></tr></thead>
+      <thead><tr>
+        <th scope="col" aria-sort={sortable && sort === "name" ? "ascending" : undefined}>
+          {sortable ? <button type="button" className="crime-link" onClick={() => setSort("name")}>מקום{sort === "name" && " ▲"}</button> : "מקום"}
+        </th>
+        <th scope="col">{names[0]}</th><th scope="col">{names[1]}</th>
+        <th scope="col" aria-sort={!sortable || sort === "name" ? undefined : sort === "up" ? "ascending" : "descending"}>
+          {sortable ? <button type="button" className="crime-link" onClick={() => setSort(sort === "up" ? "down" : "up")}>
+            שינוי <span className="sr-only">, מיון</span>{sort === "up" ? "▲" : sort === "down" ? "▼" : "↕"}</button> : "שינוי"}
+        </th>
+      </tr></thead>
       <tbody>
         {rows.map((i) => (
           <tr key={i.code}>
-            <td>{i.name}</td><td><Ltr>{cell(before.get(i.code))}</Ltr></td><td><Ltr>{cell(after.get(i.code))}</Ltr></td>
+            <th scope="row"><Pick i={i} onPick={onPick} /></th><td><Ltr>{cell(before.get(i.code))}</Ltr></td><td><Ltr>{cell(after.get(i.code))}</Ltr></td>
             <td><Ltr>{change(before.get(i.code), after.get(i.code), metric) ?? "—"}</Ltr></td>
           </tr>
         ))}

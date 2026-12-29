@@ -27,15 +27,15 @@ interface Answer {
 }
 
 const SELECTS: [string, string][] = [
-  ["tier", "ליבה או משיק"], ["body", "הגוף שענה"], ["unit", "יחידת ספירה"], ["area", "רמה גאוגרפית"],
-  ["format", "פורמט"], ["kind", "סוג"], ["preference", "העדפה"], ["checked", "איך נבדק הסיווג"],
+  ["tier", "קשר לפשיעה"], ["body", "הגוף שענה"], ["unit", "יחידת ספירה"], ["area", "רמה גאוגרפית"],
+  ["format", "פורמט"], ["kind", "סוג"], ["preference", "איזה מקור עדיף"], ["checked", "איך נבדק הסיווג"],
 ];
 const TYPED = ["q", "year_from", "year_to"];
 const KEYS = [...TYPED, ...SELECTS.map(([k]) => k), "source"];
 const LABELS: Record<string, Record<string, string>> = {
-  tier: { core: "ליבה", adjacent: "משיק" },
+  tier: { core: "עוסק ישירות בפשיעה", adjacent: "נושא קרוב" },
   kind: { sheet: "גיליון במידע לעם", dataset: "מאגר או שכבה", documents: "חבילת מסמכים" },
-  preference: { preferred: "מועדף", partial: "מועדף לחלק", superseded: "הוחלף" },
+  preference: { preferred: "המקור העדיף", partial: "עדיף לחלק מהנתונים", superseded: "יש מקור עדיף ממנו" },
   checked: { hand: "נבדק ידנית", rule: "לפי כלל אוטומטי" },
 };
 const label = (k: string, v: string) => LABELS[k]?.[v] ?? v;
@@ -80,7 +80,14 @@ function Place({ s }: { s: Source }) {
   );
 }
 
-function Item({ s }: { s: Source }) {
+/** Files and sheets of one publication, together. */
+function grouped(rows: Source[]): Source[][] {
+  const by = new Map<string, Source[]>();
+  for (const s of rows) by.set(s.title, [...(by.get(s.title) ?? []), s]);
+  return [...by.values()];
+}
+
+function Item({ s, more: siblings = [] }: { s: Source; more?: Source[] }) {
   const documents = s.kind === "documents";
   const facts: [string, string | null][] = documents
     ? [["גוף", s.body], ["שנים", s.years], ["פורמט", s.format], ["קבצים", s.files ? n(s.files) : null]]
@@ -130,6 +137,16 @@ function Item({ s }: { s: Source }) {
           </ul>
         </details>
       )}
+      {siblings.length > 0 && (
+        <details>
+          <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+            {siblings.length === 1 ? "עוד קובץ או גיליון אחד באותו פרסום" : `עוד ${n(siblings.length)} קבצים וגיליונות באותו פרסום`}
+          </summary>
+          <ul style={{ listStyle: "none", padding: 0, margin: "0.5rem 0 0", display: "grid", gap: "0.6rem" }}>
+            {siblings.map((x) => <Item key={x.key} s={x} />)}
+          </ul>
+        </details>
+      )}
     </li>
   );
 }
@@ -140,6 +157,10 @@ export default function SourcesTab() {
   const page = Math.max(1, Number(get("page")) || 1);
   const filters = new URLSearchParams();
   for (const k of KEYS) if (get(k)) filters.set(k, get(k));
+  // Opens on the sources behind the maps and charts. An address with a filter and no
+  // such choice is an older link, and means the whole library.
+  const used = get("used") ? get("used") === "yes" : !filters.size;
+  if (used) filters.set("used", "true");
   const query = filters.toString();
 
   const typed = TYPED.map(get).join("\n");
@@ -151,6 +172,7 @@ export default function SourcesTab() {
 
   const [data, setData] = useState<Answer | null>(null);
   const [error, setError] = useState("");
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     const stop = new AbortController();
     setError("");
@@ -162,12 +184,12 @@ export default function SourcesTab() {
       .then(setData)
       .catch((e) => { if (!stop.signal.aborted) setError(e instanceof TypeError ? "אין חיבור לשרת." : e.message); });
     return () => stop.abort();
-  }, [query, page]);
+  }, [query, page, again]);
 
   const update = (patch: Record<string, string>) =>
     setParams((old) => {
       const p = new URLSearchParams(old);
-      for (const [k, v] of Object.entries({ page: "", ...patch })) {
+      for (const [k, v] of Object.entries({ page: "", used: used ? "yes" : "all", ...patch })) {
         if (v.trim()) p.set(`s_${k}`, v.trim());
         else p.delete(`s_${k}`);
       }
@@ -197,6 +219,13 @@ export default function SourcesTab() {
         <div className="eng-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(130px, 100%), 1fr))" }}>
           {input("year_from", "משנת", { type: "number", min: 1948, max: 2100, inputMode: "numeric" })}
           {input("year_to", "עד שנת", { type: "number", min: 1948, max: 2100, inputMode: "numeric" })}
+          <label className="eng-field">
+            <span>אילו מקורות</span>
+            <select className="form-input" value={used ? "yes" : "all"} onChange={(e) => update({ ...draft, used: e.target.value })}>
+              <option value="yes">בשימוש בגרפים</option>
+              <option value="all">כל המקורות שנמצאו</option>
+            </select>
+          </label>
           {SELECTS.map(([k, text]) => {
             const options = data?.facets[k] ?? [];
             const value = get(k);
@@ -214,20 +243,20 @@ export default function SourcesTab() {
         </div>
       </form>
 
-      {error && <div className="abroad-error" role="alert">{error}</div>}
-      {!data && !error && <p className="text-muted">טוען…</p>}
+      {error && <div className="abroad-error" role="alert">{error} <button type="button" className="btn-secondary" onClick={() => setAgain((x) => x + 1)}>נסו שוב</button></div>}
+      {!data && !error && <p role="status" className="text-muted">טוען…</p>}
       {data && !data.loaded && <p>רשימת המקורות עוד לא נטענה.</p>}
       {data?.loaded && (
         <>
           <div className="abroad-section-head" style={{ marginTop: "1rem" }}>
             <h2 aria-live="polite" style={{ margin: 0, fontSize: "1.15rem" }}>
-              {n(data.total)} מקורות
+              {n(data.total)} מקורות{used && " שהמפות והגרפים נשענים עליהם"}
               {data.copies > 0 && <span className="text-muted text-sm"> ועוד {copiesText(data.copies)}</span>}
             </h2>
             <span style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-              {query && (
+              {KEYS.some(get) && (
                 <button type="button" className="btn btn-secondary abroad-btn"
-                  onClick={() => update(Object.fromEntries(KEYS.map((k) => [k, ""])))}>
+                  onClick={() => update(Object.fromEntries([...KEYS, "used"].map((k) => [k, ""])))}>
                   ניקוי הסינון
                 </button>
               )}
@@ -235,8 +264,11 @@ export default function SourcesTab() {
             </span>
           </div>
           {data.total === 0 && <p>לא נמצאו מקורות לסינון הזה.</p>}
+          {used && (
+            <p><button type="button" className="crime-link" onClick={() => update({ ...draft, used: "all" })}>חיפוש בכל המקורות שנמצאו, גם אלה שאינם בגרפים</button></p>
+          )}
           <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "0.6rem" }}>
-            {data.rows.map((s) => <Item key={s.key} s={s} />)}
+            {grouped(data.rows).map(([s, ...more]) => <Item key={s.key} s={s} more={more} />)}
           </ul>
           <Pagination page={data.page} pageCount={data.pages} label="המקורות"
             onChange={(p) => { update({ page: String(p) }); window.scrollTo({ top: 0 }); }} />
