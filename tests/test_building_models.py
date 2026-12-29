@@ -487,7 +487,8 @@ def test_towns_of_single_buildings_are_taken_in(client, store):
             ("beit-shemesh", "il-beit-shemesh-1", "בית שמש", [34.993, 31.7475], "https://www.handasabs.org.il/iturbakashot/#request/1", "complot"),
             ("betar-illit", "il-betar-illit-1", "ביתר עילית", [35.1167, 31.7046], "https://betar-illit.complot.co.il/iturbakashot/#request/1", "complot"),
             ("bat-yam", "il-bat-yam-1", "בת ים", [34.7472, 32.0091], "https://batyam.complot.co.il/tikbinyan/#request/1", "complot"),
-            ("binyamina", "il-binyamina-1", "בנימינה-גבעת עדה", [34.9535, 32.5211], "https://www.vaada-habaron.org.il/newengine/Pages/request2.aspx#request/1", "complot")):
+            ("binyamina", "il-binyamina-1", "בנימינה-גבעת עדה", [34.9535, 32.5211], "https://www.vaada-habaron.org.il/newengine/Pages/request2.aspx#request/1", "complot"),
+            ("merav", "il-merav-1", "מירב", [35.4188, 32.4552], "https://emy.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1", "bartech")):
         pid = add_plan(client, store, city=city, tik="1")
         row = {**MODEL, "id": i, "name": "בניין", "tik": "1", "at": at, "url": url}
         assert put(client, row, [pid], city).status_code == 200
