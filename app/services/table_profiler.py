@@ -441,6 +441,16 @@ async def get_profiles(schema: str, tables: list[str]) -> dict[str, dict]:
     return {r["table_name"]: _row_to_dict(r) for r in rows}
 
 
+def is_blind(prof: dict | None) -> bool:
+    """Whether the stored summary was written before the table had columns.
+
+    A pushed version's rows are loaded in the background, so the profile that
+    follows the push can run first; the model then reported "an empty table",
+    and nothing asked it again once the rows were in."""
+    llm = (prof or {}).get("llm_enrichment") or {}
+    return "columns" in llm and not llm["columns"]
+
+
 def id_card_of(prof: dict) -> dict | None:
     """The public "ID card" of one table: the LLM-written part of its profile.
 
@@ -448,10 +458,10 @@ def id_card_of(prof: dict) -> dict | None:
     the table — it is not the publisher's text and can be wrong. Callers that
     show it MUST label it as such (the dataset page and the server-rendered
     HTML both do), so it is never read as part of the dataset itself. Returns
-    None when the table has no LLM enrichment yet."""
+    None when the table has no LLM enrichment yet, or only a blind one."""
     llm = prof.get("llm_enrichment") or {}
     summary = prof.get("summary_he") or llm.get("summary_he")
-    if not summary:
+    if not summary or is_blind(prof):
         return None
     cols_llm = llm.get("columns") or {}
     cols_sql = ((prof.get("sql_profile") or {}).get("columns")) or {}
@@ -1039,6 +1049,9 @@ async def enrich_profile(schema: str, table: str, db=None, *, sample_rows: list[
     rec = await get_profile(schema, table)
     if not rec:
         raise ValueError(f"no SQL profile for {schema}.{table} — run profile_table first")
+    if not (rec.get("sql_profile") or {}).get("columns"):
+        logger.info("enrich_profile: %s.%s has no columns to describe yet; skipping", schema, table)
+        return {}
 
     if db is not None:
         from app.services.llm_budget import reserve_llm_call
@@ -1052,6 +1065,10 @@ async def enrich_profile(schema: str, table: str, db=None, *, sample_rows: list[
     except Exception:  # noqa: BLE001
         logger.exception("enrich_profile LLM call failed for %s.%s", schema, table)
         return {}
+    if not result.get("columns"):
+        # The model saw the columns and described none. Without the key this
+        # does not read as blind, so the sweep does not ask again every run.
+        result.pop("columns", None)
     summary = result.get("summary_he")
     await save_enrichment(schema, table, result, summary)
     return result
@@ -1234,11 +1251,13 @@ def plan_sweep(catalog: list[dict], existing: dict, limit: int) -> list[tuple[di
     """Which catalog tables a sweep should profile, and whether each one earns
     the LLM layer: ``[(record, enrich), …]``, at most ``limit``.
 
-    ``existing`` maps (schema, table) → {"signature", "columns": set}. Tables
-    with no profile come first — they are what /data shows as blank — then
-    tables whose shape changed (signature: row estimate + columns). The LLM
-    layer is for a table it has never seen or whose column set changed, the
-    same rule as the per-push hook (profile_dataset)."""
+    ``existing`` maps (schema, table) → {"signature", "columns": set, "blind",
+    "blind_due"}. Tables with no profile come first — they are what /data shows
+    as blank — then tables whose shape changed (signature: row estimate +
+    columns) or whose summary is blind (is_blind; ``blind_due`` spaces the
+    retries of one the model keeps failing on). The LLM layer is for a table it
+    has never seen or whose column set changed, the same rule as the per-push
+    hook (profile_dataset)."""
     missing, changed = [], []
     for rec in catalog:
         schema, table = rec.get("schema", "public"), rec.get("table")
@@ -1249,13 +1268,17 @@ def plan_sweep(catalog: list[dict], existing: dict, limit: int) -> list[tuple[di
         prev = existing.get((schema, table))
         if prev is None:
             missing.append((rec, True))
-        elif prev.get("signature") != table_signature(rec.get("est_rows"), cols):
+        else:
             # The columns profile_table itself profiles, so a skipped one never
             # reads as "new" and re-buys the LLM layer on every row change.
             names = {c.get("name") for c in cols
                      if c.get("type") != "geometry" and c.get("name") not in _HIDDEN
                      and str(c.get("name")).lower() not in _BULK}
-            changed.append((rec, bool(prev.get("columns")) and names != prev["columns"]))
+            if prev.get("signature") != table_signature(rec.get("est_rows"), cols):
+                changed.append((rec, bool(names) and (
+                    names != prev.get("columns") or bool(prev.get("blind")))))
+            elif prev.get("blind_due") and names:
+                changed.append((rec, True))
     return (missing + changed)[:limit]
 
 
@@ -1265,9 +1288,13 @@ async def _existing_signatures() -> dict:
         rows = await conn.fetch(
             f"SELECT schema_name, table_name, signature, "
             f"ARRAY(SELECT jsonb_object_keys(CASE WHEN jsonb_typeof(sql_profile->'columns') = 'object' "
-            f"THEN sql_profile->'columns' ELSE '{{}}'::jsonb END)) AS cols "
+            f"THEN sql_profile->'columns' ELSE '{{}}'::jsonb END)) AS cols, "
+            f"coalesce(llm_enrichment->'columns' = '{{}}'::jsonb, false) AS blind, "
+            f"profiled_at < now() - interval '1 day' AS day_old "
             f"FROM public.{_qi(PROFILE_TABLE)}")
-    return {(r["schema_name"], r["table_name"]): {"signature": r["signature"], "columns": set(r["cols"] or [])}
+    return {(r["schema_name"], r["table_name"]): {
+        "signature": r["signature"], "columns": set(r["cols"] or []),
+        "blind": r["blind"], "blind_due": bool(r["blind"] and r["day_old"])}
             for r in rows}
 
 
@@ -1351,7 +1378,7 @@ async def profile_dataset(db, dataset, *, is_new: bool = False) -> dict:
             profiled.append(tbl)
             new_cols = set(((prof.get("sql_profile") or {}).get("columns") or {}).keys())
             old_cols = set((((existing or {}).get("sql_profile") or {}).get("columns") or {}).keys())
-            need_enrich = is_new or existing is None or new_cols != old_cols
+            need_enrich = is_new or existing is None or new_cols != old_cols or is_blind(existing)
             if (need_enrich and llm_available()
                     and getattr(settings, "profiler_auto_enrich", True)):
                 sample = await append_store.sample_rows(tbl, schema="public", limit=5)

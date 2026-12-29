@@ -310,3 +310,68 @@ def test_the_sweep_and_the_backfill_pass_the_number_they_checked_with():
     import inspect
     src = inspect.getsource(p)
     assert src.count('signature_rows=int(rec.get("est_rows") or 0)') == 2
+
+
+# ── a summary written before the rows were loaded ─────────────────────────────
+_BLIND = {"summary_he": "הטבלה ריקה", "tags": ["x"], "columns": {}}
+
+
+def test_a_blind_summary_is_not_shown():
+    seen = {"a": {"description_he": "שם"}}
+    assert p.id_card_of({"llm_enrichment": _BLIND, "summary_he": "הטבלה ריקה"}) is None
+    card = p.id_card_of({"llm_enrichment": {**_BLIND, "columns": seen}, "summary_he": "s"})
+    assert card["columns"] == [{"name": "a", "description_he": "שם"}]
+
+
+def test_the_model_is_not_asked_about_a_table_without_columns(monkeypatch):
+    import asyncio
+
+    async def prof(schema, table):
+        return {"sql_profile": {"columns": {}}}
+
+    async def call(user):
+        raise AssertionError("asked")
+
+    monkeypatch.setattr(p, "llm_available", lambda: True)
+    monkeypatch.setattr(p, "get_profile", prof)
+    monkeypatch.setattr(p, "_llm_call", call)
+    assert asyncio.run(p.enrich_profile("public", "t")) == {}
+
+
+def test_an_answer_without_columns_is_not_saved_as_blind(monkeypatch):
+    import asyncio
+    saved = []
+
+    async def prof(schema, table):
+        return {"sql_profile": {"columns": {"a": {}}}}
+
+    async def call(user):
+        return dict(_BLIND)
+
+    async def save(schema, table, enrichment, summary):
+        saved.append(enrichment)
+
+    monkeypatch.setattr(p, "llm_available", lambda: True)
+    monkeypatch.setattr(p, "get_profile", prof)
+    monkeypatch.setattr(p, "_llm_call", call)
+    monkeypatch.setattr(p, "save_enrichment", save)
+    asyncio.run(p.enrich_profile("public", "t"))
+    assert not p.is_blind({"llm_enrichment": saved[0]})
+    assert p.is_blind({"llm_enrichment": _BLIND})
+
+
+def test_sweep_describes_a_table_whose_rows_came_after_its_profile():
+    rec = {**_rec("append_t"), "columns": _cols("a")}
+    late = {("public", "append_t"): {"signature": "old", "columns": set(), "blind": True}}
+    assert p.plan_sweep([rec], late, 5) == [(rec, True)]
+
+
+def test_sweep_asks_again_for_a_blind_summary_once_a_day():
+    rec = {**_rec("append_t"), "columns": _cols("a")}
+    same = _prof(rec, ["a"])
+    plan = lambda **kw: p.plan_sweep([rec], {("public", "append_t"): {**same, **kw}}, 5)
+    assert plan(blind=True, blind_due=True) == [(rec, True)]
+    assert plan(blind=True, blind_due=False) == []
+    assert plan() == []
+    bare = {**rec, "columns": _cols("geometry_wkt")}      # nothing to describe
+    assert p.plan_sweep([bare], {("public", "append_t"): {**_prof(bare, []), "blind_due": True}}, 5) == []
