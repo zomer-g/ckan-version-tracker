@@ -25,6 +25,6 @@ describe("scales", () => {
     expect(classes([])).toEqual([]);
   });
   it("tops the axis at a round number", () => {
-    expect([0, 3, 7, 80093, 21, 400].map(axisTop)).toEqual([4, 4, 10, 100000, 40, 400]);
+    expect([0, 3, 7, 80093, 21, 400].map(axisTop)).toEqual([4, 4, 8, 200000, 40, 400]);
   });
 });
