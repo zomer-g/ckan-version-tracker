@@ -10,8 +10,6 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import Pagination from "../../components/Pagination";
 
-export const ready = true;
-
 interface Source {
   key: string; source_id: string; kind: string; tier: string; title: string;
   file: string | null; sheet: string | null; link: string; body: string | null;

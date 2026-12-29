@@ -5,8 +5,6 @@ import {
   type PoliceOptions, type Shown,
 } from "./police";
 
-export const ready = true;
-
 export interface Period extends Shown { year: number; quarter: number | null; partial: boolean; quarters: number | null }
 export interface TrendAnswer { grain: "quarter" | "year"; yearly_only: boolean; total: Shown; data: Period[] }
 interface BreakdownAnswer { by: "group" | "type" | null; total: Shown; data: (Shown & { code: number; name: string })[] }

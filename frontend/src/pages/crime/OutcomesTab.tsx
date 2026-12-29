@@ -12,8 +12,6 @@ import SearchableSelect from "../../components/SearchableSelect";
 import OutcomesChart from "./OutcomesChart";
 import { Cell, Point, Topic, View, getTopics, getView, downloadUrl } from "./outcomesApi";
 
-export const ready = true;
-
 const PAGE = 25;
 const field: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.25rem", minWidth: 0 };
 

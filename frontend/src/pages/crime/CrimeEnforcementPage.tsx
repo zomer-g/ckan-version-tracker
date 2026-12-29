@@ -5,6 +5,7 @@
  */
 import { Link } from "react-router-dom";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
+import CrimeHead from "./CrimeHead";
 import { Failed, Ltr, num, TABLE_CSS, useCrime } from "./police";
 import { Bars, type TrendAnswer } from "./TrendTab";
 
@@ -39,7 +40,7 @@ export default function CrimeEnforcementPage() {
     <div className="container crime-enf" dir="rtl">
       <style>{`${TABLE_CSS} .crime-enf > :is(section, p) { max-width: 75ch } .crime-enf > section { margin-top: 2rem } .crime-enf h2 { font-size: 1.35rem }
         .crime-enf h3 { font-size: 1.05rem; margin: 1.2rem 0 0.3rem } .crime-enf li { margin-bottom: 0.4rem } .crime-enf p { margin-bottom: 0.8rem } .crime-enf .scroll-region { margin-bottom: 0.8rem } .crime-enf section :is(ul, ol) { padding-inline-start: 1.3rem }`}</style>
-      <p style={{ margin: "0.5rem 0" }}><Link to="/projects/crime">חזרה לפשיעה לעם</Link></p>
+      <CrimeHead active="enforcement" />
       <h1>פשיעה או אכיפה: מה הנתונים מודדים</h1>
       <p style={{ fontSize: "1.1rem" }}>
         <strong>הנתונים בפרויקט הזה הם נתוני אכיפה.</strong> הם סופרים תיקי חקירה שהמשטרה פתחה, ולכן משקפים את פעילות המשטרה.

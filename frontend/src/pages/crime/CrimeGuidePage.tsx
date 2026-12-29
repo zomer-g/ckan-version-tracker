@@ -9,6 +9,7 @@
 import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
+import CrimeHead from "./CrimeHead";
 import { Ltr, num, TABLE_CSS, useCrime, type PoliceOptions } from "./police";
 
 interface Titled { title: string; url: string }
@@ -46,8 +47,8 @@ export default function CrimeGuidePage() {
     <div className="container crime-guide" dir="rtl">
       <style>{`${TABLE_CSS} .crime-guide > section { max-width: 75ch; margin-top: 2rem } .crime-guide h2 { font-size: 1.35rem }
         .crime-guide h3 { font-size: 1.05rem; margin: 1.2rem 0 0.3rem } .crime-guide section :is(ul, ol) { padding-inline-start: 1.3rem } .crime-guide li { margin-bottom: 0.4rem }`}</style>
-      <p style={{ margin: "0.5rem 0" }}><Link to="/projects/crime">חזרה לפשיעה לעם</Link></p>
-      <h1>פשיעה לעם: תיעוד</h1>
+      <CrimeHead active="guide" />
+      <h1>תיעוד הנתונים</h1>
       <p style={{ maxWidth: "75ch" }}>
         העמוד מסביר מאיפה הנתונים, מה נעשה בהם ומה אי אפשר ללמוד מהם. רוב הנתונים הם קובצי תיקי החקירה שמשטרת ישראל מפרסמת
         ב-data.gov.il מ-2021. השנים 2010 עד 2020, וכל מה שקורה אחרי פתיחת התיק, מגיעים מתשובות לבקשות חופש מידע שפורסמו באתר מידע לעם.

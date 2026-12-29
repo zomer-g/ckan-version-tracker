@@ -8,8 +8,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { TypePicker } from "./police";
 
-export const ready = true;
-
 type Place = { code: string; name: string; kind: "settlement" | "council"; cluster: number | null; population: number | null };
 type Point = {
   year: number; count: number | null; label: string; small: boolean; rate: number | null;

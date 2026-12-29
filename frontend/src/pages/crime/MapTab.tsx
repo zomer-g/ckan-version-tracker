@@ -15,8 +15,6 @@ import {
 import { allValues, change, itemsAt, onShapes, ownPlaces, periodKey, periodName, shown, type MapItem, type Timeline } from "./time";
 import { TimeSlider, TwoPeriods } from "./TimeControls";
 
-export const ready = true;
-
 const PoliceMap = lazy(() => import("./PoliceMap"));
 
 interface MapAnswer {
