@@ -41,7 +41,7 @@ CITIES: dict[str, City] = {
                       "הארכיון ההנדסי של עיריית גבעתיים",
                      "גבעתיים", "complot"),
     # Not a city but the area of one planning committee: Be'eri, Nir Oz and their neighbours.
-    "negev": City("הנגב המערבי", ("neg-",), (34.20, 31.10, 34.75, 31.62),
+    "negev": City("הנגב המערבי", ("neg-", "il-kerem-shalom-"), (34.20, 31.10, 34.75, 31.62),
                   "הוועדה המקומית לתכנון ובנייה נגב מערבי",
                      "נגב מערבי", "bartech"),
     # The next committee to the north: Netiv HaAsara and its neighbours.
@@ -60,6 +60,7 @@ _TOWNS = (
     ("dimona", "דימונה", (34.98, 31.02, 35.08, 31.10), "complot", ()),
     ("betar-illit", "ביתר עילית", (35.09, 31.68, 35.14, 31.72), "complot", ()),
     ("bat-yam", "בת ים", (34.72, 31.99, 34.78, 32.04), "complot", ()),
+    ("eilat", "אילת", (34.87, 29.48, 35.00, 29.62), "complot", ()),
 )
 CITIES |= {k: City(name, (f"il-{k}-",), box, f"ארכיון הוועדה המקומית לתכנון ובנייה {name}", name, system, hosts)
            for k, name, box, system, hosts in _TOWNS}
@@ -70,6 +71,10 @@ CITIES["binyamina"] = City("בנימינה-גבעת עדה", ("il-binyamina-",),
 CITIES["merav"] = City("מירב", ("il-merav-",), (35.39, 32.43, 35.45, 32.48),
                        "ארכיון הוועדה המקומית לתכנון ובנייה עמק המעיינות",
                        "עמק המעיינות", "bartech")
+#: The area of one planning committee, like the Western Negev: its settlements are in PLACES.
+CITIES["golan"] = City("הגולן", ("il-alonei-habashan-", "il-hermon-"), (35.60, 32.68, 35.93, 33.36),
+                       "ארכיון הוועדה לתכנון ובנייה גולן",
+                       "גולן", "bartech")
 
 
 @dataclass(frozen=True)
@@ -88,6 +93,9 @@ PLACES: dict[str, Place] = {
     "kfar-aza": Place("כפר עזה", "negev", "neg-kfar-aza-"),
     "netiv-haasara": Place("נתיב העשרה", "hof-ashkelon", "hof-netiv-haasara-"),
     "zikim": Place("זיקים", "hof-ashkelon", "hof-zikim-"),
+    "kerem-shalom": Place("כרם שלום", "negev", "il-kerem-shalom-"),
+    "alonei-habashan": Place("אלוני הבשן", "golan", "il-alonei-habashan-"),
+    "hermon": Place("אתר החרמון", "golan", "il-hermon-"),
 }
 
 
@@ -181,7 +189,7 @@ def check_model(city: str, m: dict) -> None:
     if (not isinstance(at, list) or len(at) != 2
             or not _num(at[0], c.box[0], c.box[2]) or not _num(at[1], c.box[1], c.box[3])):
         raise BadModel(f"at: not a [lng, lat] point in {c.name}")
-    if not _num(m.get("zero"), -450, 1300):
+    if not _num(m.get("zero"), -450, 2300):      # the Dead Sea shore to the top of Mount Hermon
         raise BadModel("zero: not a height above sea level")
     if m.get("year") is not None and not (isinstance(m["year"], int) and 1800 <= m["year"] <= 2100):
         raise BadModel("year: not a year")

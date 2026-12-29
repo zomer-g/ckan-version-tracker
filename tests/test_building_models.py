@@ -487,6 +487,7 @@ def test_towns_of_single_buildings_are_taken_in(client, store):
             ("beit-shemesh", "il-beit-shemesh-1", "בית שמש", [34.993, 31.7475], "https://www.handasabs.org.il/iturbakashot/#request/1", "complot"),
             ("betar-illit", "il-betar-illit-1", "ביתר עילית", [35.1167, 31.7046], "https://betar-illit.complot.co.il/iturbakashot/#request/1", "complot"),
             ("bat-yam", "il-bat-yam-1", "בת ים", [34.7472, 32.0091], "https://batyam.complot.co.il/tikbinyan/#request/1", "complot"),
+            ("eilat", "il-eilat-1", "אילת", [34.903, 29.4909], "https://eilat.complot.co.il/iturbakashot/#request/1", "complot"),
             ("binyamina", "il-binyamina-1", "בנימינה-גבעת עדה", [34.9535, 32.5211], "https://www.vaada-habaron.org.il/newengine/Pages/request2.aspx#request/1", "complot"),
             ("merav", "il-merav-1", "מירב", [35.4188, 32.4552], "https://emy.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1", "bartech")):
         pid = add_plan(client, store, city=city, tik="1")
@@ -503,13 +504,19 @@ def test_towns_of_single_buildings_are_taken_in(client, store):
 
 def test_kfar_aza_and_zikim_are_taken_in(client, store):
     for city, i, place, name, at in (("negev", "neg-kfar-aza-1", "kfar-aza", "כפר עזה", [34.535, 31.484]),
-                                     ("hof-ashkelon", "hof-zikim-1", "zikim", "זיקים", [34.522, 31.609])):
+                                     ("hof-ashkelon", "hof-zikim-1", "zikim", "זיקים", [34.522, 31.609]),
+                                     ("negev", "il-kerem-shalom-1", "kerem-shalom", "כרם שלום", [34.283, 31.2277]),
+                                     ("golan", "il-alonei-habashan-1", "alonei-habashan", "אלוני הבשן", [35.8413, 33.0393]),
+                                     ("golan", "il-hermon-1", "hermon", "אתר החרמון", [35.7844, 33.3059])):
         url = "https://ngm.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1"
         pid = add_plan(client, store, city=city, tik="1")
         r = put(client, {**MODEL, "id": i, "name": "מבנה", "tik": "1", "at": at, "url": url}, [pid], city)
         assert r.status_code == 200, r.text
         one = client.get("/api/building-models", params={"city": place}).json()
         assert one["total"] == 1 and one["items"][0]["place_name"] == name
+    high = {**MODEL, "id": "il-hermon-2", "name": "מבנה", "tik": "1", "at": [35.7844, 33.3059], "url": url}
+    assert put(client, {**high, "zero": 2023.05}, [pid], "golan").status_code == 200      # the ski site's upper station
+    assert put(client, {**high, "zero": 2400}, [pid], "golan").status_code == 422
 
 
 def test_the_list_shows_settlements_beside_the_committees(client, store):
