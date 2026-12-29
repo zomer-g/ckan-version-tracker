@@ -3,7 +3,8 @@
     python scripts/aviation_plan_layers.py <govscraper/scrapers/airport_limits/data>
 
 One layer per tracked dataset, listed in plans.json: aviation_layers.py rewrites
-index.json, and these do not come from the AIP. The heights are of sloping
+index.json, and these do not come from the AIP. A plan layer built by another script
+(aviation_natbag_height.py) keeps its entry. The heights are of sloping
 surfaces, so they are ``base_m`` and ``edge_m`` and never ``lower_m``/``upper_m``,
 which a map would draw as a flat box.
 """
@@ -67,6 +68,8 @@ def rounded(c):
 
 def build(src: Path) -> list[dict]:
     index = []
+    mine = {x[0] for x in LAYERS}
+    others = [x for x in json.loads((OUT / "plans.json").read_text(encoding="utf-8"))["layers"] if x["key"] not in mine]
     for key, file, title, plan, dataset, warning in LAYERS:
         found = json.loads((src / f"{file}.geojson").read_text(encoding="utf-8"))["features"]
         # The widest first: a small surface inside a wide one is drawn over it and can be clicked.
@@ -90,7 +93,7 @@ def build(src: Path) -> list[dict]:
             ensure_ascii=False, separators=(",", ":")), encoding="utf-8", newline="\n")
         index.append({"key": key, "title": title, "records": len(rows), "shapes": len(rows), **count,
                       "plan": plan, "source": "מינהל התכנון", "dataset_id": dataset})
-    (OUT / "plans.json").write_text(json.dumps({"layers": index}, ensure_ascii=False, indent=1) + "\n",
+    (OUT / "plans.json").write_text(json.dumps({"layers": index + others}, ensure_ascii=False, indent=1) + "\n",
                                     encoding="utf-8", newline="\n")
     return index
 

@@ -94,7 +94,7 @@ def test_the_geojson_has_only_what_is_in_force_and_drawable(client, monkeypatch)
 
 def test_the_layer_files_agree_with_the_index(client):
     index = client.get("/api/aviation/layers").json()
-    assert len(index["layers"]) == 23
+    assert len(index["layers"]) == 24
     for x in index["layers"]:
         r = client.get(f"/api/aviation/layers/{x['key']}.geojson")
         feats = json.loads(r.text)["features"]
@@ -160,19 +160,48 @@ def test_heights_for_drawing_agree_with_the_text():
 
 
 def test_the_planning_limits_say_where_they_are_from():
-    plans = [x for x in aviation.layer_index()["layers"] if x.get("dataset_id")]
+    plans = [x for x in aviation.layer_index()["layers"] if x.get("plan")]
     assert [(x["key"], x["records"]) for x in plans] == [
-        ("herzliya_height", 7), ("herzliya_noise", 4), ("natbag_limits", 2), ("natbag_noise", 4)]
+        ("herzliya_height", 7), ("herzliya_noise", 4), ("natbag_limits", 2), ("natbag_noise", 4),
+        ("natbag_height", 22)]
     tab = open(os.path.join(FRONT, "pages", "aviation", "MapTab.tsx"), encoding="utf-8").read()
     for x in plans:
+        assert x.get("dataset_id") or x["source_url"].startswith("https://")
         assert tab.count(x["key"]) == 2, x["key"]  # its colour and its group
         feats = json.loads(aviation.layer_path(x["key"]).read_text(encoding="utf-8"))["features"]
         for p in (f["properties"] for f in feats):
             assert "התכנית עצמה" in p["warning"] and p["source_url"].startswith("https://")
             assert p["geometry_source"] and "lower_m" not in p and "upper_m" not in p
         kinds = {f["geometry"]["type"] for f in feats}
-        # The plan published lines for Ben Gurion, and they stay lines.
-        assert kinds == {"MultiLineString" if x["key"].startswith("natbag") else "MultiPolygon"}
+        # Plan 3/21 published lines for Ben Gurion, and they stay lines.
+        assert kinds == {"MultiLineString" if x["plan"] == 'תמ"מ 3/21' else "MultiPolygon"}
+
+
+def test_ben_gurion_heights_are_the_plans_own():
+    """TAMA 2/4, chapter D and annex C."""
+    feats = {f["id"][len("natbag_height-"):]: f for f in json.loads(
+        aviation.layer_path("natbag_height").read_text(encoding="utf-8"))["features"]}
+    p = {k: f["properties"] for k, f in feats.items()}
+    assert {k: tuple(p[f"{k}-{s}"][m] for s, m in (("a", "base_m"), ("b", "base_m"), ("b", "edge_m"), ("c", "edge_m")))
+            for k in ("12", "30", "08", "26", "21", "03")} == {
+        "12": (31, 91, 180, 180), "30": (40, 100, 190, 190), "08": (29, 89, 180, 180),
+        "26": (41, 101, 190, 190), "21": (41, 101, 190, 190), "03": (37, 97, 190, 190)}
+    assert (p["horizontal"]["base_m"], p["horizontal"]["edge_m"]) == (86, 86)
+    assert (p["conical"]["base_m"], p["conical"]["edge_m"]) == (86, 186)
+    # No single height where these begin, so none is given.
+    assert "base_m" not in p["transition"] and not {"base_m", "edge_m"} & set(p["strip"])
+    assert {k for k, x in p.items() if x["status"] == "review"} == {"transition", "strip", "26-c", "30-c"}
+    for k, f in feats.items():
+        rings = f["geometry"]["coordinates"][0]
+        assert all(r[0] == r[-1] for r in rings) and len(rings) == (2 if k in ("conical", "transition", "strip") else 1)
+        if k[-2:] in ("-a", "-b", "-c"):
+            r = rings[0]
+            turns = [(b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+                     for a, b, c in zip(r, r[1:], r[2:] + r[1:2])]
+            assert len(r) == 5 and (min(turns) > 0 or max(turns) < 0), k  # four corners, sides not crossed
+        if k[-2:] in ("-b", "-c"):  # begins on the edge where the one before it ends
+            before = feats[k[:-1] + chr(ord(k[-1]) - 1)]["geometry"]["coordinates"][0][0]
+            assert sum(q in before for q in rings[0][:4]) == 2, k
 
 
 @pytest.mark.parametrize("key", ["plans", "index", "..%2F..%2Fcrime_outcomes", "nope"])

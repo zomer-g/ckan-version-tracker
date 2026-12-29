@@ -14,8 +14,8 @@ function Download({ layer: l }: { layer: Layer }) {
 
 export default function SourcesTab() {
   const { data, failed } = useGet<LayerIndex>("layers");
-  const aip = (data?.layers ?? []).filter((l) => !l.dataset_id);
-  const plans = (data?.layers ?? []).filter((l) => l.dataset_id);
+  const aip = (data?.layers ?? []).filter((l) => !l.plan);
+  const plans = (data?.layers ?? []).filter((l) => l.plan);
   const sum = (k: "records" | "matched" | "review" | "unchecked") => aip.reduce((a, l) => a + l[k], 0);
   return (
     <>
@@ -56,11 +56,12 @@ export default function SourcesTab() {
           <p>
             השכבות האלה מגיעות מתכניות של מינהל התכנון, לא מהפמ"ת. הנוסח המחייב הוא התכנית עצמה.
             בהרצליה הקווים הם ספרות שלנו מהתשריט, וייתכן שהתכנית כבר אינה בתוקף.
-            בנתב"ג אלה הקווים שפורסמו בשירות המפות של מינהל התכנון: קווי גבול ולא שטחים, בלי ערך של הגובה המותר.
+            מישורי הגובה של נתב"ג הם מקובץ ה-GIS הרשמי של תמ"א 2/4, והגבהים מהוראות התכנית.
+            שאר השכבות של נתב"ג הן הקווים שפורסמו בשירות המפות של מינהל התכנון: קווי גבול ולא שטחים, בלי ערך של הגובה המותר.
           </p>
           <ul>
             {plans.map((l) => (
-              <li key={l.key}><a href={`/versions/${l.dataset_id}`}>{l.title}</a> · {l.plan}, {l.source} · <Download layer={l} /></li>
+              <li key={l.key}><a href={l.dataset_id ? `/versions/${l.dataset_id}` : l.source_url}>{l.title}</a> · {l.plan}, {l.source} · <Download layer={l} /></li>
             ))}
           </ul>
           <h2>מה לא חולץ מהפמ"ת</h2>

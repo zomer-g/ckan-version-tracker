@@ -6,7 +6,7 @@ export interface Layer {
   key: string; title: string; records: number; shapes: number;
   matched: number; review: number; unchecked: number;
   /** Only on the planning limits, which come from a tracked dataset and not from the AIP. */
-  dataset_id?: string; plan?: string; source?: string;
+  dataset_id?: string; plan?: string; source?: string; source_url?: string;
 }
 export interface LayerIndex { edition: string; effective_from: string; extracted: string; layers: Layer[] }
 export type HeightRef = "amsl" | "ground" | "surface" | "pressure" | "unlimited";

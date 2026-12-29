@@ -47,6 +47,18 @@
    "plan": "תמ\"מ 3/21",
    "source": "מינהל התכנון",
    "dataset_id": "a808c1ac-5fd0-4276-a3b5-e9d7e6e84edd"
+  },
+  {
+   "key": "natbag_height",
+   "title": "נתב\"ג: מישורי הגבלת גובה לבנייה",
+   "records": 22,
+   "shapes": 22,
+   "matched": 18,
+   "review": 4,
+   "unchecked": 0,
+   "plan": "תמ\"א 2/4",
+   "source": "מינהל התכנון",
+   "source_url": "https://mavat.iplan.gov.il/SV4/1/99001747/310"
   }
  ]
 }
