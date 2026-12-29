@@ -71,6 +71,27 @@ def test_notams_over_http(client, monkeypatch):
     assert out["changed"] == "2026-12-28 18:44"
 
 
+def test_the_geojson_has_only_what_is_in_force_and_drawable(client, monkeypatch):
+    at = {"geometry_wkt": "MULTIPOINT ((34.1 31))", "valid_from": "2020-01-01T00:00Z",
+          "valid_to": "2099-01-01T00:00Z"}
+    past = {**at, "valid_to": "2020-02-01T00:00Z"}
+
+    async def rows(source, cols):
+        return [row("A1/26", **at), row("A2/26", **{**at, "geometry_wkt": ""}), row("A3/26", **past),
+                row("A4/26", **past, estimated_end="כן"),
+                row("A5/26", **{**at, "valid_from": "2098-01-01T00:00Z"}),
+                row("A6/26", **at), row("A7/26", **at, notam_type="C", refers_to="A6/26")]
+    monkeypatch.setattr(aviation, "_rows", rows)
+    r = client.get("/api/aviation/notams.geojson")
+    out = r.json()
+    assert r.headers["content-type"] == "application/geo+json"
+    assert {f["id"]: f["properties"]["status"] for f in out["features"]} == {
+        "A1/26": "active", "A4/26": "overdue"}
+    assert (out["in_force"], out["without_shape"]) == (3, 1)
+    assert out["data_as_of"] == "2026-12-28T18:44Z" == out["features"][0]["properties"]["data_as_of"]
+    assert out["features"][0]["geometry"] == {"type": "MultiPoint", "coordinates": [[34.1, 31]]}
+
+
 def test_the_layer_files_agree_with_the_index(client):
     index = client.get("/api/aviation/layers").json()
     assert len(index["layers"]) == 19
