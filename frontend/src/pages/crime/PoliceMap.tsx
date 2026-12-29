@@ -1,9 +1,10 @@
 /** The Leaflet half of the map tab, loaded only when the tab is open. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GeoJSON, MapContainer, Pane, TileLayer, useMap, ZoomControl } from "react-leaflet";
+import { GeoJSON, MapContainer, Pane, useMap, ZoomControl } from "react-leaflet";
 import L from "leaflet";
 import type { Feature, FeatureCollection } from "geojson";
 import "leaflet/dist/leaflet.css";
+import HebrewBasemap from "../../components/map/HebrewBasemap";
 import { change, MIN_CHANGE, percent, type MapItem } from "./time";
 import { Ltr, num, type Level } from "./police";
 
@@ -282,8 +283,7 @@ export default function PoliceMap({ shapes, level, items, after, names, values, 
         <MapContainer className="crime-map" center={[31.6, 34.9]} zoom={8} zoomSnap={0.5} zoomControl={false} style={{ borderRadius: "var(--radius)" }}>
           <ZoomControl zoomInTitle="הגדלה" zoomOutTitle="הקטנה" />
           <Named />
-          <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' />
+          <HebrewBasemap />
           <WheelGuard />
           <Fit features={focus} fitKey={`${level}:${onlySettlement ?? ""}:${selected ?? ""}`} skip={skip} />
           {features.length > 0 && (after && !asChange ? (
