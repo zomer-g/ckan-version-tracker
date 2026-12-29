@@ -22,7 +22,7 @@ from app.models.organization import Organization
 from app.models.tag import Tag, dataset_tags
 from app.models.tracked_dataset import TrackedDataset
 from app.models.version_index import VersionIndex
-from app.services import dataset_facets
+from app.services import aviation, dataset_facets, hebrew_search
 
 # OFFSET reads and throws away every row before it; past this, page with a
 # narrower filter instead.
@@ -167,6 +167,42 @@ TOOLS: list[dict] = [
             },
         },
     },
+    {
+        "name": "search_notams",
+        "description": (
+            "הודעות NOTAM (נוטאם) של רשות שדות התעופה לפי מצב, מקום, זמן ואזכור רחפנים. "
+            "ברירת המחדל: מה שבתוקף עכשיו. עדיף על query_dataset_rows לשאלות כמו 'מה בתוקף עכשיו' או "
+            "'מה יש ליד נקודה', כי הוא מביא בחשבון הודעות שהוחלפו או בוטלו ומועד סיום משוער. "
+            "הטקסט באנגלית מקוצרת כפי שפרסם המקור, וכל הזמנים UTC. "
+            "status: active = בתוקף, overdue = מועד הסיום המשוער עבר אך ההודעה לא הוחלפה ולא בוטלה, "
+            "future = עוד לא התחילה, ended = הסתיימה, replaced = הוחלפה או בוטלה. "
+            "schedule = שעות הפעילות בתוך התקופה: הודעה בתוקף יכולה להיות לא פעילה בשעה מסוימת. "
+            "lower_limit / upper_limit ריקים כשהגובה כתוב רק ב-text. "
+            "ציין למשתמש את data_as_of, ושהמידע אינו לניווט ולא לתכנון טיסה."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "state": {"type": "string", "enum": list(aviation.STATES), "default": "in_force",
+                          "description": "in_force = active ו-overdue; ended = ended ו-replaced"},
+                "at": {"type": "string", "description": "המצב ברגע אחר: תאריך או זמן ISO, בלי אזור זמן נקרא כ-UTC. "
+                       "החישוב נעשה על הרשימה האחרונה שפרסם המקור, ולכן לגבי העבר חסרות הודעות שכבר ירדו ממנה"},
+                "notam_id": {"type": "string", "description": "מספר ההודעה, למשל C2769/26. להודעה שאינה בתוקף הוסף state=all"},
+                "location": {"type": "string", "description": "קוד ICAO או חלק משם המקום באנגלית: LLBG נתב\"ג, LLHA חיפה, "
+                             "LLER רמון, LLHZ הרצליה, LLIB ראש פינה, LLMG מגידו. רוב ההודעות רשומות תחת LLLL, "
+                             "כל המרחב האווירי, ולכן לשאלה על אזור השתמש ב-lat/lon"},
+                "q": {"type": "string", "description": "מילים באנגלית בטקסט, במספר או במקום; כל מילה חייבת להופיע"},
+                "drones": {"type": "boolean", "description": "true = רק הודעות שמזכירות רחפנים או כטב\"מים"},
+                "lat": {"type": "number", "description": "קו רוחב (WGS-84), יחד עם lon"},
+                "lon": {"type": "number", "description": "קו אורך (WGS-84), יחד עם lat"},
+                "radius_km": {"type": "number", "minimum": 0, "default": 5,
+                              "description": "מרחק מרבי מהנקודה לצורה; 0 = רק צורות שמכילות את הנקודה"},
+                "include_geometry": {"type": "boolean", "default": False, "description": "לצרף את הצורה כ-GeoJSON"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+            },
+        },
+    },
 ]
 
 
@@ -197,7 +233,8 @@ async def _tool_search_datasets(request, db, user, a) -> tuple[dict, int]:
     if a.get("source_type"):
         stmt = stmt.where(TrackedDataset.source_type == a["source_type"])
     if a.get("query"):
-        stmt = stmt.where(TrackedDataset.title.ilike(f"%{a['query'].strip()}%"))
+        stmt = stmt.where(or_(*(TrackedDataset.title.ilike(f"%{s}%")
+                                for s in hebrew_search.spellings(a["query"].strip()))))
     if a.get("tag"):
         # Exact (case-insensitive) tag-name match via the dataset_tags join —
         # this is how a user pulls a whole group (e.g. "כנסת 25", "ועדות כנסת",
@@ -451,7 +488,41 @@ async def _tool_search_engagements(request, db, user, a) -> tuple[dict, int]:
             "caveats": engagements.CAVEATS, "source": "over.org.il"}, len(items)
 
 
+async def _tool_search_notams(request, db, user, a) -> tuple[dict, int]:
+    lat, lon = a.get("lat"), a.get("lon")
+    if (lat is None) != (lon is None):
+        raise ValueError("lat ו-lon נשלחים יחד")
+    near = None
+    if lat is not None:
+        radius = a.get("radius_km")
+        near = (float(lat), float(lon), 5.0 if radius is None else float(radius))
+    found = await aviation.search_notams(
+        state=a.get("state") or "in_force", at=a.get("at"), q=a.get("q") or "",
+        notam_id=a.get("notam_id") or "", location=a.get("location") or "",
+        drones=a.get("drones") is True, near=near)
+    limit = min(max(int(a.get("limit") or 25), 1), 100)
+    offset = max(int(a.get("offset") or 0), 0)
+    items = []
+    for r in found["rows"][offset:offset + limit]:
+        geometry = r.pop("geometry")
+        r.pop("first_seen")
+        items.append({**r, "has_shape": bool(geometry),
+                      **({"geometry": geometry} if a.get("include_geometry") is True else {})})
+    b = base_url(request)
+    out = {"at": found["at"], "data_as_of": found["data_as_of"], "total": len(found["rows"]),
+           "limit": limit, "offset": offset, "items": items}
+    if near:
+        out["matching_without_shape"] = found["without_shape"]
+        out["note"] = ("matching_without_shape הודעות מתאימות לשאר הסינון אך אין להן צורה, "
+                       "ולכן לא ידוע אם הן נוגעות לאזור. בדוק אותן בלי lat/lon.")
+    return {**out, "source": "רשות שדות התעופה, אתר Aeroinfo, דרך גרסאות לעם",
+            "notice": "לא לניווט ולא לתכנון טיסה",
+            "page_url": f"{b}/projects/aviation",
+            "versions_url": f"{b}/versions/{aviation.NOTAMS['dataset_id']}"}, len(items)
+
+
 _IMPL = {
+    "search_notams": _tool_search_notams,
     "search_datasets": _tool_search_datasets,
     "get_dataset": _tool_get_dataset,
     "query_dataset_rows": _tool_query_dataset_rows,

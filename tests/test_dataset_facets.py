@@ -97,6 +97,7 @@ _FIXTURE = {
     "מקלטים": ({"has_geometry": True, "has_locality": True}, ["csv", "geojson"]),
     "חוזרי מנכ\"ל": ({}, ["pdf"]),
     "בלי סיווג": ({}, []),
+    "הודעות NOTAM": ({}, []),
 }
 
 
@@ -252,3 +253,10 @@ def test_file_names_of_version_from_keys_labels_and_change_summary():
     cs = {"resources_modified": [{"name": "תקציב 2024"}, {"name": "12345"}]}
     assert df.file_names_of_version(mappings, cs, labels) == ["גושים וחלקות.csv", "תקציב 2024"]
     assert df.file_names_of_version(None, None) == []
+
+
+def test_the_hebrew_word_for_notam_finds_the_latin_title(env):
+    client, mcp_search = env
+    assert [i["title"] for i in mcp_search({"query": "נוטאם"})["items"]] == ["הודעות NOTAM"]
+    body = client.get("/api/home/datasets", params={"q": "נוטאמים"}).json()
+    assert "הודעות NOTAM" in str(body)

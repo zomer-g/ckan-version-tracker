@@ -814,7 +814,7 @@ const MCP_SERVERS: {
     label: "OVER — מאגרי מידע ממשלתיים",
     path: "/mcp",
     purpose: "חיפוש מאגרים שבמעקב, שליפת גרסאות וקבצים, תגיות וארגונים, ותשאול תוכן השורות (SQL).",
-    tools: ["search_datasets", "get_dataset", "query_dataset_rows", "list_tags", "list_organizations", "get_stats"],
+    tools: ["search_datasets", "get_dataset", "query_dataset_rows", "search_notams", "list_tags", "list_organizations", "get_stats"],
   },
   {
     key: "sql",

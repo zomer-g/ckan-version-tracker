@@ -35,7 +35,7 @@ from starlette.requests import Request
 from app.mcp.auth import McpUser
 from app.mcp.config import base_url
 from app.mcp.usage import log_usage
-from app.services import append_store, data_catalog
+from app.services import append_store, data_catalog, hebrew_search
 
 SERVER_NAME = "over-sql-mcp"
 SERVER_VERSION = "0.1.0"
@@ -389,9 +389,10 @@ async def _tool_list_tables(request, db, user, a) -> tuple[dict, int]:
     matched: dict[str, list[str]] = {}
     if q:
         keep = []
+        words = [s.lower() for s in hebrew_search.spellings(q)]
         for r in rows:
-            cols = _matching_columns(r, q)
-            if cols or _metadata_hit(r, q):
+            cols = [c for w in words for c in _matching_columns(r, w)]
+            if cols or any(_metadata_hit(r, w) for w in words):
                 matched[r["table"]] = cols
                 keep.append(r)
         rows = keep

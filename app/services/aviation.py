@@ -6,6 +6,7 @@ scripts/aviation_layers.py builds from the AIP. The layers were extracted by a
 program and no record was approved by a person; every one says how it was checked.
 """
 import json
+import math
 import re
 import time
 from datetime import datetime, timezone
@@ -20,6 +21,8 @@ NOTAMS = {"dataset_id": "73b2e5e2-4823-45a7-a878-30a52c11438d",
 DOCUMENTS = {"dataset_id": "bab7cb18-46cc-4ad0-bb4e-821f764b27ca",
              "table": "append_aip_main_97dedb97_bab7cb18"}
 TTL_S = 300
+STATES = {"in_force": ("active", "overdue"), "future": ("future",),
+          "ended": ("ended", "replaced"), "all": ()}
 _NOTAM_COLS = ("notam_id", "series", "notam_type", "refers_to", "created", "location",
                "location_name", "valid_from", "valid_to", "permanent", "estimated_end",
                "schedule", "lower_limit", "upper_limit", "mentions_drones", "text",
@@ -102,6 +105,78 @@ async def notams() -> dict:
             "changed": max((r["first_seen"] for r in rows), default=""), "rows": out}
 
 
+def _km_to(geometry: dict, lat: float, lon: float) -> float:
+    """Kilometres from a point to a shape, 0 inside it. Flat around the point,
+    which is exact enough at the size of the country."""
+    kx, ky = 111.32 * math.cos(math.radians(lat)), 110.95
+    many = geometry["type"] == "Polygon"
+    pts = [((x - lon) * kx, (y - lat) * ky)
+           for x, y in (geometry["coordinates"][0] if many else geometry["coordinates"])]
+    if not many:
+        return min(math.hypot(x, y) for x, y in pts)
+    inside, best = False, math.inf
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        if (y1 > 0) != (y2 > 0) and x1 - y1 * (x2 - x1) / (y2 - y1) > 0:
+            inside = not inside
+        dx, dy = x2 - x1, y2 - y1
+        t = max(0.0, min(1.0, -(x1 * dx + y1 * dy) / (dx * dx + dy * dy))) if dx or dy else 0.0
+        best = min(best, math.hypot(x1 + t * dx, y1 + t * dy))
+    return 0.0 if inside else best
+
+
+def utc_minute(text: str) -> str:
+    """A date or time as the source writes its own, YYYY-MM-DDTHH:MMZ. No zone is UTC."""
+    try:
+        t = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"at: '{text}' אינו תאריך ISO, למשל 2026-12-31T08:00Z") from None
+    t = t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+    return t.strftime("%Y-%m-%dT%H:%MZ")
+
+
+async def search_notams(*, state: str = "in_force", at: str | None = None, q: str = "",
+                        notam_id: str = "", location: str = "", drones: bool = False,
+                        near: tuple[float, float, float] | None = None) -> dict:
+    """The NOTAMs the source listed last that match, as they stand at ``at``.
+
+    ``near`` is (lat, lon, km) and can only find a NOTAM with a shape, so the
+    answer says how many others matched everything else and have none.
+    """
+    if state not in STATES:
+        raise ValueError(f"state: אחד מ-{', '.join(STATES)}")
+    at = utc_minute(at) if at else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    listed = await _rows(NOTAMS, _NOTAM_COLS)
+    words, place = q.lower().split(), location.strip().lower()
+    out, without_shape = [], 0
+    for r in with_status(listed, at):
+        hay = " ".join((r["notam_id"], r["location"], r["location_name"], r["text"])).lower()
+        if ((STATES[state] and r["status"] not in STATES[state])
+                or (notam_id and r["notam_id"].lower() != notam_id.strip().lower())
+                or (place and place != r["location"].lower() and place not in r["location_name"].lower())
+                or (drones and r["mentions_drones"] != "כן")
+                or not all(w in hay for w in words)):
+            continue
+        r["geometry"] = shape(r.pop("geometry_wkt"))
+        if near:
+            if not r["geometry"]:
+                without_shape += 1
+                continue
+            r["distance_km"] = round(_km_to(r["geometry"], near[0], near[1]), 2)
+            if r["distance_km"] > near[2]:
+                continue
+        out.append(r)
+    out.sort(key=lambda r: (r["created"], r["notam_id"]), reverse=True)
+    if near:
+        out.sort(key=lambda r: r["distance_km"])
+    return {"at": at, "data_as_of": _as_of(max((r["first_seen"] for r in listed), default="")),
+            "listed": len(listed), "without_shape": without_shape, "rows": out}
+
+
+def _as_of(changed: str) -> str:
+    m = re.match(r"(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)", changed)
+    return f"{m[1]}T{m[2]}Z" if m else ""
+
+
 def notams_geojson(found: dict) -> dict:
     """The NOTAMs in force that have a shape, for a map to load as one file.
 
@@ -111,9 +186,8 @@ def notams_geojson(found: dict) -> dict:
     every interval even when the collector is down. It is on every feature too,
     because a map's popup sees only the feature.
     """
-    m = re.match(r"(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)", found["changed"])
-    as_of = f"{m[1]}T{m[2]}Z" if m else ""
-    now = [r for r in found["rows"] if r["status"] in ("active", "overdue")]
+    as_of = _as_of(found["changed"])
+    now = [r for r in found["rows"] if r["status"] in STATES["in_force"]]
     drawn = [{"type": "Feature", "id": r["notam_id"], "geometry": r["geometry"],
               "properties": {**{k: v for k, v in r.items() if k not in ("geometry", "first_seen")},
                              "data_as_of": as_of}}
