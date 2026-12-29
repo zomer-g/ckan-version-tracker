@@ -17,8 +17,6 @@ import Answer, { countedIn } from "./Answer";
 import { allValues, change, itemsAt, MIN_CHANGE, percent, onShapes, ownPlaces, periodKey, periodName, shown, type MapItem, type Timeline } from "./time";
 import { TimeSlider, TwoPeriods } from "./TimeControls";
 
-export const ready = true;
-
 const PoliceMap = lazy(() => import("./PoliceMap"));
 
 interface MapAnswer {

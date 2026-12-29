@@ -12,9 +12,6 @@ export const CRIME_CSS = `${TABLE_CSS}
   .crime-page :is(p, li, details) a, .crime-link { text-decoration: underline }
   .crime-table th[scope="row"] { font-weight: 400 }
   .crime-link { background: none; border: 0; padding: 0; min-height: 24px; font: inherit; color: var(--primary-700); text-align: start; cursor: pointer }
-  .crime-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.5rem; margin-top: 0.5rem }
-  .crime-head h1 { margin: 0; font-size: 1.6rem }
-  .crime-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem }
   .crime-filters { display: flex; flex-wrap: wrap; gap: 0.5rem 0.6rem; align-items: end }
   .crime-filters > * { flex: 1 1 8.4rem; margin: 0; font-size: 0.8rem }
   .crime-filters > .crime-years { flex-basis: 11rem }
@@ -41,7 +38,7 @@ export const CRIME_CSS = `${TABLE_CSS}
   .crime-map-wait { position: absolute; z-index: 1000; inset-block-start: 0.6rem; inset-inline-start: 0.6rem; margin: 0; padding: 0.3rem 0.8rem;
     background: var(--surface); border: 1px solid var(--tint-neutral-bd); border-radius: var(--radius) }
   @media (max-width: 640px) {
-    .crime-page :is(.crime-tabs, .crime-time) button { padding-inline: 0.7rem }
+    .crime-page .crime-time button { padding-inline: 0.7rem }
     .crime-filters-open { display: flex; width: 100%; justify-content: space-between; gap: 0.8rem; text-align: start; white-space: normal }
     .crime-filters:not(.is-open) { display: none }
     .crime-filters.is-open { margin-top: 0.6rem }
@@ -50,6 +47,6 @@ export const CRIME_CSS = `${TABLE_CSS}
     .crime-mini { width: 100%; justify-content: space-between; gap: 0.1rem }
   }
   @media (hover: hover) and (pointer: fine) {
-    .crime-page :is(.crime-tabs, .crime-time) button { min-height: 36px; padding-block: 0.25rem }
+    .crime-page .crime-time button { min-height: 36px; padding-block: 0.25rem }
     .crime-page .crime-filters :is(select, input), .crime-page .crime-time select { min-height: 36px !important; height: 36px }
   }`;

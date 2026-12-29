@@ -5,8 +5,6 @@ import {
 } from "./police";
 import Answer from "./Answer";
 
-export const ready = true;
-
 interface Row {
   id: string; year: number; quarter: number; yeshuv: string | null; municipal: string | null;
   station: string | null; area_kod: number | null; grp: string; typ: string | null; withheld: string[];
