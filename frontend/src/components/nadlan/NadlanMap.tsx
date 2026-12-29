@@ -16,25 +16,18 @@
 import { useEffect, useMemo } from "react";
 import { MapContainer, TileLayer, GeoJSON, Circle, CircleMarker, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
+import HebrewBasemap from "../map/HebrewBasemap";
 
 import "leaflet/dist/leaflet.css";
 import type { GeoJsonObject } from "geojson";
 import type { NadlanProperty } from "../../api/client";
 
-// Same tile endpoints the rest of the site uses. NOT the {s} subdomain form —
-// OSM retired it and it fails SILENTLY (shapes over a blank grey background).
-const TILES = {
-  streets: {
-    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    attr: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  },
-  satellite: {
-    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-    attr: "Esri, Maxar, Earthstar Geographics",
-  },
-} as const;
+const SATELLITE = {
+  url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  attr: "Esri, Maxar, Earthstar Geographics",
+};
 
-export type Basemap = keyof typeof TILES;
+export type Basemap = "streets" | "satellite";
 
 function ClickHandler({ onPick }: { onPick: (lat: number, lon: number) => void }) {
   useMapEvents({ click: (e) => onPick(e.latlng.lat, e.latlng.lng) });
@@ -135,7 +128,6 @@ export default function NadlanMap({
   onPick: (lat: number, lon: number) => void;
   onSelect?: (parcelKey: string) => void;
 }) {
-  const tile = TILES[basemap];
   const center: [number, number] = [lat ?? 32.0853, lon ?? 34.7818];
 
   return (
@@ -145,7 +137,8 @@ export default function NadlanMap({
       preferCanvas
       style={{ height: 460, width: "100%", borderRadius: 8, border: "1px solid var(--border)" }}
     >
-      <TileLayer url={tile.url} attribution={tile.attr} maxZoom={19} />
+      {basemap === "streets" ? <HebrewBasemap look="streets" />
+        : <TileLayer url={SATELLITE.url} attribution={SATELLITE.attr} maxZoom={19} />}
       <ClickHandler onPick={onPick} />
       <WheelGuard />
       <FocusOn focus={lat == null && !results.length ? focus : null} />

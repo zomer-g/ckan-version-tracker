@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("leaflet", () => ({ default: {} }));
 vi.mock("react-leaflet", () => ({}));
+vi.mock("../../components/map/HebrewBasemap", () => ({ default: () => null }));
 
 import { apiQuery, tabHref } from "./police";
 import { axisTop } from "./TrendTab";

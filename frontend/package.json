@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
+    "@react-leaflet/core": "^3.0.0",
     "@streamparser/json": "^0.0.22",
     "cytoscape": "^3.34.1",
     "cytoscape-fcose": "^2.2.0",

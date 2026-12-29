@@ -1,6 +1,7 @@
 /** The Leaflet half of the map tab, loaded only when the tab is open. */
 import { useEffect } from "react";
-import { MapContainer, TileLayer, useMap } from "react-leaflet";
+import { MapContainer, useMap } from "react-leaflet";
+import HebrewBasemap from "../../components/map/HebrewBasemap";
 import L from "leaflet";
 import type { Feature, GeoJsonObject } from "geojson";
 import "leaflet/dist/leaflet.css";
@@ -99,8 +100,7 @@ export default function AviationMap({ layers, notams, notamColor }: {
     <div style={{ direction: "ltr", isolation: "isolate" }}>
       <MapContainer center={[31.6, 34.9]} zoom={8} zoomSnap={0.5} preferCanvas
         style={{ height: "min(75vh, 700px)", borderRadius: "var(--radius)" }}>
-        <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' />
+        <HebrewBasemap look="streets" />
         <WheelGuard />
         {layers.map((l) => <Drawn key={l.key} data={withShapes(l.file)} color={l.color} look={areaLook} open={areaOpen} />)}
         {notams.length > 0 && <Drawn data={asFeatures(notams)} color={notamColor} look={notamLook} open={notamOpen} />}

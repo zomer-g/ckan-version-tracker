@@ -27,6 +27,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MapContainer, TileLayer, GeoJSON, LayersControl } from "react-leaflet";
+import HebrewBasemap from "../components/map/HebrewBasemap";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import iconUrl from "leaflet/dist/images/marker-icon.png";
@@ -370,11 +371,7 @@ export default function GrowthPage() {
             >
               <LayersControl position="topright">
                 <LayersControl.BaseLayer checked name={t("growth.basemap_osm")}>
-                  <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                    url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    maxZoom={19}
-                  />
+                  <HebrewBasemap look="streets" />
                 </LayersControl.BaseLayer>
                 <LayersControl.BaseLayer name={t("growth.basemap_aerial")}>
                   {/* Esri World Imagery — free, no API key, no
