@@ -95,6 +95,18 @@ def normalize(text: str | None) -> str:
     return _DOUBLE_RE.sub(lambda m: m.group(1)[0], text)
 
 
+# Words the sources write only in Latin letters, as people type them in Hebrew.
+_LATIN_AT_SOURCE = ((re.compile(r"(?<![א-ת])[והבלמשכ]{0,3}נוטא(?:ם|מים)(?![א-ת])"), "NOTAM"),)
+
+
+def spellings(q: str) -> list[str]:
+    """The query, and the query as the source spells it when that differs."""
+    other = q
+    for pattern, word in _LATIN_AT_SOURCE:
+        other = pattern.sub(word, other)
+    return [q] if other == q else [q, other]
+
+
 def tokens(text: str | None) -> list[str]:
     """The normalised words of a text, in order."""
     return _WORD_RE.findall(normalize(text))

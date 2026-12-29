@@ -174,3 +174,76 @@ def test_the_page_is_published_everywhere_at_once():
     assert seo.AVIATION_TITLE in read("pages", "aviation", "AviationPage.tsx")
     assert '"/projects/aviation"' in read("components", "Navbar.tsx")
     assert '"/projects/aviation"' in read("App.tsx")
+
+
+SQUARE = "POLYGON ((34.8 32, 34.9 32, 34.9 32.1, 34.8 32.1, 34.8 32))"
+
+
+def ask(monkeypatch, **args):
+    import asyncio
+    from types import SimpleNamespace
+    from app.mcp import server
+
+    async def rows(source, cols):
+        return [row("A1/26", location="LLBG", location_name="Ben-Gurion", text="RWY 08 CLSD", geometry_wkt=SQUARE),
+                row("C2/26", location="LLLL", mentions_drones="כן", text="DRONE ACT", created="2026-12-20T00:00Z"),
+                row("C3/26", valid_from="2026-12-30T00:00Z", geometry_wkt="MULTIPOINT ((34.7 32.05))"),
+                row("A4/26"), row("A5/26", notam_type="R", refers_to="A4/26", valid_from="2026-12-30T00:00Z")]
+    monkeypatch.setattr(aviation, "_rows", rows)
+    monkeypatch.setattr(server, "base_url", lambda r: "https://x")
+    return asyncio.run(server._tool_search_notams(SimpleNamespace(), None, None, {"at": NOW, **args}))[0]
+
+
+@pytest.mark.parametrize("args,ids", [
+    ({}, ["C2/26", "A4/26", "A1/26"]),
+    ({"state": "future"}, ["C3/26", "A5/26"]),
+    ({"at": "2026-12-31"}, ["C2/26", "C3/26", "A5/26", "A1/26"]),
+    ({"at": "2026-12-30T01:59+02:00", "state": "future"}, ["C3/26", "A5/26"]),
+    ({"state": "ended", "at": "2026-12-31"}, ["A4/26"]),
+    ({"drones": True}, ["C2/26"]),
+    ({"location": "llbg"}, ["A1/26"]),
+    ({"location": "gurion"}, ["A1/26"]),
+    ({"q": "clsd rwy"}, ["A1/26"]),
+    ({"notam_id": "a5/26", "state": "all"}, ["A5/26"]),
+    ({"limit": 1, "offset": 1}, ["A4/26"]),
+])
+def test_the_mcp_tool_filters(monkeypatch, args, ids):
+    assert [r["notam_id"] for r in ask(monkeypatch, **args)["items"]] == ids
+
+
+def test_the_mcp_tool_near_a_point(monkeypatch):
+    inside = ask(monkeypatch, lat=32.05, lon=34.85, radius_km=0)
+    assert [(r["notam_id"], r["distance_km"]) for r in inside["items"]] == [("A1/26", 0.0)]
+    assert inside["matching_without_shape"] == 2 and "geometry" not in inside["items"][0]
+    # 0.1 degree of longitude at 32 N is 9.4 km
+    west = dict(lat=32.05, lon=34.7)
+    assert ask(monkeypatch, **west, radius_km=9)["items"] == []
+    hit = ask(monkeypatch, **west, radius_km=10, include_geometry=True)["items"][0]
+    assert 9.3 < hit["distance_km"] < 9.5 and hit["geometry"]["type"] == "Polygon"
+    assert ask(monkeypatch, **west, state="future", radius_km=1)["items"][0]["distance_km"] == 0
+
+
+@pytest.mark.parametrize("args", [{"state": "x"}, {"at": "tomorrow"}, {"lat": 32}])
+def test_the_mcp_tool_refuses_what_it_cannot_read(monkeypatch, args):
+    with pytest.raises(ValueError):
+        ask(monkeypatch, **args)
+
+
+def test_the_hebrew_word_finds_the_latin_title():
+    from app.services.hebrew_search import spellings
+    assert spellings("נוטאם") == ["נוטאם", "NOTAM"]
+    assert spellings("הודעות הנוטאמים") == ["הודעות הנוטאמים", "הודעות NOTAM"]
+    assert spellings("תקציב") == ["תקציב"]
+
+
+def test_the_sql_catalog_search_knows_the_hebrew_word(monkeypatch):
+    import asyncio
+    from app.mcp import sql_server
+
+    async def catalog(db):
+        return [{"table": t, "schema": "public", "title": title, "columns": [{"name": "id"}]}
+                for t, title in (("a", "הודעות NOTAM"), ("b", "תקציב"))]
+    monkeypatch.setattr(sql_server, "_catalog", catalog)
+    monkeypatch.setattr(sql_server, "base_url", lambda r: "https://x")
+    out = asyncio.run(sql_server._tool_list_tables(None, None, None, {"q": "נוטאם"}))[0]
+    assert [t["table"] for t in out["tables"]] == ["a"]

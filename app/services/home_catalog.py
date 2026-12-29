@@ -195,12 +195,13 @@ def search(catalog: dict, q: str) -> list[tuple[dict, hebrew_search.Score]]:
     Relevance is hebrew_search.score (exact title ≫ title words > tags /
     organisation > file names > typos — see that module). Ties go to the
     dataset with more versions, then to the newer one (catalog order)."""
-    query = hebrew_search.Query.parse(q, catalog.get("vocabulary"))
-    if not query.words:
+    queries = [hebrew_search.Query.parse(s, catalog.get("vocabulary"))
+               for s in hebrew_search.spellings(q)]
+    if not queries[0].words:
         return []
     hits = []
     for order, e in enumerate(catalog["entries"]):
-        sc = hebrew_search.score(query, e["doc"])
+        sc = max((hebrew_search.score(x, e["doc"]) for x in queries), key=lambda s: s.total)
         if sc.total > 0:
             hits.append((-sc.total, -e["card"]["version_count"], order, e, sc))
     hits.sort(key=lambda h: h[:3])
