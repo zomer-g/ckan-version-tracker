@@ -160,12 +160,12 @@ function View({ options }: { options: PoliceOptions }) {
           </div>
           {time && view === "time" && total != null && (
             <span style={{ fontSize: "0.9rem" }}>
-              <strong><Ltr>{shown(total).label}</Ltr></strong> תיקים נפתחו {city ? "ביישוב" : "בכל הארץ"} בתקופה הזאת, כולל תיקים שאין להם מקום במפה.{periods[at].partial && <strong> התקופה חלקית.</strong>}
+              <strong><Ltr>{shown(total).label}</Ltr></strong> תיקים {city ? "ביישוב" : "בכל הארץ"} בתקופה הזאת, כולל תיקים שאין להם מקום במפה.{periods[at].partial && <strong> התקופה חלקית.</strong>}
             </span>
           )}
           {data && (
             <span style={{ fontSize: "0.9rem" }}>
-              <strong><Ltr>{data.total.label}</Ltr></strong> תיקים נפתחו{" "}
+              <strong><Ltr>{data.total.label}</Ltr></strong> תיקים{" "}
               {data.years.length > 1
                 ? <>בשנים <Ltr>{data.years[0]}</Ltr> עד <Ltr>{data.years[data.years.length - 1]}</Ltr></>
                 : <>בשנת <Ltr>{data.years[0]}</Ltr></>}
@@ -246,7 +246,7 @@ function View({ options }: { options: PoliceOptions }) {
         {level === "settlement" && !ranged && (
           <li>
             {periods.some((p) => p.source === "foi")
-              ? <>עד <Ltr>2020</Ltr> הנתונים הם מתשובות המשטרה לבקשות חופש מידע, ומ-<Ltr>2021</Ltr> מקובצי המשטרה באתר data.gov.il. הקו המקווקו בציר הזמן מסמן את המעבר.</>
+              ? <>עד <Ltr>2020</Ltr> הנתונים הם מתשובות המשטרה לבקשות חופש מידע, ומ-<Ltr>2021</Ltr> מקובצי המשטרה באתר data.gov.il. בתשובות לא בדקנו אם השנה היא שנת העבירה או שנת פתיחת התיק. הקו המקווקו בציר הזמן מסמן את המעבר.</>
               : <>ציר הזמן מתחיל ב-<Ltr>2021</Ltr>. לשנים קודמות פורסמו רק מספרים שנתיים לפי קבוצת עבירות.</>}
           </li>
         )}

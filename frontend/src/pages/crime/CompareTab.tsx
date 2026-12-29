@@ -161,7 +161,7 @@ export default function CompareTab() {
       {d && !cmp.error && (
         <div style={{ opacity: cmp.loading ? 0.55 : 1 }} aria-busy={cmp.loading}>
           <h2 style={{ fontSize: "1.15rem", margin: "0 0 0.3rem" }}>
-            תיקים שנפתחו{measure === "rate" ? " ל-1,000 תושבים" : ""}, {d.group || "כל התיקים"}
+            תיקי חקירה{measure === "rate" ? " ל-1,000 תושבים" : ""}, {d.group || "כל התיקים"}
           </h2>
           <Legend d={d} colorOf={colorOf} />
           <Chart d={d} measure={measure} colorOf={colorOf} />
@@ -319,7 +319,7 @@ function Chart({ d, measure, colorOf }: { d: Comparison; measure: Measure; color
     <div ref={box} style={{ position: "relative", direction: "ltr", touchAction: "pan-y", margin: "0.4rem 0" }}
       onPointerMove={(e) => at(e.clientX)} onPointerDown={(e) => at(e.clientX)} onPointerLeave={() => setHover(null)}>
       <svg width={W} height={H} role="img" tabIndex={0} style={{ display: "block", maxWidth: "100%" }}
-        aria-label={`תיקים שנפתחו לפי שנה: ${d.series.map((s) => s.name).join(", ")}. החיצים עוברים בין השנים, והמספרים גם בטבלה.`}
+        aria-label={`תיקי חקירה לפי שנה: ${d.series.map((s) => s.name).join(", ")}. החיצים עוברים בין השנים, והמספרים גם בטבלה.`}
         onBlur={() => setHover(null)}
         onKeyDown={(e) => {
           if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -416,8 +416,10 @@ function Peers({ d }: { d: Comparison }) {
 function Notes({ d, measure }: { d: Comparison; measure: Measure }) {
   const notes = d.typed ? [
     "סוגי עבירה מופיעים רק בקובצי המשטרה, ולכן הסדרה מתחילה ב-2021. תשובות חופש המידע ל-2010 עד 2020 מפרטות קבוצות עבירה בלבד.",
+    "השנה היא השנה שבה התרחשה העבירה, ולא שנת פתיחת התיק.",
   ] : [
     `עד 2020 המספרים הם מתשובות המשטרה לבקשות חופש מידע, ומ-${d.source_change} מקובצי המשטרה. בינואר עד מרץ 2021, שנמצאים בשני המקורות, יש ${nf(d.overlap.foi)} תיקים בתשובות ו-${nf(d.overlap.police)} בקבצים. הקו נקטע במעבר ביניהם.`,
+    `מ-${d.source_change} השנה היא השנה שבה התרחשה העבירה, ולא שנת פתיחת התיק. בתשובות לשנים הקודמות לא בדקנו לפי איזה מועד נספרו התיקים.`,
     "2020 היא סכום של שלוש תשובות, שכל אחת מהן מכסה חלק אחר של השנה.",
   ];
   const partial = Object.entries(d.partial);

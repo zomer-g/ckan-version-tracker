@@ -41,7 +41,7 @@ function View({ options }: { options: PoliceOptions }) {
       </FilterBar>
       {trend.error ? <Failed text={trend.error} /> : trend.data && (
         <div className="card" style={{ padding: "0.9rem", opacity: trend.loading ? 0.6 : 1 }}>
-          <h2 style={{ fontSize: "1.05rem", margin: "0 0 0.2rem" }}>תיקים שנפתחו: {place}, {type?.name ?? group?.name ?? "כל העבירות"}</h2>
+          <h2 style={{ fontSize: "1.05rem", margin: "0 0 0.2rem" }}>תיקים לפי מועד העבירה: {place}, {type?.name ?? group?.name ?? "כל העבירות"}</h2>
           <p style={{ margin: "0 0 0.6rem" }}>סך הכול <strong><Ltr>{trend.data.total.label}</Ltr></strong> תיקים.
             {trend.data.yearly_only && " הקבוצה הזאת מוצגת לפי שנה בלבד."}</p>
           <Bars data={trend.data.data} />
