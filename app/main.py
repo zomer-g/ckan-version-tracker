@@ -519,6 +519,11 @@ async def lifespan(app: FastAPI):
     _spawn(_geo_names.grant_readonly_at_boot())
     from app.services import ocoi_db as _ocoi_db
     _spawn(_ocoi_db.revoke_private_from_console())
+    # The police figures behind /projects/crime answer 503 until they are in
+    # memory. Loading the stored build is one small query and a 40 MB download,
+    # so it does not wait in the queue below; building one does.
+    from app.services.crime import police_refresh as _police_refresh
+    _spawn(_police_refresh.boot_stored())
     # The heavy warm-ups: later, and one at a time (app/services/boot_warmup.py).
     # All at once at boot they took the archive pool while the old container,
     # the reconnecting workers and the first visitors arrived, and what waited

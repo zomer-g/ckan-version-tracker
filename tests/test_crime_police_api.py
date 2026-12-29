@@ -281,6 +281,53 @@ def test_refresh_never_raises_and_tries_again_soon(monkeypatch):
     assert police_refresh._state["next"] <= police_refresh.time.monotonic() + police_refresh.RETRY_S
 
 
+@pytest.fixture()
+def fresh(monkeypatch, tmp_path):
+    """A process that has just started, with one edition in OVER."""
+    from app.services import append_store
+
+    async def editions():
+        return [{"dataset_id": "d", "version_id": "1"}]
+    did = []
+
+    async def ensure(sig):
+        did.append("layers")
+    monkeypatch.setattr(append_store, "is_configured", lambda: True)
+    monkeypatch.setattr(police_refresh, "editions", editions)
+    monkeypatch.setattr(police_refresh, "_state", {"next": 0.0, "task": None, "signature": None, "layers": None})
+    monkeypatch.setattr(police, "_state", {"db": None, "manifest": None, "dir": None})
+    monkeypatch.setattr(police_layers, "ensure", ensure)
+    monkeypatch.setenv("CRIME_POLICE_DIR", str(tmp_path))
+    return did
+
+
+def test_the_stored_build_loads_at_start_and_the_layers_wait(fresh, built, monkeypatch):
+    import shutil
+
+    async def from_r2(sig, out):
+        fresh.append("download")
+        shutil.copytree(built, out)
+        return True
+    monkeypatch.setattr(police_refresh, "_from_r2", from_r2)
+    asyncio.run(police_refresh.boot_stored())
+    assert police.is_ready() and fresh == ["download"]
+    asyncio.run(police_refresh.boot())
+    asyncio.run(police_refresh.refresh())
+    assert fresh == ["download", "layers"]          # not loaded again, layers once
+
+
+def test_nothing_is_built_at_start(fresh, monkeypatch):
+    async def none(sig, out):
+        return False
+
+    async def build(*a):
+        fresh.append("build")
+    monkeypatch.setattr(police_refresh, "_from_r2", none)
+    monkeypatch.setattr(police_refresh, "_build", build)
+    asyncio.run(police_refresh.boot_stored())
+    assert not police.is_ready() and fresh == []
+
+
 def test_a_council_gets_the_cases_that_name_no_settlement(api, built, monkeypatch, tmp_path):
     """The police write a small settlement's case under its regional council."""
     import duckdb

@@ -9,8 +9,11 @@ of a signature is made once and kept in R2 (``derived/crime-police/``), so a
 restart downloads 40 MB instead of reading 2.3 million rows again. Without R2
 it is built on every start. A failure keeps what is loaded.
 
-Runs after the crime index's warm-up at boot, and again when a request finds
-the last check older than ``CHECK_S``.
+At boot the stored build is loaded at once (``boot_stored``): it is one small
+query and a download, and until it is in memory /api/crime answers 503. The
+rest (a build when none is stored, the map layers) waits for its turn among the
+boot warm-ups (``boot``). Checked again when a request finds the last check
+older than ``CHECK_S``.
 """
 from __future__ import annotations
 
@@ -35,7 +38,8 @@ RETRY_S = 15 * 60
 MIN_ROWS = 50_000          # the 2020 dataset holds a 200-row sample, not the year
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 R2_PREFIX = "derived/crime-police"
-_state: dict = {"next": 0.0, "task": None, "signature": None}
+_state: dict = {"next": 0.0, "task": None, "signature": None, "layers": None}
+_lock = asyncio.Lock()     # one load at a time: they share the edition's directory
 
 
 def signature(editions: list[dict]) -> str:
@@ -204,8 +208,16 @@ async def _to_r2(sig: str, out: str) -> None:
             os.remove(tar)
 
 
-async def refresh() -> str:
-    """Bring this process to the newest edition. Returns what it did."""
+async def refresh(*, stored_only: bool = False) -> str:
+    """Bring this process to the newest edition. Returns what it did.
+
+    ``stored_only``: only what is on disk or in R2, and no writing to the
+    database; ``"not_stored"`` when that would take a build."""
+    async with _lock:
+        return await _refresh(stored_only)
+
+
+async def _refresh(stored_only: bool) -> str:
     from app.services import append_store
 
     if not append_store.is_configured():
@@ -219,6 +231,8 @@ async def refresh() -> str:
         return "no_datasets"
     sig = signature(found)
     if _state["signature"] == sig and police.is_ready():
+        if not stored_only:
+            await _layers(sig)
         return "current"
     # A directory per edition: requests may still be reading the previous one.
     out = os.path.join(police.data_dir(), sig)
@@ -227,6 +241,8 @@ async def refresh() -> str:
         did = "stored"
         os.makedirs(police.data_dir(), exist_ok=True)
         if not await _from_r2(sig, out):
+            if stored_only:
+                return "not_stored"
             did = "built"
             t0 = time.monotonic()
             await _build(found, sig, out)
@@ -238,9 +254,18 @@ async def refresh() -> str:
     for name in os.listdir(police.data_dir()):   # keep this one and the one before
         if name not in (sig, before):
             shutil.rmtree(os.path.join(police.data_dir(), name), ignore_errors=True)
+    if not stored_only:
+        await _layers(sig)
+    return did
+
+
+async def _layers(sig: str) -> None:
+    """The map layers of this edition, once per process."""
+    if _state["layers"] == sig:
+        return
     from app.services.crime import police_layers
     await police_layers.ensure(sig)
-    return did
+    _state["layers"] = sig
 
 
 async def refresh_safely() -> None:
@@ -271,7 +296,18 @@ def _start() -> None:
     _state["task"] = asyncio.create_task(refresh_safely())
 
 
+async def boot_stored() -> None:
+    """The stored build, right when the app starts. Never raises: ``boot``
+    comes later and does whatever is missing."""
+    t0 = time.monotonic()
+    try:
+        did = await refresh(stored_only=True)
+        logger.info("crime police at start: %s in %.1fs", did, time.monotonic() - t0)
+    except Exception:  # noqa: BLE001
+        logger.warning("crime police: not loaded at start", exc_info=True)
+
+
 async def boot() -> None:
-    """The first load, awaited in the boot warm-ups (crime_index.warm)."""
+    """The full check, awaited in the boot warm-ups (crime_index.warm)."""
     _state["loop"] = asyncio.get_running_loop()
     await refresh_safely()
