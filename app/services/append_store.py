@@ -1459,6 +1459,27 @@ def closes_rows_setting(ds) -> bool | None:
     return None if value is None else value is not False
 
 
+# scraper_config key, set by an admin on one dataset and dropped by the push that
+# uses it: the next full pass may close however many rows it did not carry.
+#
+# For a table whose open rows are mostly left over from an earlier shape of the
+# source. The authorities table of a Power BI report was once read with its
+# localities: 2,432 rows of the old shape stayed open under every 254-row pass,
+# each refused by the minimum-pass guard, so the table never healed by itself.
+# ``allow_shrink`` with ``append_closes_rows`` would do it too, but they stay on
+# and take the push shrink guard down with them; this leaves that guard alone,
+# so a broken read is still refused before it can close anything.
+CLOSE_STALE_ONCE = "close_stale_once"
+
+
+def close_overrides(ds) -> dict:
+    """``{allow_shrink, declared}`` for close_missing, as they apply to ``ds``."""
+    cfg = getattr(ds, "scraper_config", None) or {}
+    once = cfg.get(CLOSE_STALE_ONCE) is True
+    return {"allow_shrink": once or bool(cfg.get("allow_shrink")),
+            "declared": once or closes_rows_setting(ds) is True}
+
+
 def close_guard(*, open_rows: int, closing: int, max_fraction: float,
                 allow_shrink: bool = False, min_pass_fraction: float | None = None,
                 declared: bool = False) -> str | None:

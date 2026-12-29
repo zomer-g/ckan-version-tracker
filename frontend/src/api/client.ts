@@ -406,6 +406,8 @@ export interface Version {
   odata_metadata_resource_id: string | null;
   change_summary: {
     type?: string;
+    // Per table: how many rows this version closed, or why it refused to.
+    closed?: Record<string, { rows_closed?: number; close_skipped?: string }>;
     resources_added?: string[];
     // Present in the version but carried from an earlier one rather than
     // uploaded again (the worker re-referenced them via csv_resource_ids).
