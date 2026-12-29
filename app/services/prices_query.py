@@ -110,20 +110,62 @@ def chain_name_of(ds) -> str:
     return title or (ds.scraper_config or {}).get("chain", "")
 
 
+_build_lock: tuple[object, asyncio.Lock] | None = None
+
+
+def _chains_lock() -> asyncio.Lock:
+    # One per event loop: a Lock binds to the loop it first waits on, and
+    # tests run many loops.
+    global _build_lock
+    loop = asyncio.get_running_loop()
+    if _build_lock is None or _build_lock[0] is not loop:
+        _build_lock = (loop, asyncio.Lock())
+    return _build_lock[1]
+
+
+def _fresh() -> list[dict] | None:
+    if _cache["chains"] is not None and time.monotonic() - _cache["at"] < _CACHE_TTL:
+        return _cache["chains"]
+    return None
+
+
 async def chains(db: AsyncSession, *, refresh: bool = False) -> list[dict]:
     """Every chain dataset with at least a prices table, and its physical tables.
 
     ``[{chain, name, dataset_id, source_url, tables: {role: table}}]``. Tables
     are named deterministically from the resource name
     (``append_store.table_name_for_scraper_resource``) and kept only if they
-    exist, so a chain that has not published yet is simply absent."""
+    exist, so a chain that has not published yet is simply absent.
+
+    A cold cache is rebuilt by ONE caller at a time; the others wait for it and
+    read its result. 2026-12-19: after each boot, and every five minutes after
+    that, every concurrent prices request rebuilt it, each with an APP-pool
+    connection held (see _build_chains), and the pool ran out."""
+    if not refresh and (hit := _fresh()) is not None:
+        return hit
+    async with _chains_lock():
+        if not refresh and (hit := _fresh()) is not None:
+            return hit
+        return await _build_chains(db)
+
+
+async def _build_chains(db: AsyncSession) -> list[dict]:
     now = time.monotonic()
-    if not refresh and _cache["chains"] is not None and now - _cache["at"] < _CACHE_TTL:
-        return _cache["chains"]
     rows = (await db.execute(
         select(TrackedDataset).where(
             json_text(TrackedDataset.scraper_config, "kind") == SCRAPER_KIND)
     )).scalars().all()
+    # Give the APP connection back now. Everything after this reads the
+    # archive (read-only pool, which can make us wait), and the caller then
+    # runs its own archive query, up to 30 s for price history, without
+    # touching the session again. Without this the session sat idle in
+    # transaction, holding one of the ten APP connections, through all of it
+    # (2026-12-19: 157 "app DB pool exhausted" and 437 503s in one hour, in
+    # bursts that followed 30 s price-history timeouts). A caller with
+    # pending writes keeps its transaction; nothing here commits them.
+    if not (db.new or db.dirty or db.deleted):
+        from app.database import release_connection
+        await release_connection(db)
     candidates: list[tuple] = []
     for ds in rows:
         key = str((ds.scraper_config or {}).get("chain") or "")
