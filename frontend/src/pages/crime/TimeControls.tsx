@@ -5,7 +5,7 @@ import { Ltr } from "./police";
 
 const BUTTON: React.CSSProperties = { minWidth: 40, paddingInline: "0.6rem", direction: "ltr" };
 
-export function TimeSlider({ periods, at, onAt }: { periods: Period[]; at: number; onAt: (i: number) => void }) {
+export function TimeSlider({ periods, at, onAt, note }: { periods: Period[]; at: number; onAt: (i: number) => void; note?: string }) {
   const [playing, setPlaying] = useState(false);
   const last = periods.length - 1;
   useEffect(() => {
@@ -43,13 +43,18 @@ export function TimeSlider({ periods, at, onAt }: { periods: Period[]; at: numbe
               style={{ position: "absolute", left: `${pos(change - 0.5)}%`, top: -28, height: 28, borderLeft: "2px dashed var(--text-muted)" }} />
           )}
         </div>
+        <div style={{ direction: "rtl", fontSize: "0.8rem" }}>
+          {change > 0 ? <>הקו המקווקו: עד <Ltr>{periods[change - 1].year}</Ltr> תשובות חופש מידע, מ-<Ltr>{periods[change].year}</Ltr> קובצי המשטרה.</> : note}
+        </div>
       </div>
       <style>{"@media (max-width: 640px) { .crime-tick-minor { display: none } }"}</style>
     </div>
   );
 }
 
-export function TwoPeriods({ periods, a, b, onPick }: {
+export function TwoPeriods({ periods, a, b, sides, onPick }: {
+  /** The two are drawn on two sides of a divider. */
+  sides: boolean;
   periods: Period[]; a: number; b: number; onPick: (a: number, b: number) => void;
 }) {
   const field = (label: string, value: number, set: (i: number) => void) => (
@@ -63,8 +68,8 @@ export function TwoPeriods({ periods, a, b, onPick }: {
   const crossed = periods[a].source !== periods[b].source;
   return (
     <div role="group" aria-label="לפני ואחרי" style={{ display: "flex", gap: "0.4rem 1rem", flexWrap: "wrap", alignItems: "center" }}>
-      {field("לפני (צד שמאל)", a, (i) => onPick(i, b))}
-      {field("אחרי (צד ימין)", b, (i) => onPick(a, i))}
+      {field(sides ? "לפני (צד שמאל)" : "מתקופה", a, (i) => onPick(i, b))}
+      {field(sides ? "אחרי (צד ימין)" : "לתקופה", b, (i) => onPick(a, i))}
       <button type="button" className="btn-secondary" onClick={() => onPick(b, a)}>החלפה ביניהם</button>
       {crossed && <span style={{ fontSize: "0.82rem", flexBasis: "100%" }}>שתי התקופות ממקורות שונים: תשובות חופש מידע עד 2020 וקובצי המשטרה מ-2021. חלק מההבדל יכול לנבוע מכך.</span>}
     </div>

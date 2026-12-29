@@ -56,12 +56,23 @@ export function allValues(t: Timeline, metric: "count" | "rate"): number[] {
   return t.items.filter((i) => !i.inside).flatMap((i) => (metric === "rate" ? i.rates ?? [] : i.counts)).filter((v): v is number => v != null && v > 0);
 }
 
+/** Fewer cases than this on either side, and a change in per cent says little. */
+export const MIN_CHANGE = 50;
+
+/** The change in per cent, or why there is none: "few" cases, or no figure on one side. */
+export function percent(a: MapItem | undefined, b: MapItem | undefined, metric: "count" | "rate"): number | "few" | null {
+  if (!a || !b) return null;
+  if (Math.min(a.count ?? 0, b.count ?? 0) < MIN_CHANGE) return "few";
+  const [x, y] = metric === "rate" ? [a.rate, b.rate] : [a.count, b.count];
+  return x == null || y == null ? null : (100 * (y - x)) / x;
+}
+
 /** "+12 (+8%)"; null when one side is missing or is hidden as a small number. */
 export function change(a: MapItem | undefined, b: MapItem | undefined, metric: "count" | "rate"): string | null {
   const x = metric === "rate" ? a?.rate : a?.count;
   const y = metric === "rate" ? b?.rate : b?.count;
   if (x == null || y == null) return null;
-  const d = Math.round((y - x) * 10) / 10;
+  const d = Math.round((y - x) * 100) / 100;
   const sign = d > 0 ? "+" : "";
   return `${sign}${d.toLocaleString("he-IL")}${x > 0 ? ` (${sign}${Math.round((100 * (y - x)) / x)}%)` : ""}`;
 }

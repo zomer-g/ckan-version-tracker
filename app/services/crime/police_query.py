@@ -174,7 +174,20 @@ def _places(level: str, _build: str) -> dict[str, dict]:
     if not os.path.exists(path):
         return {}
     with open(path, encoding="utf-8") as fh:
-        return {f["properties"]["code"]: f["properties"] for f in json.load(fh)["features"]}
+        found = {f["properties"]["code"]: f["properties"] for f in json.load(fh)["features"]}
+    if level == "stat_area":
+        for code, name in _area_names(_build).items():
+            if p := found.get(str(code)):
+                p["name"] = f"{p['name'].rsplit(', ', 1)[0]}, {name} (אזור {code % 10000})"
+    return found
+
+
+@lru_cache(maxsize=2)
+def _area_names(_build: str) -> dict[int, str]:
+    """What the police call each statistical area, from the newest rows that name it."""
+    rows = police.fetch("SELECT area_kod AS code, arg_max(area_name, year * 10 + quarter) AS name FROM rows "
+                        "WHERE area_kod IS NOT NULL AND regexp_matches(area_name, '[א-ת]{2}') GROUP BY 1")
+    return {r["code"]: " ".join(r["name"].split()) for r in rows if r["name"].strip() != "אזור"}
 
 
 def places(level: str) -> dict[str, dict]:
@@ -232,7 +245,7 @@ def map_view(level: str, f: Filter) -> dict:
         rate = model.rate_per_1000(n, pop) if whole and level != "station" else None
         items.append({"code": code, "name": _place_name(level, code, p), "kind": "place",
                       **model.shown_count(n), "population": pop,
-                      "rate": round(rate / len(span), 1) if rate is not None else None})
+                      "rate": model.round_rate(rate / len(span)) if rate is not None else None})
     has_place = f"{col} IS NOT NULL"
     if level == "settlement" and f.settlement is None and f.area is None:
         has_place = f"({has_place} OR council IS NOT NULL)"
@@ -261,7 +274,7 @@ def _council_items(where: str, params: list, span: list[int], whole: bool, every
         rate = model.rate_per_1000(n, pop) if whole else None
         out.append({"code": str(code), "name": councils.names()[code], "kind": "council",
                     **model.shown_count(n), "population": pop,
-                    "rate": round(rate / len(span), 1) if rate is not None else None})
+                    "rate": model.round_rate(rate / len(span)) if rate is not None else None})
     return out
 
 
@@ -296,6 +309,7 @@ def trend_view(f: Filter, grain: str = "quarter") -> dict:
                          "quarters": v["quarters"] if grain == "year" else None,
                          **model.shown_count(got.get((y, quarter), 0))})
     return {"unit": "case", "grain": grain, "yearly_only": forced, "total": model.shown_count(_count(f)),
+            "area_name": _place_name("stat_area", str(f.area), places("stat_area").get(str(f.area))) if f.area else None,
             "data": data, "source": police.SOURCE}
 
 

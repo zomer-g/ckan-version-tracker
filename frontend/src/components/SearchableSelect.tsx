@@ -6,13 +6,15 @@
  * Matching ignores the difference between ״/" and ׳/', and between a hyphen
  * and a space, so typing "תל אביב יפו" still finds "תל אביב-יפו".
  */
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 export interface SearchableOption {
   value: string;
   label: string;
   /** Shown beside the label, muted — e.g. the row count. */
   hint?: string;
+  /** Other words that should find this option. */
+  search?: string;
 }
 
 function norm(s: string): string {
@@ -56,8 +58,8 @@ export default function SearchableSelect({
     const contains: SearchableOption[] = [];
     for (const o of options) {
       const n = norm(o.label);
-      if (n.startsWith(q)) starts.push(o);
-      else if (n.includes(q)) contains.push(o);
+      if (n.startsWith(q) || (o.search && norm(o.search).startsWith(q))) starts.push(o);
+      else if (n.includes(q) || (o.search && norm(o.search).includes(q))) contains.push(o);
     }
     // Names that start with what was typed come first, then the rest that
     // contain it — each group keeps the server's order (most deals first).
@@ -82,6 +84,17 @@ export default function SearchableSelect({
     const el = listRef.current?.children[active] as HTMLElement | undefined;
     el?.scrollIntoView({ block: "nearest" });
   }, [active, open]);
+
+  // A list wider than its field is moved back inside the window.
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!open || !el) return;
+    el.style.transform = "";
+    const r = el.getBoundingClientRect();
+    const wide = document.documentElement.clientWidth;
+    const dx = r.left < 8 ? 8 - r.left : r.right > wide - 8 ? wide - 8 - r.right : 0;
+    if (dx) el.style.transform = `translateX(${dx}px)`;
+  }, [open, shown.length, query]);
 
   function close() {
     setOpen(false);
@@ -153,9 +166,10 @@ export default function SearchableSelect({
           id={listId}
           ref={listRef}
           role="listbox"
+          aria-label={ariaLabel}
           style={{
             position: "absolute", zIndex: 50, insetInlineStart: 0, top: "100%", marginTop: 2,
-            minWidth: "100%", maxHeight: 320, overflowY: "auto", listStyle: "none",
+            minWidth: "100%", width: "max-content", maxWidth: "min(26rem, calc(100vw - 16px))", maxHeight: 320, overflowY: "auto", listStyle: "none",
             padding: "0.2rem 0", margin: 0, background: "var(--surface)",
             border: "1px solid var(--border)", borderRadius: 6,
             boxShadow: "0 6px 18px rgba(0,0,0,0.15)",
@@ -176,15 +190,15 @@ export default function SearchableSelect({
               onMouseEnter={() => setActive(i)}
               style={{
                 padding: "0.3rem 0.6rem", fontSize: "0.86rem", cursor: "pointer",
-                whiteSpace: "nowrap", display: "flex", justifyContent: "space-between", gap: "0.8rem",
-                background: i === active ? "var(--primary)" : undefined,
-                color: i === active ? "#fff" : undefined,
+                display: "flex", justifyContent: "space-between", gap: "0.8rem",
+                background: i === active ? "var(--btn-primary-bg)" : undefined,
+                color: i === active ? "var(--btn-primary-fg)" : undefined,
                 fontWeight: o.value === value ? 700 : undefined,
               }}
             >
               <span>{o.label}</span>
               {o.hint && (
-                <span style={{ opacity: 0.7, unicodeBidi: "isolate", direction: "ltr" }}>{o.hint}</span>
+                <span style={{ whiteSpace: "nowrap", color: i === active ? undefined : "var(--text-muted)", unicodeBidi: "isolate", direction: "ltr" }}>{o.hint}</span>
               )}
             </li>
           ))}

@@ -27,7 +27,7 @@ import threading
 import time
 
 from app.services import settlement_index as si
-from app.services.crime.model import MIN_POPULATION, SMALL_COUNT, allowed, rate_per_1000, shown_count
+from app.services.crime.model import MIN_POPULATION, SMALL_COUNT, allowed, rate_per_1000, round_rate, shown_count
 from app.services.crime.residents import population
 
 logger = logging.getLogger(__name__)
@@ -89,6 +89,10 @@ def _published() -> dict:
                 "councils": {str(a["code"]): a["name"] for a in _json(si.AUTH_SEED_PATH)
                              if "אזורית" in (a.get("municipal_status") or "")}}
     return _old
+
+
+def source_files() -> list[dict]:
+    return _published()["report"]["files"]
 
 
 def police_rows() -> list[dict] | None:
@@ -255,7 +259,7 @@ def peer_series(d: dict, codes: list[str], group: str) -> list[dict]:
                 row.update(count=round(q[1]), count_band=[round(q[0]), round(q[2])])
                 if len(rates) >= MIN_PEERS and not row["partial"]:
                     r = statistics.quantiles(rates, n=4, method="inclusive")
-                    row.update(rate=round(r[1], 1), rate_band=[round(r[0], 1), round(r[2], 1)])
+                    row.update(rate=round_rate(r[1]), rate_band=[round_rate(r[0]), round_rate(r[2])])
         out.append(row)
     return out
 
@@ -299,7 +303,7 @@ def known_group(d: dict, group: str) -> bool:
 def catalogue(d: dict) -> dict:
     """What can be asked for, by name."""
     rows = sorted((_public(i) for i in d["info"].values()), key=lambda p: p["name"])
-    files = [{"title": f["title"], "url": f["url"]} for f in _published()["report"]["files"]]
+    files = [{"title": f["title"], "url": f["url"]} for f in source_files()]
     return {**meta(d), "places": rows, "groups": d["groups"], "files": files,
             "types": offence_types(), "max_places": MAX_PLACES}
 

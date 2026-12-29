@@ -1,8 +1,9 @@
 /** The published rows, one per offence, under the same filter. */
 import {
-  apiQuery, Failed, FilterBar, Ltr, num, PoliceNotes, TABLE_CSS, useCrime, useFilter, WithOptions,
+  apiQuery, Failed, FilterBar, Ltr, num, PoliceNotes, tidy, useCrime, useFilter, WithOptions,
   type PoliceOptions, type Shown,
 } from "./police";
+import Answer from "./Answer";
 
 export const ready = true;
 
@@ -22,13 +23,14 @@ export default function TableTab() {
 function View({ options }: { options: PoliceOptions }) {
   const { filter, params, patch } = useFilter();
   const offset = Math.max(0, Number(params.get("offset")) || 0);
-  const { data, error, loading } = useCrime<SearchAnswer>(`search?${apiQuery(filter, { limit: PAGE, offset })}`);
+  const { data, error, loading, retry } = useCrime<SearchAnswer>(`search?${apiQuery(filter, { limit: PAGE, offset })}`);
   const go = (o: number) => patch({ offset: o > 0 ? String(o) : null });
 
   return (
     <section aria-label="שורות המקור">
       <FilterBar options={options} />
-      {error && <Failed text={error} />}
+      <Answer options={options} filter={filter} />
+      {error && <Failed text={error} retry={retry} />}
       {data && (
         <>
           <p style={{ margin: "0 0 0.6rem" }}>
@@ -44,7 +46,6 @@ function View({ options }: { options: PoliceOptions }) {
             )}
           </p>
           <div className="scroll-region" tabIndex={0} role="region" aria-label="שורות העבירות" style={{ overflowX: "auto", opacity: loading ? 0.6 : 1 }}>
-            <style>{TABLE_CSS}</style>
             <table className="crime-table" style={{ minWidth: 860, width: "100%", fontSize: "0.88rem" }}>
               <thead><tr>
                 {["תקופה", "יישוב או רשות", "תחנה", "אזור סטטיסטי", "קבוצת עבירות", "סוג עבירה", "תיק"].map((h) => <th key={h} scope="col">{h}</th>)}
@@ -57,7 +58,7 @@ function View({ options }: { options: PoliceOptions }) {
                     <td>{r.station ?? "לא צוין"}</td>
                     <td>{r.withheld.includes("area") ? <Withheld /> : r.area_kod ? <Ltr>{r.area_kod}</Ltr> : "לא צוין"}</td>
                     <td>{r.grp}</td>
-                    <td>{r.withheld.includes("type") ? <Withheld /> : r.typ}</td>
+                    <td>{r.withheld.includes("type") ? <Withheld /> : r.typ && tidy(r.typ)}</td>
                     <td title={r.id}><Ltr><code>{r.id.slice(0, 8)}</code></Ltr></td>
                   </tr>
                 ))}

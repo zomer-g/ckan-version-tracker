@@ -45,11 +45,16 @@ def shown_count(n: int | None) -> dict:
     return {"count": n, "label": f"{n:,}", "small": False}
 
 
+def round_rate(rate: float) -> float:
+    """Two decimals under 10: rare offences would all fall on the same steps with one."""
+    return round(rate, 2 if rate < 10 else 1)
+
+
 def rate_per_1000(n: int | None, population: float | None) -> float | None:
     """None for small counts and for places under MIN_POPULATION residents."""
     if n is None or 0 < n < SMALL_COUNT or not population or population < MIN_POPULATION:
         return None
-    return round(1000 * n / population, 1)
+    return round_rate(1000 * n / population)
 
 
 def allowed(group: str, area_level: str) -> bool:

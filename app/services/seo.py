@@ -281,6 +281,7 @@ _SPA_ROUTES = tuple(re.compile(p) for p in (
     r"^/projects/(questions|odata|ocal|ocoi|nadlan|deals|prices|abroad|engagements|models|crime|aviation|1933)$",
     r"^/projects/models/[^/]+$",
     r"^/projects/crime/(guide|enforcement)$",
+    r"^/projects/crime/place/\d{1,8}$",
     r"^/projects/1933/(decision|request)$",
     r"^/rationale/[^/]+$",
     r"^/admin(/.*)?$",
@@ -402,6 +403,30 @@ def _date(d) -> str:
     return d.date().isoformat() if d else ""
 
 
+def _crime_place(code: int):
+    """/projects/crime/place/<code>: one settlement or council, year by year.
+
+    None while the police files are not in memory: the generic head, and not a 404.
+    """
+    from app.services.crime import police, police_query as pq
+    if not police.is_ready():
+        return None
+    name = next((s["name"] for s in pq.options()["settlements"] if s["code"] == code), None)
+    if name is None:
+        return _NOT_FOUND
+    path = f"/projects/crime/place/{code}"
+    trend = pq.trend_view(pq.Filter(settlement=code), "year")["data"]
+    years = "".join(f"<li>{d['year']}{' (חלקית)' if d['partial'] else ''}: {_e(d['label'])} תיקים</li>" for d in trend)
+    text = (f"תיקי חקירה של משטרת ישראל ב{name}, לפי שנה וסוג עבירה, מול יישובים דומים. "
+            "נתוני אכיפה, לא מדד לפשיעה.")
+    return PageMeta(
+        title=f"{name}: נתוני פשיעה", description=_clean(text), canonical_path=path,
+        body_html=_wrap(f"<h1>{_e(name)}: נתוני פשיעה</h1><p>{_e(text)}</p><ul>{years}</ul>"
+                        + _link_list([(f"/projects/crime?settlement={code}", "במפה"),
+                                      ("/projects/crime/enforcement", "פשיעה או אכיפה: מה הנתונים מודדים"),
+                                      ("/projects/crime", "פשיעה לעם")])))
+
+
 async def _lookup_dynamic(path: str):
     """Resolve a detail route (or a hub page) against the database.
 
@@ -417,6 +442,8 @@ async def _lookup_dynamic(path: str):
     from app.models.version_index import VersionIndex
 
     parts = [p for p in path.split("/") if p]
+    if parts[:3] == ["projects", "crime", "place"]:
+        return await asyncio.to_thread(_crime_place, int(parts[3]))
     public = (
         TrackedDataset.status.in_(("active", "pending")),
         TrackedDataset.ckan_name.notlike("knesset-committee-single-%"),
