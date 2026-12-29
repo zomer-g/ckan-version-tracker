@@ -4,8 +4,11 @@ export interface StyleLike { layers: { id: string; layout?: Record<string, unkno
 // The first of these that is not written in Arabic letters, which sort from
 // U+0600, after Hebrew and Latin. Every field is checked: in the source some
 // "Latin" names are Arabic too. With none left, the place has no label.
+// The region caption of the Palestinian territories (iso_a2 PS, carried by that
+// one label) is hidden by the site owner's choice; its towns keep their names.
 export const HEBREW_NAME = [
   "case",
+  ["==", ["get", "iso_a2"], "PS"], "",
   ...["name:he", "name", "name:en", "name:latin"].flatMap((field) => [
     ["all", ["has", field], ["<", ["to-string", ["get", field]], "\u0600"]], ["get", field],
   ]),

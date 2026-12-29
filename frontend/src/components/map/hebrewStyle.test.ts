@@ -20,6 +20,11 @@ describe("the Hebrew base map", () => {
     expect(label({ name: "جرجا" })).toBe("");
     expect(label({ name: "صلخد", "name:latin": "صلخد" })).toBe("");
   });
+  it("hides the caption of the territories and keeps the others", () => {
+    expect(label({ class: "country", iso_a2: "PS", "name:he": "השטחים הפלסטיניים" })).toBe("");
+    expect(label({ class: "country", iso_a2: "JO", "name:he": "ירדן" })).toBe("ירדן");
+    expect(label({ class: "city", "name:he": "רמאללה" })).toBe("רמאללה");
+  });
   it("changes name labels only", () => {
     const style = { layers: [{ id: "bg" }, { id: "ref", layout: { "text-field": ["get", "ref"] } },
       { id: "city", layout: { "text-field": ["get", "name"], "text-size": 12 } }] };
