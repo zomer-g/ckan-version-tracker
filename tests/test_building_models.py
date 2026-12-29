@@ -507,6 +507,7 @@ def test_kfar_aza_and_zikim_are_taken_in(client, store):
                                      ("hof-ashkelon", "hof-zikim-1", "zikim", "זיקים", [34.522, 31.609]),
                                      ("negev", "il-kerem-shalom-1", "kerem-shalom", "כרם שלום", [34.283, 31.2277]),
                                      ("golan", "il-alonei-habashan-1", "alonei-habashan", "אלוני הבשן", [35.8413, 33.0393]),
+                                     ("etzba-hagalil", "il-metula-1", "metula", "מטולה", [35.5754, 33.2853]),
                                      ("golan", "il-hermon-1", "hermon", "אתר החרמון", [35.7844, 33.3059])):
         url = "https://ngm.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1"
         pid = add_plan(client, store, city=city, tik="1")

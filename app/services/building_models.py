@@ -75,6 +75,9 @@ CITIES["merav"] = City("מירב", ("il-merav-",), (35.39, 32.43, 35.45, 32.48),
 CITIES["golan"] = City("הגולן", ("il-alonei-habashan-", "il-hermon-"), (35.60, 32.68, 35.93, 33.36),
                        "ארכיון הוועדה לתכנון ובנייה גולן",
                        "גולן", "bartech")
+CITIES["etzba-hagalil"] = City("אצבע הגליל", ("il-metula-",), (35.49, 32.93, 35.66, 33.30),
+                               "ארכיון הוועדה המקומית לתכנון ובנייה אצבע הגליל",
+                               "אצבע הגליל", "bartech")
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,7 @@ PLACES: dict[str, Place] = {
     "kerem-shalom": Place("כרם שלום", "negev", "il-kerem-shalom-"),
     "alonei-habashan": Place("אלוני הבשן", "golan", "il-alonei-habashan-"),
     "hermon": Place("אתר החרמון", "golan", "il-hermon-"),
+    "metula": Place("מטולה", "etzba-hagalil", "il-metula-"),
 }
 
 
