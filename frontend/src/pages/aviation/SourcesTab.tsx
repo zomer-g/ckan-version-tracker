@@ -42,6 +42,10 @@ export default function SourcesTab() {
               </tbody>
             </table>
           </div>
+          <p>
+            בקובצי ה-GeoJSON הגבולות מופיעים גם במטרים, בשדות <code dir="ltr">lower_m</code> ו-<code dir="ltr">upper_m</code>,
+            והשדות <code dir="ltr">lower_ref</code> ו-<code dir="ltr">upper_ref</code> אומרים ממה הגובה נמדד: מהים או מהקרקע.
+          </p>
           <p>לא חולצו: 99 מפות ותרשימים ו-3 טבלאות שמופיעות במקור כתמונה. ב-12 מסמכים נוספים נשארו קואורדינטות שלא חולצו.</p>
         </>
       )}

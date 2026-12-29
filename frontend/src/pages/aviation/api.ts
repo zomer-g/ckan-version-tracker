@@ -7,8 +7,10 @@ export interface Layer {
   matched: number; review: number; unchecked: number;
 }
 export interface LayerIndex { edition: string; effective_from: string; extracted: string; layers: Layer[] }
+export type HeightRef = "amsl" | "ground" | "surface" | "pressure" | "unlimited";
 export interface AreaProps {
   designator?: string; name?: string; kind?: string; lower?: string; upper?: string;
+  lower_m?: number; upper_m?: number; lower_ref?: HeightRef; upper_ref?: HeightRef;
   elevation?: string; altitude?: string; limits_note?: string; activity_hours?: string; season?: string; applies_to?: string;
   exceptions?: string; coordination?: string; effective_from?: string; amendment?: string;
   source_title?: string; source_page?: number; source_url?: string;

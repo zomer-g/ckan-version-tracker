@@ -41,6 +41,23 @@ def limit(value, unit, ref) -> str:
     return f"{int(float(value)):,} רגל {where}".strip()
 
 
+def metres(value, unit, ref) -> tuple[float | None, str]:
+    """The same limit for a map to draw: a number, and what it is measured from.
+
+    ``ground``: above the terrain under it. ``surface``: the ground or the sea.
+    ``pressure``: a flight level turned to metres of pressure altitude, which is
+    not a fixed height. ``unlimited``: no number, a map picks its own ceiling.
+    """
+    if ref == "UNL":
+        return None, "unlimited"
+    if unit == "FL":
+        return round(value * 100 * 0.3048, 1), "pressure"
+    if unit != "ft":
+        raise ValueError(f"unknown unit {unit!r}")
+    return round(value * 0.3048, 1), {"AMSL": "amsl", "AGL": "ground", "GND": "ground",
+                                      "GND/MSL": "surface"}[ref]
+
+
 def thin(ring, tol):
     """Douglas-Peucker on a closed ring; a ring that would collapse is kept."""
     k = 111320 * math.cos(math.radians(ring[0][1]))
@@ -89,11 +106,16 @@ def build(src: Path) -> list[dict]:
                 q["status"] = "review"
                 q["review_reasons"] = "; ".join(x for x in (q.get("review_reasons"), CROSSED_NOTE) if x)
             for side in ("lower", "upper"):
-                text = limit(*(p[f"{side}_{x}"] for x in ("value", "unit", "ref")))
+                raw = [p[f"{side}_{x}"] for x in ("value", "unit", "ref")]
+                text = limit(*raw)
                 if text:
                     q[side] = text
+                    number, q[f"{side}_ref"] = metres(*raw)
+                    if number is not None:
+                        q[f"{side}_m"] = number
             if name in SINGLE and "lower" in q and "upper" not in q:
                 q[SINGLE[name]] = q.pop("lower")
+                del q["lower_m"], q["lower_ref"]
                 q.pop("limits_note", None)  # the same height, as the page's text had it
             count[q["status"]] += 1
             rows.append({"type": "Feature", "id": p["id"], "properties": q, "geometry": g and {
