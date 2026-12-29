@@ -179,7 +179,7 @@ def test_the_planning_limits_say_where_they_are_from():
 
 def test_ben_gurion_heights_are_the_plans_own():
     """TAMA 2/4, chapter D and annex C."""
-    feats = {f["id"][len("natbag_height-"):]: f for f in json.loads(
+    feats = {f["id"][len("2-4-"):]: f for f in json.loads(
         aviation.layer_path("natbag_height").read_text(encoding="utf-8"))["features"]}
     p = {k: f["properties"] for k, f in feats.items()}
     assert {k: tuple(p[f"{k}-{s}"][m] for s, m in (("a", "base_m"), ("b", "base_m"), ("b", "edge_m"), ("c", "edge_m")))
