@@ -4,6 +4,8 @@ Two live tables, the NOTAMs and the AIP documents, each the rows of one tracked
 dataset as they stand now, and the airspace layers of data/aviation, which
 scripts/aviation_layers.py builds from the AIP. The layers were extracted by a
 program and no record was approved by a person; every one says how it was checked.
+The planning limits around airfields (plans.json) are layers of the same form,
+each from one tracked dataset, which its ``dataset_id`` names.
 """
 import json
 import math
@@ -35,7 +37,9 @@ _cache: dict[str, tuple[float, list[dict]]] = {}
 
 @lru_cache(1)
 def layer_index() -> dict:
-    return json.loads((LAYERS / "index.json").read_text(encoding="utf-8"))
+    index, plans = (json.loads((LAYERS / f).read_text(encoding="utf-8"))
+                    for f in ("index.json", "plans.json"))
+    return {**index, "layers": index["layers"] + plans["layers"]}
 
 
 def layer_path(key: str) -> Path | None:

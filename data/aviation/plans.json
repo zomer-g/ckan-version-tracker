@@ -1,0 +1,52 @@
+{
+ "layers": [
+  {
+   "key": "herzliya_height",
+   "title": "הרצליה: מישורי הגבלת גובה לבנייה",
+   "records": 7,
+   "shapes": 7,
+   "matched": 0,
+   "review": 5,
+   "unchecked": 2,
+   "plan": "תמ\"א 15/ב",
+   "source": "מינהל התכנון",
+   "dataset_id": "eafb7690-8432-481c-a2b4-772848d9afb4"
+  },
+  {
+   "key": "herzliya_noise",
+   "title": "הרצליה: אזורי מגבלות רעש (מר\"מ)",
+   "records": 4,
+   "shapes": 4,
+   "matched": 0,
+   "review": 0,
+   "unchecked": 4,
+   "plan": "תמ\"א 15/ב",
+   "source": "מינהל התכנון",
+   "dataset_id": "d6cc6ea7-c549-43ef-8863-69cbe30af66d"
+  },
+  {
+   "key": "natbag_limits",
+   "title": "נתב\"ג: קווי מגבלת גובה וציפורים",
+   "records": 2,
+   "shapes": 2,
+   "matched": 0,
+   "review": 2,
+   "unchecked": 0,
+   "plan": "תמ\"מ 3/21",
+   "source": "מינהל התכנון",
+   "dataset_id": "24c1f61a-8f80-4005-9e0e-422f461dfe15"
+  },
+  {
+   "key": "natbag_noise",
+   "title": "נתב\"ג: קווי מגבלות רעש",
+   "records": 4,
+   "shapes": 4,
+   "matched": 4,
+   "review": 0,
+   "unchecked": 0,
+   "plan": "תמ\"מ 3/21",
+   "source": "מינהל התכנון",
+   "dataset_id": "a808c1ac-5fd0-4276-a3b5-e9d7e6e84edd"
+  }
+ ]
+}

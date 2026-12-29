@@ -5,6 +5,8 @@ export type Check = "matched" | "review" | "unchecked";
 export interface Layer {
   key: string; title: string; records: number; shapes: number;
   matched: number; review: number; unchecked: number;
+  /** Only on the planning limits, which come from a tracked dataset and not from the AIP. */
+  dataset_id?: string; plan?: string; source?: string;
 }
 export interface LayerIndex { edition: string; effective_from: string; extracted: string; layers: Layer[] }
 export type HeightRef = "amsl" | "ground" | "surface" | "pressure" | "unlimited";
@@ -14,6 +16,8 @@ export interface AreaProps {
   elevation?: string; altitude?: string; limits_note?: string; activity_hours?: string; season?: string; applies_to?: string;
   exceptions?: string; coordination?: string; effective_from?: string; amendment?: string;
   source_title?: string; source_page?: number; source_url?: string;
+  build_height?: string; base_m?: number; edge_m?: number; noise?: string; noise_from?: number;
+  rule?: string; clause?: string; geometry_source?: string; warning?: string;
   review_reasons?: string; status: Check;
 }
 export type Area = Feature<Geometry | null, AreaProps>;
