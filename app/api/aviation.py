@@ -54,6 +54,9 @@ def layer(request: Request, key: str):
     (``lower_ref``, ``upper_ref``): ``amsl``, ``ground``, ``surface`` (ground or
     sea), ``pressure`` (a flight level, so not a fixed height) or ``unlimited``
     (no number). A record whose source gave no limit has no such fields.
+
+    The planning layers (those with a ``dataset_id`` in the list) have ``base_m``
+    and ``edge_m`` instead: the height of a sloping surface at its two ends.
     """
     path = aviation.layer_path(key)
     if path is None:

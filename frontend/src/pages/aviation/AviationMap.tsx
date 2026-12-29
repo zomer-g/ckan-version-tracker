@@ -32,9 +32,12 @@ function popup(title: string, facts: [string, string | undefined][], link?: [str
 function areaPopup(p: AreaProps): HTMLElement {
   const title = [p.designator, p.name].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ");
   return popup(title || p.kind || "", [
-    ["", p.kind], ["גובה", heights(p)], ["גובה השדה", p.elevation], ["גובה בנתיב", p.altitude], ["הערה", p.limits_note], ["שעות", p.activity_hours],
+    ["", p.kind], ["גובה", heights(p)], ["גובה השדה", p.elevation], ["גובה בנתיב", p.altitude],
+    ["גובה מרבי לבנייה", p.build_height], ["רעש", p.noise], ["ההגבלה", p.rule], ["סעיף", p.clause],
+    ["הערה", p.limits_note], ["שעות", p.activity_hours],
     ["עונה", p.season], ["חל על", p.applies_to], ["חריגים", p.exceptions], ["תיאום", p.coordination],
     ["בדיקה", CHECK[p.status]], ["מה לבדוק", p.review_reasons],
+    ["מקור הקו", p.geometry_source], ["", p.warning],
   ], p.source_url ? [`${p.source_title ?? "המסמך"}${p.source_page ? `, עמוד ${p.source_page}` : ""}`, p.source_url] : undefined);
 }
 

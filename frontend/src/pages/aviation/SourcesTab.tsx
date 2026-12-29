@@ -1,4 +1,4 @@
-import { n, useGet, type LayerIndex } from "./api";
+import { n, useGet, type Layer, type LayerIndex } from "./api";
 
 const RELATED: [string, string, string][] = [
   ["73b2e5e2-4823-45a7-a878-30a52c11438d", "הודעות NOTAM", "רשות שדות התעופה, אתר Aeroinfo"],
@@ -8,9 +8,15 @@ const RELATED: [string, string, string][] = [
   ["91b518f8-bf2c-4042-8fc3-092819c6213e", "חשיפה לרעש משדות תעופה", "GovMap"],
 ];
 
+function Download({ layer: l }: { layer: Layer }) {
+  return <a href={`/api/aviation/layers/${l.key}.geojson`} download={`aviation-${l.key}.geojson`}>GeoJSON<span className="sr-only">: {l.title}</span></a>;
+}
+
 export default function SourcesTab() {
   const { data, failed } = useGet<LayerIndex>("layers");
-  const sum = (k: "records" | "matched" | "review" | "unchecked") => (data?.layers ?? []).reduce((a, l) => a + l[k], 0);
+  const aip = (data?.layers ?? []).filter((l) => !l.dataset_id);
+  const plans = (data?.layers ?? []).filter((l) => l.dataset_id);
+  const sum = (k: "records" | "matched" | "review" | "unchecked") => aip.reduce((a, l) => a + l[k], 0);
   return (
     <>
       <h2>מאגרים</h2>
@@ -32,11 +38,11 @@ export default function SourcesTab() {
             <table cellPadding={6}>
               <thead><tr><th>שכבה</th><th>רשומות</th><th>תואמות</th><th>דורשות בדיקה</th><th>לא נבדקו</th><th>הורדה</th></tr></thead>
               <tbody>
-                {data.layers.map((l) => (
+                {aip.map((l) => (
                   <tr key={l.key}>
                     <th scope="row" style={{ textAlign: "start" }}>{l.title}</th>
                     <td>{n(l.records)}</td><td>{n(l.matched)}</td><td>{n(l.review)}</td><td>{n(l.unchecked)}</td>
-                    <td><a href={`/api/aviation/layers/${l.key}.geojson`} download={`aviation-${l.key}.geojson`}>GeoJSON<span className="sr-only">: {l.title}</span></a></td>
+                    <td><Download layer={l} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -46,6 +52,18 @@ export default function SourcesTab() {
             בקובצי ה-GeoJSON הגבולות מופיעים גם במטרים, בשדות <code dir="ltr">lower_m</code> ו-<code dir="ltr">upper_m</code>,
             והשדות <code dir="ltr">lower_ref</code> ו-<code dir="ltr">upper_ref</code> אומרים ממה הגובה נמדד: מהים או מהקרקע.
           </p>
+          <h2>מגבלות בנייה ורעש סביב שדות</h2>
+          <p>
+            השכבות האלה מגיעות מתכניות של מינהל התכנון, לא מהפמ"ת. הנוסח המחייב הוא התכנית עצמה.
+            בהרצליה הקווים הם ספרות שלנו מהתשריט, וייתכן שהתכנית כבר אינה בתוקף.
+            בנתב"ג אלה הקווים שפורסמו בשירות המפות של מינהל התכנון: קווי גבול ולא שטחים, בלי ערך של הגובה המותר.
+          </p>
+          <ul>
+            {plans.map((l) => (
+              <li key={l.key}><a href={`/versions/${l.dataset_id}`}>{l.title}</a> · {l.plan}, {l.source} · <Download layer={l} /></li>
+            ))}
+          </ul>
+          <h2>מה לא חולץ מהפמ"ת</h2>
           <p>לא חולצו: 99 מפות ותרשימים ו-3 טבלאות שמופיעות במקור כתמונה. ב-12 מסמכים נוספים נשארו קואורדינטות שלא חולצו.</p>
         </>
       )}

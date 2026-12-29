@@ -94,7 +94,7 @@ def test_the_geojson_has_only_what_is_in_force_and_drawable(client, monkeypatch)
 
 def test_the_layer_files_agree_with_the_index(client):
     index = client.get("/api/aviation/layers").json()
-    assert len(index["layers"]) == 19
+    assert len(index["layers"]) == 23
     for x in index["layers"]:
         r = client.get(f"/api/aviation/layers/{x['key']}.geojson")
         feats = json.loads(r.text)["features"]
@@ -159,7 +159,23 @@ def test_heights_for_drawing_agree_with_the_text():
     assert both == 800
 
 
-@pytest.mark.parametrize("key", ["index", "..%2F..%2Fcrime_outcomes", "nope"])
+def test_the_planning_limits_say_where_they_are_from():
+    plans = [x for x in aviation.layer_index()["layers"] if x.get("dataset_id")]
+    assert [(x["key"], x["records"]) for x in plans] == [
+        ("herzliya_height", 7), ("herzliya_noise", 4), ("natbag_limits", 2), ("natbag_noise", 4)]
+    tab = open(os.path.join(FRONT, "pages", "aviation", "MapTab.tsx"), encoding="utf-8").read()
+    for x in plans:
+        assert tab.count(x["key"]) == 2, x["key"]  # its colour and its group
+        feats = json.loads(aviation.layer_path(x["key"]).read_text(encoding="utf-8"))["features"]
+        for p in (f["properties"] for f in feats):
+            assert "התכנית עצמה" in p["warning"] and p["source_url"].startswith("https://")
+            assert p["geometry_source"] and "lower_m" not in p and "upper_m" not in p
+        kinds = {f["geometry"]["type"] for f in feats}
+        # The plan published lines for Ben Gurion, and they stay lines.
+        assert kinds == {"MultiLineString" if x["key"].startswith("natbag") else "MultiPolygon"}
+
+
+@pytest.mark.parametrize("key", ["plans", "index", "..%2F..%2Fcrime_outcomes", "nope"])
 def test_only_listed_layers_are_served(client, key):
     assert client.get(f"/api/aviation/layers/{key}.geojson").status_code == 404
 
