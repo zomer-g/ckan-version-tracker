@@ -448,6 +448,28 @@ export default function VersionsPage() {
     }
   }
 
+  // The latest pass left rows open that it did not carry, because closing so
+  // many at once is refused by default. Only an admin can say they are stale.
+  const staleRowsKept = Object.values(versionsList[0]?.change_summary?.closed ?? {})
+    .some((c) => /open rows/.test(c.close_skipped ?? ""));
+
+  async function handleCloseStaleRows() {
+    if (!dataset) return;
+    if (!window.confirm(
+      `לסגור את השורות הישנות של "${dataset.title}"?\n\n` +
+      "יופעל איסוף, וכל שורה שלא תופיע בו תסומן בטבלה כלא בתוקף. " +
+      "השורות לא נמחקות ונשארות בהיסטוריה. האישור חל על האיסוף המלא הבא בלבד.",
+    )) return;
+    try {
+      const { datasets } = await import("../api/client");
+      await datasets.update(dataset.id, { scraper_config_merge: { close_stale_once: true } });
+      await datasets.poll(dataset.id);
+      alert("האיסוף נשלח. השורות הישנות ייסגרו כשתיווצר הגרסה הבאה.");
+    } catch (e: any) {
+      alert(`שגיאה: ${e?.message || e}`);
+    }
+  }
+
   // For govmap datasets the worker uploads a GeoJSON resource and the
   // version index stores its odata id under resource_mappings._geojson
   // (a list — see app/api/worker.py push-version handler). Picking up
@@ -726,6 +748,17 @@ export default function VersionsPage() {
             );
           })()}
           {dataset && <CopyLookupLinkButton dataset={dataset} />}
+          {isAdmin && staleRowsKept && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleCloseStaleRows}
+              title="בטבלה נשארו בתוקף שורות שהמקור כבר לא מפרסם"
+              style={{ fontSize: "0.8rem", padding: "0.3rem 0.7rem" }}
+            >
+              סגירת שורות ישנות
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"

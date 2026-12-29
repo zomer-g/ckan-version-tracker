@@ -1054,3 +1054,57 @@ def test_migration_073_adds_kind():
     from app.models.history_part import HistoryPart
 
     assert "kind" in HistoryPart.__table__.columns
+
+
+# ── the admin's one-time permission (append_store.CLOSE_STALE_ONCE) ──────────
+
+def _close_once_push(monkeypatch, status=200, **extra):
+    from app.api import worker as worker_api
+    from app.config import settings as s
+    from tests.test_worker_task_reclaim import _client, _DB, _task
+
+    monkeypatch.setattr(s, "worker_api_key", "workerkey", raising=False)
+    monkeypatch.setattr(s, "append_close_rows_enabled", True)
+    monkeypatch.setattr(worker_api, "_use_r2", lambda ds: status == 200)
+    db = _DB(_task("running"))
+    db.ds.scraper_config = {"kind": "workagreements", "keep": 1, "storage_backend": "r2",
+                            append_store.CLOSE_STALE_ONCE: True}
+    r = _client(db).post(
+        "/api/worker/push-version",
+        headers={"x-worker-key": "workerkey", "Authorization": "Bearer workerkey"},
+        json={"tracked_dataset_id": str(db.ds.id), "metadata_modified": "new",
+              "resources": [], "zip_resource_ids": ["r2:x"], **extra})
+    assert r.status_code == status, r.text
+    return db.ds.scraper_config
+
+
+def test_the_permission_lifts_both_close_guards_and_only_when_true():
+    once = append_store.close_overrides(_ds({"close_stale_once": True}))
+    assert once == {"allow_shrink": True, "declared": True}
+    assert append_store.close_guard(open_rows=2691, closing=2432, max_fraction=0.5,
+                                    min_pass_fraction=0.2, **once) is None
+    plain = append_store.close_overrides(_ds({"close_stale_once": False}))
+    assert plain == {"allow_shrink": False, "declared": False}
+    assert append_store.close_guard(open_rows=2691, closing=2432, max_fraction=0.5,
+                                    min_pass_fraction=0.2, **plain)
+
+
+def test_the_standing_settings_still_apply():
+    got = append_store.close_overrides(_ds({"allow_shrink": True, "append_closes_rows": True}))
+    assert got == {"allow_shrink": True, "declared": True}
+
+
+def test_a_full_pass_spends_the_permission(monkeypatch):
+    cfg = _close_once_push(monkeypatch)
+    assert append_store.CLOSE_STALE_ONCE not in cfg and cfg["keep"] == 1
+
+
+def test_a_partial_pass_leaves_the_permission(monkeypatch):
+    assert _close_once_push(monkeypatch, partial_run=True)[append_store.CLOSE_STALE_ONCE] is True
+
+
+def test_a_push_that_stored_nothing_leaves_the_permission(monkeypatch):
+    cfg = _close_once_push(monkeypatch, 502, zip_resource_ids=[],
+                           resources=[{"name": "t", "records": [], "row_count": 5}],
+                           csv_resource_ids={"t": "r2:x"})
+    assert cfg[append_store.CLOSE_STALE_ONCE] is True

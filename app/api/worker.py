@@ -2039,6 +2039,10 @@ async def push_version(
     _run_ts = datetime.now(timezone.utc)
     _table_resources: dict[str, int] = {}
     _inline_passes: dict[str, Any] = {}
+    from app.services import append_store
+    # Read once, here: a one-time permission is dropped from the config below,
+    # before the background loads that also obey it have started.
+    _close_rules = append_store.close_overrides(ds)
     _inline_loaded: dict[str, int] = {}
     _inline_failed: set[str] = set()
     odata_resource_ids = []
@@ -2185,9 +2189,7 @@ async def push_version(
             several resources is closed by none of them)."""
             if not (_close_ok and _table_resources.get(table) == 1):
                 return None
-            return {"run_ts": _run_ts,
-                    "allow_shrink": bool((ds.scraper_config or {}).get("allow_shrink")),
-                    "declared": append_store.closes_rows_setting(ds) is True}
+            return {"run_ts": _run_ts, **_close_rules}
 
         # Rows that were scraped, published in the version's count, and are not
         # in the table anyone can query. Collected here and turned into the
@@ -2758,8 +2760,8 @@ async def push_version(
             continue
         try:
             _res = await _tr.close_missing(
-                _run_ts, allow_shrink=bool((ds.scraper_config or {}).get("allow_shrink")),
-                declared=append_store.closes_rows_setting(ds) is True)
+                _run_ts, allow_shrink=_close_rules["allow_shrink"],
+                declared=_close_rules["declared"])
         except Exception as e:  # noqa: BLE001 — the rows are in; closing waits a poll
             logger.warning("append close: %s failed: %s", _t, e)
             _res = {"skipped": f"{type(e).__name__}: {e}"[:300]}
@@ -2835,6 +2837,16 @@ async def push_version(
         logger.error("Aborting scraper version for %s — 0/%d resources succeeded: %s",
                      ds.title, expected, msg)
         raise HTTPException(status_code=502, detail={"error": "all_pushes_failed", "message": msg})
+
+    # The one-time permission is spent by the first full pass, committed with its
+    # version. A sampled or partial push could not close, so it leaves it.
+    if (append_store.CLOSE_STALE_ONCE in (ds.scraper_config or {})
+            and append_store.should_close(
+                ds, partial_run=body.partial_run,
+                completed=not (body.more_batches or body.consolidate_dedup_key
+                               or body.skip_version))):
+        ds.scraper_config = {k: v for k, v in ds.scraper_config.items()
+                             if k != append_store.CLOSE_STALE_ONCE}
 
     # Create version
     total_rows = sum(r.row_count for r in body.resources)
@@ -3042,9 +3054,7 @@ async def push_version(
                     ds, partial_run=body.partial_run,
                     completed=not (body.more_batches or body.consolidate_dedup_key
                                    or body.skip_version)),
-                allow_shrink=bool((ds.scraper_config or {}).get("allow_shrink")),
-                declared=append_store.closes_rows_setting(ds) is True,
-                actor="worker")
+                **_close_rules, actor="worker")
     except Exception as e:  # noqa: BLE001 — the version is in; this is its history copy
         logger.warning("cold ingest: could not schedule %s v%s: %s", ds.id, next_version, e)
 
