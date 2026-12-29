@@ -12,7 +12,7 @@ export const COLORS: Record<string, string> = {
   published_lines: "#BE123C", control_zones: "#1D4ED8", tma: "#0369A1", fir: "#475569",
   cvfr_points: "#0E7490", cvfr_routes: "#0891B2", light_aviation_points: "#B45309",
   light_aviation_routes: "#D97706", ifr_points: "#4338CA", ifr_routes: "#6366F1",
-  herzliya_height: "#9F1239", herzliya_noise: "#7E22CE", natbag_limits: "#C026D3", natbag_noise: "#5B21B6",
+  herzliya_height: "#9F1239", herzliya_noise: "#7E22CE", natbag_height: "#BE185D", natbag_limits: "#C026D3", natbag_noise: "#5B21B6",
 };
 const PLANS = "מגבלות בנייה ורעש סביב שדות";
 const GROUPS: [string, string[]][] = [
@@ -20,7 +20,7 @@ const GROUPS: [string, string[]][] = [
   ["רחפנים", ["drone_prohibited_areas", "drone_flying_areas", "lla_drone_activities"]],
   ["שדות ומנחתים", ["airfields", "helipads", "runways"]],
   ["מרחב אווירי", ["control_zones", "tma", "fir"]],
-  [PLANS, ["herzliya_height", "herzliya_noise", "natbag_limits", "natbag_noise"]],
+  [PLANS, ["herzliya_height", "herzliya_noise", "natbag_height", "natbag_limits", "natbag_noise"]],
   ["נתיבים ונקודות", ["cvfr_routes", "cvfr_points", "light_aviation_routes", "light_aviation_points", "ifr_routes", "ifr_points"]],
 ];
 const FIRST = ["notams", "restricted_areas", "airfields"];

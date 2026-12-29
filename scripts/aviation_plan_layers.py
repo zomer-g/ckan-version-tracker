@@ -15,6 +15,9 @@ OUT = Path(__file__).resolve().parents[1] / "data" / "aviation"
 HERZLIYA = ("הנוסח המחייב הוא התכנית עצמה. ייתכן שהתכנית כבר אינה בתוקף: לפי סעיף 7.2 "
             "היא פוקעת בהתקיים אחד התנאים שנקבעו בה.")
 NATBAG = "הנוסח המחייב הוא התכנית עצמה. תוקף המגבלות היום לא נבדק."
+TAMA_2_4 = ("הנוסח המחייב הוא התכנית עצמה. באתר מינהל התכנון היא רשומה כמאושרת (נבדק ב-29.12.2026). "
+            'לפי שינוי 2 מ-2014 הוועדה למר"מ רשאית לצמצם את המגבלות באזורים מסוימים, '
+            "והקלות כאלה אינן מסומנות כאן.")
 LAYERS = [
     ("herzliya_height", "height", "הרצליה: מישורי הגבלת גובה לבנייה",
      'תמ"א 15/ב', "eafb7690-8432-481c-a2b4-772848d9afb4", HERZLIYA),
@@ -24,6 +27,8 @@ LAYERS = [
      'תמ"מ 3/21', "24c1f61a-8f80-4005-9e0e-422f461dfe15", NATBAG),
     ("natbag_noise", "natbag_noise", 'נתב"ג: קווי מגבלות רעש',
      'תמ"מ 3/21', "a808c1ac-5fd0-4276-a3b5-e9d7e6e84edd", NATBAG),
+    ("natbag_height", "natbag_height", 'נתב"ג: מישורי הגבלת גובה לבנייה',
+     'תמ"א 2/4', "debe56b9-73b3-4a36-b41f-252fc5f2de0c", TAMA_2_4),
 ]
 
 
@@ -43,6 +48,21 @@ def height(p) -> dict:
     return q
 
 
+def natbag_height(p) -> dict:
+    """TAMA 2/4: official shapes, compared with the plan's own measures when the table was built."""
+    q = height(p)
+    if p["הערה"]:
+        q["status"] = "review"
+    elif q["status"] == "unchecked":
+        q["status"] = "matched"
+    if "base_m" not in q and p["גובה קצה (מ' מוחלט)"] is not None:
+        q["edge_m"] = p["גובה קצה (מ' מוחלט)"]
+    if p["סוג מישור"] != "רצועת המסלולים":
+        q["limits_note"] = "במקום שבו כמה מישורים חופפים, הנמוך מביניהם קובע" + (
+            ". הגובה בסוף הקטע מעוגל בתכנית" if "מעוגל" in p["ערך מחושב או רשום"] else "")
+    return q
+
+
 def noise(p) -> dict:
     top = p["רעש עד"]
     return {"name": p["אזור"], "noise": f"{p['רעש מ-']}-{top} Ldn" if top else f"מעל {p['רעש מ-']} Ldn",
@@ -58,7 +78,7 @@ def line(p) -> dict:
     return q
 
 
-MAKE = {"height": height, "noise": noise, "natbag_limits": line, "natbag_noise": line}
+MAKE = {"height": height, "natbag_height": natbag_height, "noise": noise, "natbag_limits": line, "natbag_noise": line}
 
 
 def rounded(c):
@@ -80,7 +100,7 @@ def build(src: Path) -> list[dict]:
                  "source_url": p.get("קישור לתכנית") or p["קישור למקור"]}
             if p["הערה"]:
                 q["review_reasons" if q["status"] == "review" else "limits_note"] = p["הערה"]
-            if q["status"] == "matched":
+            if q["status"] == "matched" and MAKE[file] is line:
                 q["limits_note"] += ". הקו זהה לגרסה המעודכנת לינואר 2025"
             count[q["status"]] += 1
             rows.append({"type": "Feature", "id": p["מזהה"], "properties": q, "geometry": {
