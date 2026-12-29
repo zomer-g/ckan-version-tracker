@@ -47,7 +47,14 @@ def layers(request: Request, response: Response):
 @router.get("/layers/{key}.geojson")
 @limiter.limit("120/minute")
 def layer(request: Request, key: str):
-    """One layer as GeoJSON (WGS-84). Not for navigation."""
+    """One layer as GeoJSON (WGS-84). Not for navigation.
+
+    An area's limits are text (``lower``, ``upper``) and, for drawing in 3D,
+    metres (``lower_m``, ``upper_m``) with what they are measured from
+    (``lower_ref``, ``upper_ref``): ``amsl``, ``ground``, ``surface`` (ground or
+    sea), ``pressure`` (a flight level, so not a fixed height) or ``unlimited``
+    (no number). A record whose source gave no limit has no such fields.
+    """
     path = aviation.layer_path(key)
     if path is None:
         raise HTTPException(status_code=404, detail="אין שכבה כזאת.")

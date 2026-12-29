@@ -131,6 +131,34 @@ def test_heights_say_what_the_source_said():
     assert next(p for p in props("airfields") if p["designator"] == "LLHZ")["elevation"].startswith("121 ")
 
 
+def test_heights_for_drawing_agree_with_the_text():
+    """Every limit that is written also has its number, and only then."""
+    both = 0
+    for x in aviation.layer_index()["layers"]:
+        feats = json.loads(aviation.layer_path(x["key"]).read_text(encoding="utf-8"))["features"]
+        for f in feats:
+            p = f["properties"]
+            for side in ("lower", "upper"):
+                text, m, ref = (p.get(side + s) for s in ("", "_m", "_ref"))
+                if not text:
+                    assert m is None and ref is None, f["id"]
+                elif text == "ללא הגבלת גובה":
+                    assert (m, ref) == (None, "unlimited"), f["id"]
+                elif text.startswith("FL"):
+                    assert (m, ref) == (round(int(text[2:]) * 30.48, 1), "pressure")
+                elif text.startswith("פני"):
+                    assert (m, ref) == (0, {"פני הים": "amsl", "פני הקרקע": "ground"}.get(text, "surface"))
+                else:
+                    feet, where = text.split(" רגל ")
+                    assert (m, ref) == (round(int(feet.replace(",", "")) * 0.3048, 1),
+                                        {"מעל פני הים": "amsl", "מעל הקרקע": "ground"}[where]), f["id"]
+            if f["geometry"] and "Polygon" in f["geometry"]["type"] and p.get("lower") and p.get("upper"):
+                both += 1
+                if p["lower_ref"] == p["upper_ref"]:
+                    assert p["lower_m"] < p["upper_m"], f["id"]
+    assert both == 800
+
+
 @pytest.mark.parametrize("key", ["index", "..%2F..%2Fcrime_outcomes", "nope"])
 def test_only_listed_layers_are_served(client, key):
     assert client.get(f"/api/aviation/layers/{key}.geojson").status_code == 404
