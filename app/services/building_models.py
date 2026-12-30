@@ -63,6 +63,7 @@ _TOWNS = (
     ("eilat", "אילת", (34.87, 29.48, 35.00, 29.62), "complot", ()),
     ("rishon-lezion", "ראשון לציון", (34.70, 31.92, 34.86, 32.02), "complot", ()),
     ("herzliya", "הרצליה", (34.77, 32.14, 34.88, 32.21), "complot", ("handasa.herzliya.muni.il",)),
+    ("rehovot", "רחובות", (34.76, 31.86, 34.85, 31.93), "complot", ("rechovot.complot.co.il",)),
 )
 CITIES |= {k: City(name, (f"il-{k}-",), box, f"ארכיון הוועדה המקומית לתכנון ובנייה {name}", name, system, hosts)
            for k, name, box, system, hosts in _TOWNS}
