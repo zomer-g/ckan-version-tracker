@@ -21,6 +21,24 @@ STATUS = {"תואם": "matched", "סתירה": "review", "לא נבדק מול �
 # Shapes that cross themselves, which the extraction did not flag.
 CROSSED = {"aip-il:LLP2077", "aip-il:ctr:CTR-LLHZ-הרצליה"}
 CROSSED_NOTE = "הצורה שבמקור חוצה את עצמה"
+# Heights the extraction read wrongly, read again from the page itself: (what it says now, what to change).
+READ_AGAIN = {
+    "aip-il:helipad:LLHD-2": ({"elevation": "2,088 רגל מעל פני הים"}, {"elevation": "2,379 רגל מעל פני הים"}),
+    "aip-il:airfield:LLKZ": ({"limits_note": "גובה פני השטח: כ - 099 רגל מ עפ\"י."},
+                             {"limits_note": None, "elevation": "כ-900 רגל מעל פני הים",
+                              "review_reasons": "הגובה נקרא מהעמוד עצמו, כי בטקסט של הקובץ הוא משובש"}),
+}
+
+
+def read_again(key: str, q: dict) -> None:
+    """Put the page's own height in a record, unless the extraction no longer says the wrong one."""
+    wrong, right = READ_AGAIN.get(key, ({}, {}))
+    if any(q.get(k) != v for k, v in wrong.items()):
+        print(f"{key}: the extraction changed, check READ_AGAIN", file=sys.stderr)
+        return
+    q.update(right)
+    for k in [k for k, v in q.items() if v is None]:
+        del q[k]
 
 
 # A single height that is not the floor of an area: a field's elevation, a route's altitude.
@@ -117,6 +135,7 @@ def build(src: Path) -> list[dict]:
                 q[SINGLE[name]] = q.pop("lower")
                 del q["lower_m"], q["lower_ref"]
                 q.pop("limits_note", None)  # the same height, as the page's text had it
+            read_again(p["id"], q)
             count[q["status"]] += 1
             rows.append({"type": "Feature", "id": p["id"], "properties": q, "geometry": g and {
                 "type": g["type"],
