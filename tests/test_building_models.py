@@ -487,6 +487,8 @@ def test_towns_of_single_buildings_are_taken_in(client, store):
             ("beit-shemesh", "il-beit-shemesh-1", "בית שמש", [34.993, 31.7475], "https://www.handasabs.org.il/iturbakashot/#request/1", "complot"),
             ("betar-illit", "il-betar-illit-1", "ביתר עילית", [35.1167, 31.7046], "https://betar-illit.complot.co.il/iturbakashot/#request/1", "complot"),
             ("bat-yam", "il-bat-yam-1", "בת ים", [34.7472, 32.0091], "https://batyam.complot.co.il/tikbinyan/#request/1", "complot"),
+            ("rishon-lezion", "il-rishon-lezion-1", "ראשון לציון", [34.8047, 31.9705], "https://rishonlezion.complot.co.il/tikbinyan/#building/1", "complot"),
+            ("herzliya", "il-herzliya-1", "הרצליה", [34.8442, 32.1621], "https://handasa.herzliya.muni.il/tikbinyan/#building/1", "complot"),
             ("eilat", "il-eilat-1", "אילת", [34.903, 29.4909], "https://eilat.complot.co.il/iturbakashot/#request/1", "complot"),
             ("binyamina", "il-binyamina-1", "בנימינה-גבעת עדה", [34.9535, 32.5211], "https://www.vaada-habaron.org.il/newengine/Pages/request2.aspx#request/1", "complot"),
             ("merav", "il-merav-1", "מירב", [35.4188, 32.4552], "https://emy.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1", "bartech")):
