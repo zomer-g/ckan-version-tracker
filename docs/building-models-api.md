@@ -9,7 +9,13 @@ omap.org.il ("מפה לעם") draws the same models from here.
   (which plan, which pages), `building_model_parcels` (alembic 090, see "Parcels").
   In the SQL console: the views `over_building_models`,
   `over_building_plans`, `over_building_model_plans`,
-  `over_building_model_parcels`, published rows only.
+  `over_building_model_parcels`, published rows only. Their Hebrew captions are in
+  `app/services/building_model_views.py`; a new column of a view needs one there.
+- `over_building_models` is the full table, one row per model (alembic 097): Hebrew names of the categories,
+  height, area, basement, roof, main parcel, main plan file, how it was placed and how accurately, sources of a
+  model with no plan, links, and `geometry_wkt`. What is not a column of its own comes from `facts`
+  (`building_model_catalog.facts`, filled like the categories: change it and raise `RULES`), and the outline from
+  `outline_wkt`, made with the parcels. `model` is the whole body and is heavy.
 - Files are in R2 at `building-plans/<sha256[:2]>/<sha256>.<ext>`, so the same file
   is stored once.
 - There are **no versions**: a PUT replaces the model for good. It is checked first
