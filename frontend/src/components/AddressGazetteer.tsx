@@ -12,17 +12,17 @@
  * describe the file being offered and cannot go stale in the bundle.
  */
 import { Link } from "react-router-dom";
-import { isAddressGazetteer } from "../utils/sourceBadge";
+import { isAddressGazetteer, isProcessed } from "../utils/sourceBadge";
 
 /** "נדל״ן לעם — כתובות ישראל", the address spine published as it is. */
 const PLAIN_DATASET_ID = "88670e58-8320-41cf-8f30-b5856ee97f1b";
 
 export function ProcessedChip({ ckanId }: { ckanId: string | null | undefined }) {
-  if (!isAddressGazetteer(ckanId)) return null;
+  if (!isProcessed(ckanId)) return null;
   return (
     <span
       className="badge"
-      title="המאגר נבנה בגרסאות לעם מהצלבה של כמה מקורות, ואינו פרסום רשמי"
+      title="המאגר נבנה בגרסאות לעם ממקורות רשמיים, ואינו פרסום רשמי"
       style={{
         background: "var(--tint-warn-bg)",
         color: "var(--tint-warn-fg)",

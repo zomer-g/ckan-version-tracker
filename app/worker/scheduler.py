@@ -1194,6 +1194,34 @@ async def init_scheduler() -> None:
         misfire_grace_time=60,
     )
 
+    # The same models as a dataset with versions (building_model_dataset.py): nightly by the
+    # clock, published only when something changed. The one after boot is for the first version.
+    async def building_model_dataset_job(first_only: bool = False) -> None:
+        from app.services import building_model_dataset
+        try:
+            if first_only and await building_model_dataset.has_version():
+                return
+            logger.info("building models dataset: %s", await building_model_dataset.snapshot())
+        except Exception:  # noqa: BLE001 — never kill the scheduler
+            logger.exception("building models dataset failed")
+
+    scheduler.add_job(
+        building_model_dataset_job,
+        trigger=CronTrigger(hour=5, minute=10, timezone="Asia/Jerusalem"),
+        id="building_model_dataset",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        building_model_dataset_job,
+        trigger=DateTrigger(run_date=datetime.now(timezone.utc) + timedelta(minutes=6)),
+        kwargs={"first_only": True},
+        id="building_model_dataset_first",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
     scheduler.add_job(
         sampling_schedule_job,
         trigger=IntervalTrigger(

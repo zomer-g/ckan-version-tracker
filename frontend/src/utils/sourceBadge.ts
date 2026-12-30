@@ -397,6 +397,16 @@ export function isAddressGazetteer(ckan_id: string | null | undefined): boolean 
   return ckan_id === "over-address-gazetteer";
 }
 
+/** The building models (app/services/building_model_dataset.py, DATASET_SLUG). */
+export function isBuildingModels(ckan_id: string | null | undefined): boolean {
+  return ckan_id === "over-building-models";
+}
+
+/** Datasets this site builds itself, marked "מידע מעובד". */
+export function isProcessed(ckan_id: string | null | undefined): boolean {
+  return isAddressGazetteer(ckan_id) || isBuildingModels(ckan_id);
+}
+
 export function sourceBadgeFor(
   source_type: string | null | undefined,
   organization: string | null | undefined = null,
@@ -436,7 +446,7 @@ export function sourceBadgeFor(
       sourceLinkKey: "home.source_link_cbs",
     };
   }
-  if (isAddressGazetteer(ckan_id)) {
+  if (isProcessed(ckan_id)) {
     // Ours, not a government site's: without this it would fall through the
     // scraper ladder to the generic GOV.IL chip.
     return {

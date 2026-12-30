@@ -3733,6 +3733,20 @@ async def nadlan_gazetteer_snapshot(
     return {"started": True}
 
 
+@router.post("/building-models/snapshot")
+@limiter.limit("6/minute")
+async def building_models_snapshot(
+    request: Request,
+    force: bool = False,
+    user: User = Depends(get_admin_user),
+):
+    """Publish the building models dataset now, if it changed. ``force`` skips the gate."""
+    from app.services import building_model_dataset
+    res = await building_model_dataset.snapshot(force=force)
+    logger.info("building models snapshot by %s (force=%s): %s", user.email, force, res)
+    return res
+
+
 @router.get("/nadlan/geocode/state")
 @limiter.limit("30/minute")
 async def nadlan_geocode_state(
