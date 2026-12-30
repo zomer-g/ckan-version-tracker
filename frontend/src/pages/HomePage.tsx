@@ -5,6 +5,7 @@ import { ckan, publicApi, pageContent, govil, govmap, idf, health, registries, a
 import CatalogTabs from "../components/CatalogTabs";
 import TagChips from "../components/TagChips";
 import Pagination from "../components/Pagination";
+import { ProcessedChip } from "../components/AddressGazetteer";
 import SourceChip from "../components/SourceChip";
 import RequestForm from "../components/RequestForm";
 import RegistrySourceCard from "../components/RegistrySourceCard";
@@ -981,6 +982,7 @@ export default function HomePage() {
       )}
 
       <p className="text-sm text-muted mb-1">
+        <ProcessedChip ckanId={ds.ckan_id} />{" "}
         {ds.organization_id ? (
           <Link
             to={`/organizations/${ds.organization_id}`}

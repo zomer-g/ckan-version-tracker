@@ -3708,6 +3708,31 @@ async def nadlan_dataset_snapshot(
     return res
 
 
+@router.post("/nadlan/gazetteer/snapshot")
+@limiter.limit("6/minute")
+async def nadlan_gazetteer_snapshot(
+    request: Request,
+    background: BackgroundTasks,
+    force: bool = False,
+    user: User = Depends(get_admin_user),
+):
+    """Build the extended address gazetteer now, in the background: the export
+    takes minutes, longer than a request may. ``force`` skips the shrink gate.
+    The result is the dataset's next version, or its import warning."""
+    from app.services import address_extended
+
+    async def run() -> None:
+        try:
+            res = await address_extended.snapshot(force=force)
+            logger.info("address gazetteer snapshot by %s (force=%s): %s",
+                        user.email, force, res)
+        except Exception:  # noqa: BLE001 — nobody is waiting for this one
+            logger.exception("address gazetteer snapshot failed")
+
+    background.add_task(run)
+    return {"started": True}
+
+
 @router.get("/nadlan/geocode/state")
 @limiter.limit("30/minute")
 async def nadlan_geocode_state(

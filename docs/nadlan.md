@@ -860,6 +860,40 @@ POST /api/admin/nadlan/dataset/snapshot?force=true   → override the gate
 reason rather than offering a button that silently does nothing.
 
 
+## The extended address gazetteer (2026-12-30)
+
+A second dataset beside the spine: slug `over-address-gazetteer`, table
+`over_address_gazetteer`, built by `app/services/address_extended.py`. It is
+marked "מידע מעובד" on the home card and on its page. `over-re-addresses` is
+only read: its file, columns, schedule and versions are unchanged.
+
+It parallels the Survey of Israel gazetteer (`odata.gaztir_41720377`): the
+shared columns keep its names and its text type (`GushNum`, `ParcelNum`,
+`SettlmentID`, `StreetCode` …), so the two join directly. The gazetteer stops at
+the street; here a row is an address, so a parcel with five addresses has five.
+
+* **A view, not a table.** Only rows with a street and a house number. Two small
+  side tables, refreshed by the job, hold the postal codes that cover a whole
+  locality or street (`over_address_zip_areas`) and the doorways listed under
+  two street names (`over_address_twins`).
+* **What is inferred, and what is not.** `Zip7` is the address's own, or the one
+  code the postal file gives the whole locality (`ZipLevel` says which). It is
+  never copied from a neighbour: of 51,857 parcels with several doors, 113 share
+  one. The `0000000` placeholder is blank. `Location Symbol` in the locality file
+  is zero-padded on part of its rows; comparing it as text loses 174 localities.
+* **Certainty.** `PointKind` separates an address from a parcel centroid;
+  `MatchConfidence` is `medium` where the parcel came from a point found by
+  GovMap's free-text search.
+* **Versions.** Nightly at 04:40, published only when the SHA-256 of the CSV
+  changed and the spine's own shrink gate agrees. CSV with every row, GeoPackage
+  with the located ones (`gpkg_points.py`, standard library only).
+* **By hand.** `POST /api/admin/nadlan/gazetteer/snapshot` (`force=true` skips
+  the gate).
+
+Measured on 2026-12-30: 846,460 addresses; 745,671 with a point (23,227 of them
+parcel centroids); 725,254 with a parcel; 616,088 with a ZIP7 (163,104 of them
+locality-wide).
+
 ## Information cubes: everything else known about one parcel
 
 The envelope says what a property IS. `app/services/nadlan_layers.py` adds what

@@ -324,6 +324,7 @@ _OVER_TITLES = {
     "over_re_street_unmatched": "נדל\"ן לעם — שמות רחוב מהגזטיר ללא מקבילה",
     "over_re_postal_localities": "נדל\"ן לעם — קוד יישוב של דואר ישראל מול סמל הלמ״ס",
     "over_re_addresses": "נדל\"ן לעם — כתובות מוצלבות (מיקוד + נקודה + חלקה)",
+    "over_address_gazetteer": "נדל\"ן לעם — גזטיר כתובות מורחב (כתובת, גוש וחלקה, קואורדינטות ומיקוד)",
     "over_re_zip5": "נדל\"ן לעם — מיקוד (5 ספרות) לפי יישוב",
     "over_re_build_state": "נדל\"ן לעם — מצב בניית האינדקס",
     # The state's outline and what in GovMap lies outside it
@@ -368,9 +369,10 @@ _OVER_HIDDEN = {"over_re_geocode", "over_geo_names", "over_geo_name_layers"}
 #: (scripts/xhostd_db_grants.py revokes _OVER_HIDDEN): the four tables behind
 #: the parcelref_* map layers (app/services/parcelref.py), which the tiles read
 #: through that role. Rollups of the register links, rebuilt nightly by RENAME;
-#: the layers are what is published, not these tables.
+#: the layers are what is published, not these tables. The two over_address_*
+#: ones are lookups behind the over_address_gazetteer view, already joined there.
 _OVER_UNLISTED = {"over_re_parcelref", "over_re_parcelref_gush", "over_re_parcelref_meta",
-                  "over_re_ownership"}
+                  "over_re_ownership", "over_address_zip_areas", "over_address_twins"}
 
 
 async def _over_index_records() -> list[dict]:
@@ -389,7 +391,7 @@ async def _over_index_records() -> list[dict]:
     # The price-transparency uniform tables: VIEWS that put every retail
     # chain's tables into one schema (app/services/prices_unified.py). Also
     # built BY גרסאות לעם, so they sit with its processed indexes.
-    from app.services import prices_unified, union_views
+    from app.services import address_extended, prices_unified, union_views
     from app.services.crime import police_layers
     # A dataset split into one table per resource, joined back into one view
     # with the split's dimension as a column (app/services/union_views.py).
@@ -431,6 +433,8 @@ async def _over_index_records() -> list[dict]:
         if crime:
             columns = column_aliases.apply(
                 columns, police_layers.captions([c["name"] for c in columns]))
+        if table == address_extended.VIEW:
+            columns = column_aliases.apply(columns, address_extended.CAPTIONS)
         if spec:
             captions = {c[0]: c[2] for c in prices_unified.COMMON + spec["columns"]}
             columns = column_aliases.apply(columns, captions)

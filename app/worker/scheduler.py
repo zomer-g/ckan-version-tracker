@@ -1048,6 +1048,39 @@ async def init_scheduler() -> None:
         misfire_grace_time=3600,
     )
 
+    # The extended address gazetteer (app/services/address_extended.py): reads
+    # the same spine, publishes only when the content changed. Nightly by the
+    # clock and not every 24h, because an interval restarts with every deploy.
+    # The one-shot after boot exists for the first version alone.
+    async def address_gazetteer_job(first_only: bool = False) -> None:
+        if not _settings.append_database_url:
+            return
+        from app.services import address_extended
+        try:
+            if first_only and await address_extended.has_version():
+                return
+            res = await address_extended.snapshot()
+            logger.info("address gazetteer: %s", res)
+        except Exception:  # noqa: BLE001 — never kill the scheduler
+            logger.exception("address gazetteer snapshot failed")
+
+    scheduler.add_job(
+        address_gazetteer_job,
+        trigger=CronTrigger(hour=4, minute=40, timezone="Asia/Jerusalem"),
+        id="address_gazetteer_snapshot",
+        replace_existing=True,
+        max_instances=1,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        address_gazetteer_job,
+        trigger=DateTrigger(run_date=datetime.now(timezone.utc) + timedelta(minutes=15)),
+        kwargs={"first_only": True},
+        id="address_gazetteer_first",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
     # Admin "dataset sizes" cache: one package_show per active dataset on the
     # odata mirror, fanned out with a small concurrency cap (see
     # app/api/admin.py _compute_dataset_sizes). Used to run inline from the
