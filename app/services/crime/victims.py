@@ -44,6 +44,18 @@ EDITIONS = {
     2017: ("2018/victim17_1731", 7000, 68), 2016: ("2018/victim16_1702", 7145, None),
     2015: ("2016/1653_bitachon_ishi_2015", 7139, 67), 2014: ("2015/victim14_1614/pdf", 7137, 70),
 }
+# The same tables as OVER keeps them, a dataset each, with versions. The tab reads
+# the checked-in CSV, not these: compare the two when an edition comes out.
+DATASETS = {
+    "8.2": "8c944c2e-5357-4684-aaa4-0df89b7da7b5",
+    "1.1": "ad5fda86-5b8c-4c2b-bf18-2a054a010118",
+    "1.1.1": "0256a262-4220-4e3b-9005-c81a7695a48c",
+    "1.3": "24827946-d2cc-43f3-8fea-f0281e947cc2",
+    "1.5": "c4322455-6cd8-4a78-b0ba-899d1d9b0602",
+    "2.1.1": "7b514af9-359f-4668-9188-8f302ee51a8f",
+    "2.3": "0d17e119-4495-4f1d-a930-dcf0c72ce1e1",
+    "4.1.2": "c9b6fafc-dfc3-4bf6-aa35-47acf24ef9fd",
+}
 ABSTRACT_URL = _CBS + "2026/8.ShnatonCrimeandJustice/st08_02.xlsx"
 
 NOTES = [
