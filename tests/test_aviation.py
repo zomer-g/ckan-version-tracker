@@ -208,6 +208,33 @@ def test_only_listed_layers_are_served(client, key):
     assert client.get(f"/api/aviation/layers/{key}.geojson").status_code == 404
 
 
+def test_the_source_passages(client):
+    """Every area read from chapter א-17 has its row; each picture is there and its size is right."""
+    out = client.get("/api/aviation/sources/restricted_areas.json").json()
+    layer = client.get("/api/aviation/layers/restricted_areas.geojson").json()
+    page = {f["properties"]["designator"]: f["properties"] for f in layer["features"]}
+    assert set(out["areas"]) == {c for c, p in page.items() if p["source_url"].split("#")[0] == out["url"]}
+    assert len(out["areas"]) == 91
+    for code, pictures in out["areas"].items():
+        kinds = {p["file"].removeprefix(code)[:2]: p for p in pictures}
+        assert kinds["-r"]["page"] == page[code]["source_page"], code
+        for p in pictures:
+            body = aviation.source_path("restricted_areas", p["file"]).read_bytes()
+            assert body[8:16] == b"WEBPVP8L", p
+            bits = int.from_bytes(body[21:25], "little")
+            assert ((bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1) == (p["width"], p["height"])
+    r = client.get(out["areas"]["LLP13"][0]["url"])
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    files = {f.name for f in (aviation.LAYERS / "source" / "restricted_areas").iterdir()}
+    assert files == {p["file"] for v in out["areas"].values() for p in v}
+
+
+@pytest.mark.parametrize("path", ["tma.json", "plans.json", "restricted_areas/LLP99-r.webp",
+                                  "restricted_areas/..%2Frestricted_areas.json", "tma/LLP01-r.webp"])
+def test_no_other_source_file_is_served(client, path):
+    assert client.get(f"/api/aviation/sources/{path}").status_code == 404
+
+
 def test_the_page_is_published_everywhere_at_once():
     meta = seo._STATIC["/projects/aviation"]
     assert not meta.noindex and "לא לניווט" in meta.description

@@ -65,3 +65,28 @@ def layer(request: Request, key: str):
     return FileResponse(path, media_type="application/geo+json",
                         filename=f"aviation-{key}.geojson", content_disposition_type="inline",
                         headers=_FILE)
+
+
+@router.get("/sources/{key}.json")
+@limiter.limit("60/minute")
+def sources(request: Request, response: Response, key: str):
+    """The passages of the AIP a layer was read from, cut out as pictures.
+
+    ``areas`` lists, by ``designator``, the pictures of each record: the clause and
+    the row of the table of coordinates, with the page of the document.
+    """
+    out = aviation.sources(key)
+    if out is None:
+        raise HTTPException(status_code=404, detail="אין קטעי מקור לשכבה הזאת.")
+    response.headers.update(_FILE)
+    return out
+
+
+@router.get("/sources/{key}/{file}")
+@limiter.limit("120/minute")
+def source_picture(request: Request, key: str, file: str):
+    """One passage as a WebP picture, as the document prints it."""
+    path = aviation.source_path(key, file)
+    if path is None:
+        raise HTTPException(status_code=404, detail="אין קטע מקור כזה.")
+    return FileResponse(path, media_type="image/webp", content_disposition_type="inline", headers=_FILE)

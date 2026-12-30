@@ -1,0 +1,1400 @@
+{
+ "document": "א-17 אזורים אסורים, מוגבלים ומסוכנים לטיסה",
+ "url": "https://www.gov.il/BlobFolder/guide/aip/he/%D7%90'-17.pdf",
+ "amendment": "2/26",
+ "areas": {
+  "LLP01": [
+   {
+    "file": "LLP01-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 883,
+    "height": 73
+   },
+   {
+    "file": "LLP01-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 14,
+    "width": 905,
+    "height": 495
+   }
+  ],
+  "LLP02": [
+   {
+    "file": "LLP02-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 881,
+    "height": 67
+   },
+   {
+    "file": "LLP02-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 14,
+    "width": 905,
+    "height": 242
+   }
+  ],
+  "LLP03": [
+   {
+    "file": "LLP03-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 879,
+    "height": 103
+   },
+   {
+    "file": "LLP03-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 14,
+    "width": 905,
+    "height": 242
+   }
+  ],
+  "LLP04": [
+   {
+    "file": "LLP04-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 876,
+    "height": 68
+   },
+   {
+    "file": "LLP04-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 14,
+    "width": 905,
+    "height": 242
+   }
+  ],
+  "LLP05": [
+   {
+    "file": "LLP05-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 882,
+    "height": 67
+   },
+   {
+    "file": "LLP05-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 14,
+    "width": 905,
+    "height": 213
+   }
+  ],
+  "LLP06": [
+   {
+    "file": "LLP06-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 878,
+    "height": 68
+   },
+   {
+    "file": "LLP06-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 15,
+    "width": 887,
+    "height": 332
+   }
+  ],
+  "LLP07": [
+   {
+    "file": "LLP07-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 879,
+    "height": 68
+   },
+   {
+    "file": "LLP07-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 15,
+    "width": 887,
+    "height": 133
+   }
+  ],
+  "LLP08": [
+   {
+    "file": "LLP08-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 882,
+    "height": 67
+   },
+   {
+    "file": "LLP08-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 15,
+    "width": 887,
+    "height": 389
+   }
+  ],
+  "LLP09": [
+   {
+    "file": "LLP09-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 883,
+    "height": 68
+   },
+   {
+    "file": "LLP09-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 15,
+    "width": 887,
+    "height": 188
+   }
+  ],
+  "LLP10": [
+   {
+    "file": "LLP10-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 878,
+    "height": 68
+   },
+   {
+    "file": "LLP10-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 15,
+    "width": 887,
+    "height": 134
+   }
+  ],
+  "LLP11": [
+   {
+    "file": "LLP11-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 887,
+    "height": 138
+   },
+   {
+    "file": "LLP11-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 15,
+    "width": 887,
+    "height": 130
+   }
+  ],
+  "LLP12": [
+   {
+    "file": "LLP12-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 886,
+    "height": 68
+   },
+   {
+    "file": "LLP12-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 15,
+    "width": 887,
+    "height": 360
+   }
+  ],
+  "LLP13": [
+   {
+    "file": "LLP13-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 2,
+    "width": 884,
+    "height": 860
+   },
+   {
+    "file": "LLP13-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 16,
+    "width": 905,
+    "height": 159
+   }
+  ],
+  "LLP14": [
+   {
+    "file": "LLP14-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 3,
+    "width": 886,
+    "height": 279
+   },
+   {
+    "file": "LLP14-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 16,
+    "width": 905,
+    "height": 305
+   }
+  ],
+  "LLP15": [
+   {
+    "file": "LLP15-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 3,
+    "width": 571,
+    "height": 33
+   },
+   {
+    "file": "LLP15-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 16,
+    "width": 905,
+    "height": 516
+   }
+  ],
+  "LLP16": [
+   {
+    "file": "LLP16-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 3,
+    "width": 888,
+    "height": 67
+   },
+   {
+    "file": "LLP16-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 16,
+    "width": 905,
+    "height": 475
+   }
+  ],
+  "LLP18": [
+   {
+    "file": "LLP18-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 4,
+    "width": 887,
+    "height": 173
+   },
+   {
+    "file": "LLP18-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 17,
+    "width": 888,
+    "height": 332
+   }
+  ],
+  "LLP19": [
+   {
+    "file": "LLP19-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 4,
+    "width": 529,
+    "height": 33
+   },
+   {
+    "file": "LLP19-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 17,
+    "width": 888,
+    "height": 868
+   }
+  ],
+  "LLR20": [
+   {
+    "file": "LLR20-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 893,
+    "height": 268
+   },
+   {
+    "file": "LLR20-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 263
+   }
+  ],
+  "LLP21": [
+   {
+    "file": "LLP21-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 4,
+    "width": 890,
+    "height": 67
+   },
+   {
+    "file": "LLP21-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 248
+   }
+  ],
+  "LLP22": [
+   {
+    "file": "LLP22-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 4,
+    "width": 888,
+    "height": 104
+   },
+   {
+    "file": "LLP22-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 136
+   }
+  ],
+  "LLP23": [
+   {
+    "file": "LLP23-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 886,
+    "height": 68
+   },
+   {
+    "file": "LLP23-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 136
+   }
+  ],
+  "LLP24": [
+   {
+    "file": "LLP24-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 888,
+    "height": 68
+   },
+   {
+    "file": "LLP24-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 131
+   }
+  ],
+  "LLP25": [
+   {
+    "file": "LLP25-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 889,
+    "height": 68
+   },
+   {
+    "file": "LLP25-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 136
+   }
+  ],
+  "LLP26": [
+   {
+    "file": "LLP26-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 885,
+    "height": 68
+   },
+   {
+    "file": "LLP26-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 135
+   }
+  ],
+  "LLP27": [
+   {
+    "file": "LLP27-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 886,
+    "height": 68
+   },
+   {
+    "file": "LLP27-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 135
+   }
+  ],
+  "LLR27": [
+   {
+    "file": "LLR27-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 897,
+    "height": 69
+   },
+   {
+    "file": "LLR27-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 277
+   }
+  ],
+  "LLP28": [
+   {
+    "file": "LLP28-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 889,
+    "height": 68
+   },
+   {
+    "file": "LLP28-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 136
+   }
+  ],
+  "LLP29": [
+   {
+    "file": "LLP29-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 890,
+    "height": 103
+   },
+   {
+    "file": "LLP29-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 191
+   }
+  ],
+  "LLD28": [
+   {
+    "file": "LLD28-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 894,
+    "height": 65
+   },
+   {
+    "file": "LLD28-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 18,
+    "width": 905,
+    "height": 202
+   }
+  ],
+  "LLD29": [
+   {
+    "file": "LLD29-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 892,
+    "height": 65
+   },
+   {
+    "file": "LLD29-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 160
+   }
+  ],
+  "LLP30": [
+   {
+    "file": "LLP30-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 888,
+    "height": 68
+   },
+   {
+    "file": "LLP30-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 133
+   }
+  ],
+  "LLP33": [
+   {
+    "file": "LLP33-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 889,
+    "height": 68
+   },
+   {
+    "file": "LLP33-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 132
+   }
+  ],
+  "LLD30": [
+   {
+    "file": "LLD30-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 890,
+    "height": 64
+   },
+   {
+    "file": "LLD30-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 501
+   }
+  ],
+  "LLD34": [
+   {
+    "file": "LLD34-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 893,
+    "height": 65
+   },
+   {
+    "file": "LLD34-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 160
+   }
+  ],
+  "LLD35": [
+   {
+    "file": "LLD35-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 890,
+    "height": 96
+   },
+   {
+    "file": "LLD35-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 133
+   }
+  ],
+  "LLD36": [
+   {
+    "file": "LLD36-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 889,
+    "height": 65
+   },
+   {
+    "file": "LLD36-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 134
+   }
+  ],
+  "LLD37": [
+   {
+    "file": "LLD37-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 893,
+    "height": 65
+   },
+   {
+    "file": "LLD37-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 246
+   }
+  ],
+  "LLD38": [
+   {
+    "file": "LLD38-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 894,
+    "height": 65
+   },
+   {
+    "file": "LLD38-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 245
+   }
+  ],
+  "LLD39": [
+   {
+    "file": "LLD39-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 889,
+    "height": 95
+   },
+   {
+    "file": "LLD39-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 19,
+    "width": 887,
+    "height": 161
+   }
+  ],
+  "LLD40": [
+   {
+    "file": "LLD40-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 898,
+    "height": 95
+   },
+   {
+    "file": "LLD40-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 20,
+    "width": 909,
+    "height": 385
+   }
+  ],
+  "LLD41": [
+   {
+    "file": "LLD41-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 896,
+    "height": 96
+   },
+   {
+    "file": "LLD41-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 20,
+    "width": 909,
+    "height": 324
+   }
+  ],
+  "LLD42": [
+   {
+    "file": "LLD42-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 894,
+    "height": 95
+   },
+   {
+    "file": "LLD42-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 20,
+    "width": 909,
+    "height": 643
+   }
+  ],
+  "LLD43": [
+   {
+    "file": "LLD43-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 896,
+    "height": 65
+   },
+   {
+    "file": "LLD43-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 21,
+    "width": 887,
+    "height": 235
+   }
+  ],
+  "LLD44": [
+   {
+    "file": "LLD44-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 898,
+    "height": 100
+   },
+   {
+    "file": "LLD44-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 21,
+    "width": 887,
+    "height": 298
+   }
+  ],
+  "LLD47": [
+   {
+    "file": "LLD47-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 12,
+    "width": 899,
+    "height": 65
+   },
+   {
+    "file": "LLD47-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 21,
+    "width": 887,
+    "height": 205
+   }
+  ],
+  "LLD48": [
+   {
+    "file": "LLD48-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 12,
+    "width": 895,
+    "height": 126
+   },
+   {
+    "file": "LLD48-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 21,
+    "width": 887,
+    "height": 267
+   }
+  ],
+  "LLD49": [
+   {
+    "file": "LLD49-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 12,
+    "width": 898,
+    "height": 126
+   },
+   {
+    "file": "LLD49-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 21,
+    "width": 887,
+    "height": 141
+   }
+  ],
+  "LLD50": [
+   {
+    "file": "LLD50-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 12,
+    "width": 899,
+    "height": 96
+   },
+   {
+    "file": "LLD50-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 21,
+    "width": 887,
+    "height": 267
+   }
+  ],
+  "LLD51": [
+   {
+    "file": "LLD51-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 12,
+    "width": 892,
+    "height": 95
+   },
+   {
+    "file": "LLD51-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 21,
+    "width": 887,
+    "height": 246
+   }
+  ],
+  "LLD52": [
+   {
+    "file": "LLD52-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 12,
+    "width": 901,
+    "height": 102
+   },
+   {
+    "file": "LLD52-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 21,
+    "width": 887,
+    "height": 204
+   }
+  ],
+  "LLP39": [
+   {
+    "file": "LLP39-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 885,
+    "height": 67
+   },
+   {
+    "file": "LLP39-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 22,
+    "width": 909,
+    "height": 305
+   }
+  ],
+  "LLP41": [
+   {
+    "file": "LLP41-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 888,
+    "height": 68
+   },
+   {
+    "file": "LLP41-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 22,
+    "width": 909,
+    "height": 136
+   }
+  ],
+  "LLP43": [
+   {
+    "file": "LLP43-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 885,
+    "height": 68
+   },
+   {
+    "file": "LLP43-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 22,
+    "width": 909,
+    "height": 135
+   }
+  ],
+  "LLP44": [
+   {
+    "file": "LLP44-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 886,
+    "height": 69
+   },
+   {
+    "file": "LLP44-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 22,
+    "width": 909,
+    "height": 139
+   }
+  ],
+  "LLP42": [
+   {
+    "file": "LLP42-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 889,
+    "height": 67
+   },
+   {
+    "file": "LLP42-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 22,
+    "width": 909,
+    "height": 188
+   }
+  ],
+  "LLP171": [
+   {
+    "file": "LLP171-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 3,
+    "width": 884,
+    "height": 830
+   },
+   {
+    "file": "LLP171-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 22,
+    "width": 909,
+    "height": 616
+   }
+  ],
+  "LLP172": [
+   {
+    "file": "LLP172-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 4,
+    "width": 887,
+    "height": 790
+   },
+   {
+    "file": "LLP172-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 22,
+    "width": 909,
+    "height": 734
+   }
+  ],
+  "LLP173": [
+   {
+    "file": "LLP173-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 3,
+    "width": 884,
+    "height": 830
+   },
+   {
+    "file": "LLP173-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 23,
+    "width": 866,
+    "height": 562
+   }
+  ],
+  "LLR24": [
+   {
+    "file": "LLR24-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 569,
+    "height": 34
+   },
+   {
+    "file": "LLR24-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 23,
+    "width": 866,
+    "height": 139
+   }
+  ],
+  "LLR30": [
+   {
+    "file": "LLR30-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 554,
+    "height": 34
+   },
+   {
+    "file": "LLR30-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 23,
+    "width": 866,
+    "height": 196
+   }
+  ],
+  "LLR31": [
+   {
+    "file": "LLR31-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 894,
+    "height": 60
+   },
+   {
+    "file": "LLR31-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 23,
+    "width": 866,
+    "height": 160
+   }
+  ],
+  "LLR36": [
+   {
+    "file": "LLR36-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 571,
+    "height": 34
+   },
+   {
+    "file": "LLR36-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 107
+   }
+  ],
+  "LLD31": [
+   {
+    "file": "LLD31-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 11,
+    "width": 892,
+    "height": 126
+   },
+   {
+    "file": "LLD31-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 276
+   }
+  ],
+  "LLP32": [
+   {
+    "file": "LLP32-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 5,
+    "width": 880,
+    "height": 68
+   },
+   {
+    "file": "LLP32-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 131
+   }
+  ],
+  "LLR82": [
+   {
+    "file": "LLR82-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 107
+   }
+  ],
+  "LLR83": [
+   {
+    "file": "LLR83-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 904,
+    "height": 69
+   },
+   {
+    "file": "LLR83-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 248
+   }
+  ],
+  "LLR90": [
+   {
+    "file": "LLR90-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 897,
+    "height": 64
+   },
+   {
+    "file": "LLR90-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 219
+   }
+  ],
+  "LLR100": [
+   {
+    "file": "LLR100-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 672,
+    "height": 34
+   },
+   {
+    "file": "LLR100-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 389
+   }
+  ],
+  "LLR309": [
+   {
+    "file": "LLR309-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 902,
+    "height": 65
+   },
+   {
+    "file": "LLR309-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 108
+   }
+  ],
+  "LLR500": [
+   {
+    "file": "LLR500-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 900,
+    "height": 65
+   },
+   {
+    "file": "LLR500-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 107
+   }
+  ],
+  "LLR502": [
+   {
+    "file": "LLR502-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 9,
+    "width": 898,
+    "height": 69
+   },
+   {
+    "file": "LLR502-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 108
+   }
+  ],
+  "LLR504": [
+   {
+    "file": "LLR504-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 900,
+    "height": 65
+   },
+   {
+    "file": "LLR504-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 108
+   }
+  ],
+  "LLR520": [
+   {
+    "file": "LLR520-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 902,
+    "height": 65
+   },
+   {
+    "file": "LLR520-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 107
+   }
+  ],
+  "LLR589": [
+   {
+    "file": "LLR589-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 903,
+    "height": 64
+   },
+   {
+    "file": "LLR589-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 108
+   }
+  ],
+  "LLR618": [
+   {
+    "file": "LLR618-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 899,
+    "height": 65
+   },
+   {
+    "file": "LLR618-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 24,
+    "width": 909,
+    "height": 107
+   }
+  ],
+  "LLR801": [
+   {
+    "file": "LLR801-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 902,
+    "height": 71
+   },
+   {
+    "file": "LLR801-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 25,
+    "width": 870,
+    "height": 245
+   }
+  ],
+  "LLR802": [
+   {
+    "file": "LLR802-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 902,
+    "height": 71
+   },
+   {
+    "file": "LLR802-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 25,
+    "width": 870,
+    "height": 197
+   }
+  ],
+  "LLR803": [
+   {
+    "file": "LLR803-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 896,
+    "height": 70
+   },
+   {
+    "file": "LLR803-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 25,
+    "width": 870,
+    "height": 224
+   }
+  ],
+  "LLR804": [
+   {
+    "file": "LLR804-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 821,
+    "height": 34
+   },
+   {
+    "file": "LLR804-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 25,
+    "width": 870,
+    "height": 139
+   }
+  ],
+  "LLR805": [
+   {
+    "file": "LLR805-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 903,
+    "height": 65
+   },
+   {
+    "file": "LLR805-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 25,
+    "width": 870,
+    "height": 139
+   }
+  ],
+  "LLR900": [
+   {
+    "file": "LLR900-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 679,
+    "height": 34
+   },
+   {
+    "file": "LLR900-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 25,
+    "width": 909,
+    "height": 982
+   }
+  ],
+  "LLR921": [
+   {
+    "file": "LLR921-c.webp",
+    "title": "הסעיף בא-17",
+    "page": 10,
+    "width": 903,
+    "height": 64
+   },
+   {
+    "file": "LLR921-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 26,
+    "width": 909,
+    "height": 107
+   }
+  ],
+  "LLP3000": [
+   {
+    "file": "LLP3000-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 31,
+    "width": 904,
+    "height": 110
+   }
+  ],
+  "LLP3001": [
+   {
+    "file": "LLP3001-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 31,
+    "width": 904,
+    "height": 106
+   }
+  ],
+  "LLP3002": [
+   {
+    "file": "LLP3002-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 31,
+    "width": 904,
+    "height": 105
+   }
+  ],
+  "LLP3003": [
+   {
+    "file": "LLP3003-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 31,
+    "width": 904,
+    "height": 105
+   }
+  ],
+  "LLP3004": [
+   {
+    "file": "LLP3004-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 31,
+    "width": 904,
+    "height": 106
+   }
+  ],
+  "LLP3005": [
+   {
+    "file": "LLP3005-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 31,
+    "width": 904,
+    "height": 106
+   }
+  ],
+  "LLP3006": [
+   {
+    "file": "LLP3006-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 31,
+    "width": 904,
+    "height": 105
+   }
+  ],
+  "LLP3007": [
+   {
+    "file": "LLP3007-r.webp",
+    "title": "השורה בטבלת הקואורדינטות",
+    "page": 31,
+    "width": 904,
+    "height": 106
+   }
+  ]
+ }
+}
