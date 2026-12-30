@@ -123,7 +123,7 @@ _STATIC: dict[str, PageMeta] = {
     "/projects/crime": PageMeta(
         title=CRIME_TITLE,
         description=("תיקי חקירה שפתחה משטרת ישראל, לפי יישוב, אזור סטטיסטי, תחנה וסוג עבירה: "
-                     "מפה, מגמה לאורך השנים, השוואה בין יישובים וטבלה להורדה."),
+                     "מפה, מגמה, השוואה וטבלה להורדה. וגם נתוני פשיעה מסקר הלמ\"ס: כמה נפגעו וכמה דיווחו."),
         canonical_path="/projects/crime",
     ),
     "/projects/crime/guide": PageMeta(
