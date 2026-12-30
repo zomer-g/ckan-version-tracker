@@ -103,6 +103,17 @@ const OSM_BADGE: Badge = {
   bg: "var(--tint-good-bg)", fg: "var(--success)", accent: "var(--tint-good-bd)",
 };
 
+// Table kinds that are not tracked datasets: no source page, no source_type that
+// sourceBadgeFor knows (it would call them all DATA.GOV.IL). Read by both the
+// table list and the header of the selected table, so the two cannot disagree.
+const BADGE_BY_KIND: Partial<Record<CatalogTable["kind"], Badge>> = {
+  knesset: KNESSET_DB_BADGE,
+  odata: ODATA_BADGE,
+  ocal: OCAL_BADGE,
+  over: OVER_BADGE,
+  osm: OSM_BADGE,
+};
+
 // The processed (non-official-source) badges, rendered below the divider.
 const PROCESSED_BADGE_IDS = new Set(["odata", "ocal", "over", "osm"]);
 
@@ -246,11 +257,8 @@ const FILTER_FACETS: FilterFacet[] = [
 ];
 
 function badgeOf(t: CatalogTable): Badge {
-  if (t.kind === "knesset") return KNESSET_DB_BADGE;
-  if (t.kind === "odata") return ODATA_BADGE;
-  if (t.kind === "ocal") return OCAL_BADGE;
-  if (t.kind === "over") return OVER_BADGE;
-  if (t.kind === "osm") return OSM_BADGE;
+  const fixed = BADGE_BY_KIND[t.kind];
+  if (fixed) return fixed;
   const b = sourceBadgeFor(t.source_type, t.organization, t.ckan_id);
   return { id: b.id, label: b.label, bg: b.bg, fg: b.fg, accent: b.accent };
 }
@@ -1978,14 +1986,12 @@ export default function DataSqlPage() {
                   </div>
                 </div>
                 <div className="flex" style={{ gap: "0.4rem", alignItems: "center", flexWrap: "wrap" }}>
-                  {/* Knesset is the ONE special case; everything else — datasets
-                      and mirrored idx layers alike — carries a real source chip.
-                      Written the other way round before, so when kind "index"
-                      appeared it fell into the else branch and every GovMap
-                      layer was labelled "מסד הנתונים של הכנסת". */}
-                  {selectedTable.kind === "knesset" ? (
-                    <span style={{ display: "inline-block", padding: "0.3rem 0.7rem", borderRadius: 9999, fontSize: "0.8rem", fontWeight: 700, background: KNESSET_DB_BADGE.bg, color: KNESSET_DB_BADGE.fg }}>
-                      {KNESSET_DB_BADGE.label}
+                  {/* Kinds with a fixed badge get a plain pill; datasets and
+                      mirrored idx layers carry a real source chip, which links
+                      to the source's page. */}
+                  {BADGE_BY_KIND[selectedTable.kind] ? (
+                    <span style={{ display: "inline-block", padding: "0.3rem 0.7rem", borderRadius: 9999, fontSize: "0.8rem", fontWeight: 700, background: badgeOf(selectedTable).bg, color: badgeOf(selectedTable).fg }}>
+                      {badgeOf(selectedTable).label}
                     </span>
                   ) : (
                     <SourceChip sourceType={selectedTable.source_type} organization={selectedTable.organization} ckanId={selectedTable.ckan_id} size="md" />
