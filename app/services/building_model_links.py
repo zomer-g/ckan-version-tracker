@@ -32,7 +32,8 @@ REACH_DEG = 0.012            # no model reaches further than this from its point
 
 
 def link_sql() -> str:
-    """$1 model ids, $2 footprints as WKT -> every parcel a footprint touches."""
+    """$1 model ids, $2 footprints as WKT -> every parcel a footprint touches, and on each row the
+    footprint as one shape (``outline``). A model on no parcel comes once, with no parcel."""
     from app.services import postgis_schema
     from app.services.index_mirror import GEOM_SRID
     from app.services.nadlan_index import PARCELS_SRC, _t
@@ -41,15 +42,18 @@ def link_sql() -> str:
         WITH m AS (SELECT * FROM unnest($1::text[], $2::text[]) AS t(id, wkt)),
         g AS MATERIALIZED (
             SELECT id, {pg}.ST_UnaryUnion({pg}.ST_MakeValid(
-                       {pg}.ST_SetSRID({pg}.ST_GeomFromText(wkt), {GEOM_SRID}))) AS geom FROM m)
-        SELECT g.id, x.pk AS parcel_key, max(x.a / nullif({pg}.ST_Area(g.geom), 0)) AS share
+                       {pg}.ST_SetSRID({pg}.ST_GeomFromText(wkt), {GEOM_SRID}))) AS geom FROM m),
+        p AS (SELECT g.id, x.pk AS parcel_key, max(x.a / nullif({pg}.ST_Area(g.geom), 0)) AS share
         FROM g CROSS JOIN LATERAL (
             SELECT public.over_parcel_key(s."GUSH_NUM", s."GUSH_SUFFI", s."PARCEL") AS pk,
                    {pg}.ST_Area({pg}.ST_Intersection({pg}.ST_MakeValid(s.geom), g.geom)) AS a
             FROM {_t(PARCELS_SRC)} s
             WHERE s.geom OPERATOR({pg}.&&) g.geom) x
         WHERE x.a > 0 AND x.pk IS NOT NULL
-        GROUP BY 1, 2"""
+        GROUP BY 1, 2)
+        SELECT g.id, p.parcel_key, p.share, CASE WHEN NOT {pg}.ST_IsEmpty(g.geom) THEN
+               {pg}.ST_AsText({pg}.ST_Multi({pg}.ST_CollectionExtract(g.geom, 3)), 7) END AS outline
+        FROM g LEFT JOIN p ON p.id = g.id"""
 
 
 def parse_key(key: str) -> tuple[int, int, int] | None:
@@ -64,14 +68,17 @@ def choose(rows: list[tuple[str, float]]) -> list[tuple[str, float]]:
     return [r for r in rows if r[1] >= MIN_SHARE]
 
 
-async def _parcels(items: list[tuple[str, list]]) -> dict[str, list[tuple[str, float]]]:
+async def _parcels(items: list[tuple[str, list]]) -> dict[str, tuple[list[tuple[str, float]], str | None]]:
+    """model id -> (its parcels, its outline as WKT)."""
     from app.services import nadlan_query
     rows = await nadlan_query._fetch(
         link_sql(), [i for i, _ in items], [B.footprint_wkt(f) for _, f in items])
     out: dict[str, list] = {i: [] for i, _ in items}
+    shape: dict[str, str | None] = {}
     for r in rows:
         out[r["id"]].append((r["parcel_key"], r["share"]))
-    return {i: choose(v) for i, v in out.items()}
+        shape[r["id"]] = r["outline"]
+    return {i: (choose(v), shape.get(i)) for i, v in out.items()}
 
 
 async def link_pending(limit: int = 2000) -> int:
@@ -111,8 +118,10 @@ async def link_pending(limit: int = 2000) -> int:
                     .values(footprint=prints, parcels_at=now))
                 if not hit.rowcount or mid not in found:
                     continue
+                keys, shape = found[mid]
+                await db.execute(update(BuildingModel).where(BuildingModel.id == mid).values(outline_wkt=shape))
                 await db.execute(delete(BuildingModelParcel).where(BuildingModelParcel.model_id == mid))
-                for key, share in found[mid]:
+                for key, share in keys:
                     g, s, h = parse_key(key)
                     db.add(BuildingModelParcel(model_id=mid, parcel_key=key, gush=g, gush_suffix=s,
                                                helka=h, share=round(share, 4)))
@@ -183,7 +192,8 @@ async def for_parcels(keys: list[str], point: tuple[float, float] | None = None,
 
 def _light(floors: bool):
     from sqlalchemy.orm import defer
-    return () if floors else (defer(BuildingModel.body),)
+    light = (defer(BuildingModel.facts), defer(BuildingModel.outline_wkt))
+    return light if floors else (*light, defer(BuildingModel.body))
 
 
 async def at_point(lat: float, lon: float) -> list[dict]:

@@ -230,7 +230,7 @@ async def list_models(
     plans = (select(func.count()).select_from(BuildingModelPlan)
              .where(BuildingModelPlan.model_id == BuildingModel.id).scalar_subquery())
     rows = (await db.execute(
-        select(BuildingModel, plans).options(defer(BuildingModel.body), *([] if sketch else [defer(BuildingModel.sketch)])).where(*where)
+        select(BuildingModel, plans).options(defer(BuildingModel.body), defer(BuildingModel.facts), defer(BuildingModel.outline_wkt), *([] if sketch else [defer(BuildingModel.sketch)])).where(*where)
         .order_by(BuildingModel.name, BuildingModel.id).limit(limit).offset(offset))).all()
     by = {c: n for c, n, *_ in counts}
     at = dict(by)
@@ -585,7 +585,7 @@ async def put_model(request: Request, model_id: str, body: ModelIn,
     m.status, m.missing_plan, m.body = body.status, missing, b
     m.updated_at, m.updated_by = now, f"api-key:{key.label}"[:255]
     # Its parcels are looked up again by the scheduler (services/building_model_links).
-    m.footprint, m.parcels_at = B.footprint(b), None
+    m.footprint, m.outline_wkt, m.parcels_at = B.footprint(b), None, None
     # An upload with no ``catalog`` leaves what was stated before; {} takes it back.
     if stated is None:
         stated = m.stated

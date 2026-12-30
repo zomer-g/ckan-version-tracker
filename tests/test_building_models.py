@@ -342,7 +342,8 @@ def parcels(monkeypatch):
         assert all(w.startswith("GEOMETRYCOLLECTION(POLYGON((") for w in wkts)
         if "p-bad" in ids:
             raise RuntimeError("invalid outline")
-        return [{"id": i, "parcel_key": k, "share": s} for i in ids for k, s in on.get(i, [])]
+        return [{"id": i, "parcel_key": k, "share": s, "outline": f"MULTIPOLYGON {i}"}
+                for i in ids for k, s in on.get(i, [(None, None)])]
     monkeypatch.setattr(nadlan_query, "is_ready", ready)
     monkeypatch.setattr(nadlan_query, "_fetch", fetch)
     return asked

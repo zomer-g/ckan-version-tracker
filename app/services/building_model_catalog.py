@@ -20,7 +20,7 @@ from app.services import building_models as B
 from app.services.building_model_sketch import sketch
 from app.services.hebrew_search import keys, tokens
 
-RULES = 2          # 2: the small shape of the cards' pictures
+RULES = 3          # 2: the small shape of the cards' pictures; 3: facts
 UNKNOWN = "unknown"
 _UNKNOWN = {UNKNOWN: "לא ידוע"}
 
@@ -217,13 +217,63 @@ def _search_text(city: str, place: str, m: dict, system: str) -> str:
     return text
 
 
+#: How a building was put on the map (the model's ``place``), and what its ``era`` says.
+LOCATED = {"grid": "לפי רשת הקואורדינטות שבתוכנית", "gis": "לפי מתאר הבניין במפת הוועדה המקומית",
+           "parcel": "לפי גבולות החלקה", "osm": "הותאם למתאר הבניין ב-OpenStreetMap", "hand": "סומן ידנית, משוער"}
+ERAS = {"oct7": "עמד ב-7.10.2023", "later": "נבנה אחרי 7.10.2023"}
+
+
+def _number(v) -> float | None:
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _said(v) -> str | None:
+    return " ".join(v.split()) or None if isinstance(v, str) else None
+
+
+def height(m: dict) -> float | None:
+    """The model's height as the map's card and the model's page give it: from the plan's 0.00, or
+    from the lowest part when all of it is higher. With no plan 0.00 is the ground, so a roof on
+    posts is as high as its top. None for a building that is wholly under its 0.00."""
+    low = 0 if B.no_plan(m) else max(0, min(f["b"] for f in m["f"]))
+    h = round(max(f["t"] for f in m["f"]) - low, 2)
+    return h if h > 0 else None
+
+
+def facts(city: str, m: dict, v: dict) -> dict:
+    """What the console's table shows of a model beyond its columns (view ``over_building_models``):
+    the words of its categories, and what the model holds only inside its body. ``v`` is what
+    ``values`` found. What is not known is left out."""
+    label = lambda facet, k: None if k in (None, UNKNOWN) else FACETS[facet][1][k]  # noqa: E731
+    kinds = {f["k"] for f in m["f"]}
+    area, vol = m.get("area"), m.get("vol") if isinstance(m.get("vol"), dict) else {}
+    source = lambda k: _said(vol[k][0]) if isinstance(vol.get(k), list) and vol[k] else None  # noqa: E731
+    out = {
+        "place_name": label("place", v["place"]), "city_name": B.CITIES[city].name,
+        "archive_name": None if v["basis"] == "no_plan" else B.CITIES[city].archive,
+        "basis_name": label("basis", v["basis"]), "system_name": label("system", v["system"]),
+        "use_names": "; ".join(filter(None, (label("use", u) for u in v["uses"].split()))) or None,
+        "permit_name": label("permit", v["permit"]), "request_status": _said(m.get("st")),
+        "height_m": height(m), "top_above_sea_m": round(m["zero"] + max(f["t"] for f in m["f"]), 2),
+        "zero_estimated": bool(m.get("zest")),
+        "has_basement": "basement" in kinds or bool(m.get("below")), "sloped_roof": "roof" in kinds,
+        "area_m2": _number(area[0]) if isinstance(area, list) and area else None, "parts": len(m["f"]),
+        "located_by": LOCATED.get(m.get("place")), "location_accuracy_m": _number(m.get("place_m")),
+        "era_name": ERAS.get(m.get("era")), "second_tik": _said(m.get("tik2")),
+        "outline_source": source("outline"), "height_source": source("heights"),
+        "note": ". ".join(t.rstrip(".") for t in (_said(m.get("tag")), _said(m.get("more"))) if t) or None,
+    }
+    return {k: x for k, x in out.items() if x is not None}
+
+
 def values(city: str, m: dict, plans: int, stated: dict | None) -> dict:
     """The catalogue's columns for one row of ``building_models``."""
     v = {**derive(city, m), **(stated or {})}
     use = v.pop("use")
     place = B.place_of(city, m["id"])[0]
+    v |= {"uses": f" {' '.join([use] if isinstance(use, str) else use)} ", "place": place}
     return {
-        **v, "uses": f" {' '.join([use] if isinstance(use, str) else use)} ", "place": place,
+        **v, "facts": facts(city, m, v),
         "plan_file": "attached" if plans else "no_plan" if v["basis"] == "no_plan" else "not_attached",
         "search": _search_text(city, place, m, v["system"]), "stated": stated or None, "catalog_rules": RULES,
         "sketch": sketch(m),

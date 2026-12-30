@@ -14,7 +14,7 @@ See app/api/building_models.py and app/services/building_models.py.
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import (BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String,
+from sqlalchemy import (BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text,
                         UniqueConstraint)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -88,6 +88,8 @@ class BuildingModel(Base):
     updated_by: Mapped[str | None] = mapped_column(String(255))
     # The outer outlines on the ground, [[lng, lat], ...] each (services/building_models.footprint).
     footprint: Mapped[list | None] = mapped_column(JSONB)
+    # The same outlines joined into one shape, WKT, made with the parcels.
+    outline_wkt: Mapped[str | None] = mapped_column(Text)
     # When its parcels were last looked up; NULL: waiting (services/building_model_links).
     parcels_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The catalogue (services/building_model_catalog): a key of its FACETS each, never free text.
@@ -105,6 +107,8 @@ class BuildingModel(Base):
     stated: Mapped[dict | None] = mapped_column(JSONB)
     # The building made small, for the pictures of the list (services/building_model_sketch).
     sketch: Mapped[dict | None] = mapped_column(JSONB)
+    # What the SQL console shows of it beyond these columns (services/building_model_catalog.facts).
+    facts: Mapped[dict | None] = mapped_column(JSONB)
     # The version of the rules the row was filled by; another one or NULL: waiting.
     catalog_rules: Mapped[int | None] = mapped_column(Integer)
 

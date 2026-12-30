@@ -337,7 +337,7 @@ _OVER_TITLES = {
     "over_engagements": "דוחות התקשרויות — כל שורות הדוחות הרבעוניים של משרדי הממשלה, בפורמט אחיד",
     "over_engagement_files": "דוחות התקשרויות — קבצי המקור ומיפוי הכותרות של כל קובץ",
     # Building models and their permit plans: views, alembic 088.
-    "over_building_models": "מודלים של בניינים: המודלים שבאתר, עם הקטגוריות של כל אחד (על מה מבוסס, מערכת הארכיון, שימוש, שנה, קומות)",
+    "over_building_models": "מודלים של בניינים: כל המודלים התלת-ממדיים (מיקום, גוש וחלקה, קומות, גובה, שימוש, תוכנית ומתאר למפה)",
     "over_building_files": "מודלים של בניינים: תיקי בניין שהתוכניות שלהם שמורות כאן, גם בלי מודל",
     "over_building_plans": "מודלים של בניינים: קובצי התוכניות, עם קישור להורדה",
     "over_building_model_plans": "מודלים של בניינים: איזה מודל נבנה מאיזו תוכנית ומאיזה עמוד",
@@ -391,7 +391,7 @@ async def _over_index_records() -> list[dict]:
     # The price-transparency uniform tables: VIEWS that put every retail
     # chain's tables into one schema (app/services/prices_unified.py). Also
     # built BY גרסאות לעם, so they sit with its processed indexes.
-    from app.services import address_extended, prices_unified, union_views
+    from app.services import address_extended, building_model_views, prices_unified, union_views
     from app.services.crime import police_layers
     # A dataset split into one table per resource, joined back into one view
     # with the split's dimension as a column (app/services/union_views.py).
@@ -435,6 +435,9 @@ async def _over_index_records() -> list[dict]:
                 columns, police_layers.captions([c["name"] for c in columns]))
         if table == address_extended.VIEW:
             columns = column_aliases.apply(columns, address_extended.CAPTIONS)
+        building = building_model_views.VIEWS.get(table)
+        if building:
+            columns = column_aliases.apply(columns, building[1])
         if spec:
             captions = {c[0]: c[2] for c in prices_unified.COMMON + spec["columns"]}
             columns = column_aliases.apply(columns, captions)
@@ -444,7 +447,7 @@ async def _over_index_records() -> list[dict]:
             "kind": "over",
             "title": (f"שקיפות מחירים — {spec['title']} (טבלה אחידה)" if spec
                       else crime["title"] if crime else _OVER_TITLES.get(table, table)),
-            "description": (crime["description"] if crime else spec["description"] + " כל הרשתות בסכמה אחת; ב-prices_market "
+            "description": (crime["description"] if crime else building[0] if building else spec["description"] + " כל הרשתות בסכמה אחת; ב-prices_market "
                             "סננו לפי item_code_bare / chain+store_id, לא סריקה מלאה."
                             if spec else "גרסאות לעם (over.org.il) — אינדקס מעובד"),
             "dataset_id": None,
@@ -453,7 +456,8 @@ async def _over_index_records() -> list[dict]:
             "ckan_id": None,
             "source_type": "over",
             "source_url": ("https://www.over.org.il/projects/prices?tab=table" if spec
-                           else "https://www.over.org.il/projects/crime" if crime else "https://www.over.org.il/data"),
+                           else "https://www.over.org.il/projects/crime" if crime
+                           else building_model_views.SOURCE_URL if building else "https://www.over.org.il/data"),
             "tags": [],
             "columns": columns,
             "est_rows": est.get(table),
