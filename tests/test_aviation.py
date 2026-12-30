@@ -129,7 +129,11 @@ def test_heights_say_what_the_source_said():
     assert sum(p["upper"] == "ללא הגבלת גובה" for p in areas) == 9
     assert all("lower" not in p for p in props("airfields") + props("cvfr_routes"))
     assert next(p for p in props("airfields") if p["designator"] == "LLHZ")["elevation"].startswith("121 ")
-    # two heights the extraction read wrongly, as the page has them (READ_AGAIN)
+    # heights the extraction read wrongly, as the page has them (READ_AGAIN)
+    low = {p["designator"]: p for p in props("airfields") if p.get("designator") in ("LLMZ", "LLEY")}
+    assert {c: p["elevation"] for c, p in low.items()} == {
+        "LLMZ": "1,233 רגל מתחת לפני הים", "LLEY": "177 רגל מתחת לפני הים"}
+    assert all("limits_note" not in p for p in low.values())
     kziot = next(p for p in props("airfields") if p["designator"] == "LLKZ")
     assert kziot["elevation"] == "כ-900 רגל מעל פני הים" and "limits_note" not in kziot
     hadassah = {p["name"]: p["elevation"] for p in props("helipads") if p["designator"] == "LLHD"}

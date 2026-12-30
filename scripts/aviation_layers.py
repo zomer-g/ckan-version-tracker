@@ -21,12 +21,17 @@ STATUS = {"תואם": "matched", "סתירה": "review", "לא נבדק מול �
 # Shapes that cross themselves, which the extraction did not flag.
 CROSSED = {"aip-il:LLP2077", "aip-il:ctr:CTR-LLHZ-הרצליה"}
 CROSSED_NOTE = "הצורה שבמקור חוצה את עצמה"
+FROM_PAGE = "הגובה נקרא מהעמוד עצמו, כי בטקסט של הקובץ הוא משובש"
 # Heights the extraction read wrongly, read again from the page itself: (what it says now, what to change).
 READ_AGAIN = {
     "aip-il:helipad:LLHD-2": ({"elevation": "2,088 רגל מעל פני הים"}, {"elevation": "2,379 רגל מעל פני הים"}),
     "aip-il:airfield:LLKZ": ({"limits_note": "גובה פני השטח: כ - 099 רגל מ עפ\"י."},
                              {"limits_note": None, "elevation": "כ-900 רגל מעל פני הים",
-                              "review_reasons": "הגובה נקרא מהעמוד עצמו, כי בטקסט של הקובץ הוא משובש"}),
+                              "review_reasons": FROM_PAGE}),
+    "aip-il:airfield:LLMZ": ({"limits_note": "גובה פני השטח: 233 1 (-) רגל מתחת לפני הים.)( הערה:"},
+                             {"limits_note": None, "elevation": "1,233 רגל מתחת לפני הים", "review_reasons": FROM_PAGE}),
+    "aip-il:airfield:LLEY": ({"limits_note": "גובה פני השטח: 177 (- רגל ( מתחת לפני הים.))"},
+                             {"limits_note": None, "elevation": "177 רגל מתחת לפני הים", "review_reasons": FROM_PAGE}),
 }
 
 
