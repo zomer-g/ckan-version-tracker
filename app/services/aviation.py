@@ -48,6 +48,29 @@ def layer_path(key: str) -> Path | None:
                  if x["key"] == key), None)
 
 
+@lru_cache(8)
+def sources(key: str) -> dict | None:
+    """The pictures of the passages a layer's records were read from, or None when
+    the layer has none. Written by scripts/aviation_source_cuts.py."""
+    if layer_path(key) is None:
+        return None
+    path = LAYERS / "source" / f"{key}.json"
+    if not path.exists():
+        return None
+    out = json.loads(path.read_text(encoding="utf-8"))
+    for pictures in out["areas"].values():
+        for p in pictures:
+            p["url"] = f"/api/aviation/sources/{key}/{p['file']}"
+    return out
+
+
+def source_path(key: str, file: str) -> Path | None:
+    """One picture of ``sources``. The name is matched, never joined as given."""
+    found = sources(key)
+    return next((LAYERS / "source" / key / p["file"] for v in found["areas"].values()
+                 for p in v if p["file"] == file), None) if found else None
+
+
 def shape(wkt: str | None) -> dict | None:
     """GeoJSON of the two shapes the collector writes, POLYGON and MULTIPOINT."""
     m = re.fullmatch(r"(POLYGON|MULTIPOINT) \(\((.*)\)\)", (wkt or "").strip(), re.S)
