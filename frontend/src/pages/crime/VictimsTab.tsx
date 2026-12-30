@@ -6,7 +6,7 @@
  * never drawn on one chart, and only three household offences are set beside
  * the police's cases: in the others the units are too far apart.
  */
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Failed, Ltr, useCrime } from "./police";
 import { Bars, LineChart, SURVEY_CSS, Value, YearTable, count, percent, type Figure, type Quality } from "./SurveyCharts";
 
@@ -58,6 +58,7 @@ function Survey({ data }: { data: Victims }) {
   const why = pick("why", ["theft", ...data.person, ...data.household]);
   const short = (o: string) => data.offences[o];
   const last = YEARS[YEARS.length - 1];
+  const told = (o: string) => at(last, "8.2", o, "all", "reported_percent");
 
   const offences = unit === "person" ? data.person : data.household;
   const lines = offences.map((o, i) => ({
@@ -137,6 +138,23 @@ function Survey({ data }: { data: Victims }) {
       </div>
 
       <div className="card">
+        <h2>בין פשיעה לאכיפה</h2>
+        <p>
+          הסקר סופר נפגעים. נתוני המשטרה סופרים תיקים שנפתחו, ורוב הפגיעות לא מדווחות למשטרה. בסקר <Ltr>{last}</Ltr> דיווחו
+          למשטרה <Value f={told("theft")} format={percent} /> מנפגעי הגנבה, <Value f={told("violence")} format={percent} /> מנפגעי
+          האלימות או האיום ו-<Value f={told("cyber")} format={percent} /> מנפגעי העבירות המקוונות. בגנבת מכונית
+          דיווחו <Value f={told("car_theft")} format={percent} />.
+        </p>
+        <ul style={{ paddingInlineStart: "1.25rem" }}>
+          <li><b>יותר תיקים אינם בהכרח יותר פשיעה.</b> מספר התיקים עולה גם כשיותר נפגעים מדווחים, או כשהמשטרה יוזמת יותר אכיפה.</li>
+          <li><b>עבירות בלי נפגע שמתלונן</b>, כמו סמים, אינן בסקר. מספר התיקים בהן תלוי בעיקר בפעילות המשטרה.</li>
+          <li><b>הסקר נעצר בדיווח.</b> הוא לא שואל אם נתפס חשוד או הוגש כתב אישום. נתוני המשטרה על מה שקרה אחר כך
+            נמצאים בלשונית <Link to="/projects/crime?tab=outcomes">אחרי התיק</Link>.</li>
+        </ul>
+        <p style={{ marginBottom: 0 }}><Link to="/projects/crime/enforcement">פשיעה או אכיפה: ההסבר המלא</Link></p>
+      </div>
+
+      <div className="card">
         <h2>דיווח למשטרה</h2>
         <div className="crime-pick"><YearPick year={year} set={set} /></div>
         <div className="crime-two">
@@ -159,6 +177,13 @@ function Survey({ data }: { data: Victims }) {
               key: m, name, ...at(year, data.person.includes(why) ? "1.5" : "2.3", why, "all", m),
             }))} />
             <p className="text-muted text-sm">מתוך הנפגעים שלא דיווחו.</p>
+          </div>
+          <div>
+            <h3>מרוצים מטיפול המשטרה</h3>
+            <Bars max={100} format={percent} bars={[...data.person, ...data.household].map((o) => ({
+              key: o, name: short(o), ...at(year, data.person.includes(o) ? "1.5" : "2.3", o, "all", "satisfied"),
+            }))} />
+            <p className="text-muted text-sm">מתוך הנפגעים שדיווחו.</p>
           </div>
         </div>
       </div>
