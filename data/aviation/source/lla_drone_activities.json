@@ -1,0 +1,235 @@
+{
+ "areas": {
+  "LLA100": [
+   {
+    "file": "LLA100-p1.webp",
+    "title": "עמוד הפעילות",
+    "page": 1,
+    "width": 1100,
+    "height": 1672
+   }
+  ],
+  "LLA102": [
+   {
+    "file": "LLA102-p2.webp",
+    "title": "עמוד הפעילות",
+    "page": 2,
+    "width": 1100,
+    "height": 1689
+   },
+   {
+    "file": "LLA102-p3.webp",
+    "title": "עמוד הפעילות",
+    "page": 3,
+    "width": 1100,
+    "height": 720
+   }
+  ],
+  "LLA103": [
+   {
+    "file": "LLA103-p4.webp",
+    "title": "עמוד הפעילות",
+    "page": 4,
+    "width": 1100,
+    "height": 1689
+   }
+  ],
+  "LLA104": [
+   {
+    "file": "LLA104-p5.webp",
+    "title": "עמוד הפעילות",
+    "page": 5,
+    "width": 1100,
+    "height": 1723
+   },
+   {
+    "file": "LLA104-p6.webp",
+    "title": "עמוד הפעילות",
+    "page": 6,
+    "width": 1100,
+    "height": 1492
+   }
+  ],
+  "LLA105": [
+   {
+    "file": "LLA105-p7.webp",
+    "title": "עמוד הפעילות",
+    "page": 7,
+    "width": 1100,
+    "height": 1615
+   }
+  ],
+  "LLA106": [
+   {
+    "file": "LLA106-p8.webp",
+    "title": "עמוד הפעילות",
+    "page": 8,
+    "width": 1100,
+    "height": 1610
+   }
+  ],
+  "LLA107": [
+   {
+    "file": "LLA107-p9.webp",
+    "title": "עמוד הפעילות",
+    "page": 9,
+    "width": 1100,
+    "height": 1681
+   }
+  ],
+  "LLA108": [
+   {
+    "file": "LLA108-p10.webp",
+    "title": "עמוד הפעילות",
+    "page": 10,
+    "width": 1100,
+    "height": 1457
+   }
+  ],
+  "LLA200": [
+   {
+    "file": "LLA200-p1.webp",
+    "title": "עמוד הפעילות",
+    "page": 1,
+    "width": 1100,
+    "height": 1672
+   },
+   {
+    "file": "LLA200-p2.webp",
+    "title": "עמוד הפעילות",
+    "page": 2,
+    "width": 1100,
+    "height": 622
+   }
+  ],
+  "LLA201": [
+   {
+    "file": "LLA201-p3.webp",
+    "title": "עמוד הפעילות",
+    "page": 3,
+    "width": 1100,
+    "height": 1622
+   }
+  ],
+  "LLA202": [
+   {
+    "file": "LLA202-p4.webp",
+    "title": "עמוד הפעילות",
+    "page": 4,
+    "width": 1100,
+    "height": 1651
+   }
+  ],
+  "LLA204|אזור ירושלים": [
+   {
+    "file": "LLA204-p5.webp",
+    "title": "עמוד הפעילות",
+    "page": 5,
+    "width": 1100,
+    "height": 1637
+   },
+   {
+    "file": "LLA204-p6.webp",
+    "title": "עמוד הפעילות",
+    "page": 6,
+    "width": 1100,
+    "height": 1111
+   }
+  ],
+  "LLA204|אזור ירושלים – נתיב הסטף": [
+   {
+    "file": "LLA204-p5.webp",
+    "title": "עמוד הפעילות",
+    "page": 5,
+    "width": 1100,
+    "height": 1637
+   },
+   {
+    "file": "LLA204-p6.webp",
+    "title": "עמוד הפעילות",
+    "page": 6,
+    "width": 1100,
+    "height": 1111
+   }
+  ],
+  "LLA205": [
+   {
+    "file": "LLA205-p7.webp",
+    "title": "עמוד הפעילות",
+    "page": 7,
+    "width": 1100,
+    "height": 1644
+   }
+  ],
+  "LLA300": [
+   {
+    "file": "LLA300-p1.webp",
+    "title": "עמוד הפעילות",
+    "page": 1,
+    "width": 1100,
+    "height": 1713
+   }
+  ],
+  "LLA301": [
+   {
+    "file": "LLA301-p2.webp",
+    "title": "עמוד הפעילות",
+    "page": 2,
+    "width": 1100,
+    "height": 1689
+   }
+  ],
+  "LLA302": [
+   {
+    "file": "LLA302-p3.webp",
+    "title": "עמוד הפעילות",
+    "page": 3,
+    "width": 1100,
+    "height": 1464
+   }
+  ],
+  "LLA303": [
+   {
+    "file": "LLA303-p4.webp",
+    "title": "עמוד הפעילות",
+    "page": 4,
+    "width": 1100,
+    "height": 1673
+   }
+  ],
+  "LLA304": [
+   {
+    "file": "LLA304-p5.webp",
+    "title": "עמוד הפעילות",
+    "page": 5,
+    "width": 1100,
+    "height": 1702
+   },
+   {
+    "file": "LLA304-p6.webp",
+    "title": "עמוד הפעילות",
+    "page": 6,
+    "width": 1100,
+    "height": 317
+   }
+  ],
+  "LLA305": [
+   {
+    "file": "LLA305-p7.webp",
+    "title": "עמוד הפעילות",
+    "page": 7,
+    "width": 1100,
+    "height": 1656
+   }
+  ],
+  "LLA307": [
+   {
+    "file": "LLA307-p8.webp",
+    "title": "עמוד הפעילות",
+    "page": 8,
+    "width": 1100,
+    "height": 1668
+   }
+  ]
+ }
+}

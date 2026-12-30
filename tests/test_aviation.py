@@ -208,25 +208,41 @@ def test_only_listed_layers_are_served(client, key):
     assert client.get(f"/api/aviation/layers/{key}.geojson").status_code == 404
 
 
-def test_the_source_passages(client):
-    """Every area read from chapter א-17 has its row; each picture is there and its size is right."""
-    out = client.get("/api/aviation/sources/restricted_areas.json").json()
-    layer = client.get("/api/aviation/layers/restricted_areas.geojson").json()
-    page = {f["properties"]["designator"]: f["properties"] for f in layer["features"]}
-    assert set(out["areas"]) == {c for c, p in page.items() if p["source_url"].split("#")[0] == out["url"]}
-    assert len(out["areas"]) == 91
-    for code, pictures in out["areas"].items():
-        kinds = {p["file"].removeprefix(code)[:2]: p for p in pictures}
-        assert kinds["-r"]["page"] == page[code]["source_page"], code
-        for p in pictures:
-            body = aviation.source_path("restricted_areas", p["file"]).read_bytes()
-            assert body[8:16] == b"WEBPVP8L", p
-            bits = int.from_bytes(body[21:25], "little")
-            assert ((bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1) == (p["width"], p["height"])
-    r = client.get(out["areas"]["LLP13"][0]["url"])
+def _webp_size(body):
+    if body[12:16] == b"VP8L":
+        bits = int.from_bytes(body[21:25], "little")
+        return (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1
+    assert body[12:16] == b"VP8 "
+    return int.from_bytes(body[26:28], "little") & 0x3FFF, int.from_bytes(body[28:30], "little") & 0x3FFF
+
+
+@pytest.mark.parametrize("key,missing", [("restricted_areas", {"LLR01", "LLR02"}), ("drone_prohibited_areas", set()),
+                                         ("drone_flying_areas", set()), ("lla_drone_activities", set()),
+                                         ("nature_areas", set()), ("airfields", set()), ("helipads", set()),
+                                         ("offshore_rigs", set())])
+def test_the_source_passages(client, key, missing):
+    """Every record has the passage of its own page (the two read from the English AIP
+    have none); each picture is there, its size is right, and none is left over."""
+    out = client.get(f"/api/aviation/sources/{key}.json").json()
+    records = [f["properties"] for f in client.get(f"/api/aviation/layers/{key}.geojson").json()["features"]]
+    codes = [p.get("designator") for p in records]
+    found, none = set(), set()
+    for p in records:
+        code = p.get("designator")
+        name = code if code and codes.count(code) == 1 else f"{code}|{p['name']}" if code else p["name"]
+        if name not in out["areas"]:
+            none.add(name)
+            continue
+        found.add(name)
+        assert p["source_page"] in {x["page"] for x in out["areas"][name]}, name
+    assert none == missing and found == set(out["areas"])
+    pictures = {p["file"]: p for v in out["areas"].values() for p in v}
+    folder = aviation.LAYERS / "source" / key
+    assert {f.name for f in folder.iterdir()} == set(pictures)
+    for p in pictures.values():
+        assert _webp_size((folder / p["file"]).read_bytes()) == (p["width"], p["height"]), p
+    r = client.get(p["url"])
     assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
-    files = {f.name for f in (aviation.LAYERS / "source" / "restricted_areas").iterdir()}
-    assert files == {p["file"] for v in out["areas"].values() for p in v}
 
 
 @pytest.mark.parametrize("path", ["tma.json", "plans.json", "restricted_areas/LLP99-r.webp",

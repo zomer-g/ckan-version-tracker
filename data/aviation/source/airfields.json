@@ -1,0 +1,211 @@
+{
+ "areas": {
+  "LLHZ": [
+   {
+    "file": "LLHZ-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 928,
+    "height": 1321
+   }
+  ],
+  "LLHA": [
+   {
+    "file": "LLHA-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 921,
+    "height": 1357
+   }
+  ],
+  "LLIB": [
+   {
+    "file": "LLIB-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 924,
+    "height": 1335
+   }
+  ],
+  "LLBS": [
+   {
+    "file": "LLBS-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 908,
+    "height": 1259
+   }
+  ],
+  "LLBO": [
+   {
+    "file": "LLBO-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 899,
+    "height": 1268
+   }
+  ],
+  "LLMG": [
+   {
+    "file": "LLMG-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 918,
+    "height": 1315
+   }
+  ],
+  "LLMZ": [
+   {
+    "file": "LLMZ-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 936,
+    "height": 1131
+   }
+  ],
+  "LLEY": [
+   {
+    "file": "LLEY-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 915,
+    "height": 1129
+   }
+  ],
+  "LLES": [
+   {
+    "file": "LLES-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 932,
+    "height": 1300
+   }
+  ],
+  "LLFK": [
+   {
+    "file": "LLFK-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 939,
+    "height": 1296
+   }
+  ],
+  "LLKZ": [
+   {
+    "file": "LLKZ-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 917,
+    "height": 1228
+   }
+  ],
+  "LLKS": [
+   {
+    "file": "LLKS-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 911,
+    "height": 1123
+   }
+  ],
+  "LLRS": [
+   {
+    "file": "LLRS-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 2,
+    "width": 913,
+    "height": 1295
+   }
+  ],
+  "אליעז (חפציבה)": [
+   {
+    "file": "n14-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 137
+   }
+  ],
+  "גבולות (אשכול)": [
+   {
+    "file": "n15-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 137
+   }
+  ],
+  "טל שחר": [
+   {
+    "file": "n16-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 137
+   }
+  ],
+  "לב הנגב (אורים)": [
+   {
+    "file": "n17-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 142
+   }
+  ],
+  "נען": [
+   {
+    "file": "n18-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 137
+   }
+  ],
+  "סן-ג'ין (שומרת)": [
+   {
+    "file": "n19-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 142
+   }
+  ],
+  "סעד": [
+   {
+    "file": "n20-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 137
+   }
+  ],
+  "קדמה": [
+   {
+    "file": "n21-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 146
+   }
+  ],
+  "רוחמה": [
+   {
+    "file": "n22-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 138
+   }
+  ],
+  "רשות החולה": [
+   {
+    "file": "n23-r.webp",
+    "title": "השורה ברשימת המנחתים",
+    "page": 1,
+    "width": 816,
+    "height": 198
+   }
+  ]
+ }
+}
