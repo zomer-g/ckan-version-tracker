@@ -59,7 +59,7 @@ If you find a bug or want a field added, open an issue on the
 | GET | `/api/aviation/notams` | The NOTAMs listed by the Israel Airports Authority (Aeroinfo), each with its state now: `active`, `overdue`, `future`, `ended`, `replaced` |
 | GET | `/api/aviation/notams.geojson` | The NOTAMs in force that have a shape, as GeoJSON. Not for navigation. The MCP tool `search_notams` filters by state, place, time and drones |
 | GET | `/api/aviation/layers`, `/layers/{key}.geojson` | The airspace layers of the domestic AIP and the planning limits around airfields, as GeoJSON. A layer with a `dataset_id` comes from that tracked dataset. Not for navigation |
-| GET | `/api/aviation/sources/{key}.json`, `/sources/{key}/{file}` | The passages of the AIP a layer was read from, as pictures by `designator`: the clause and the row of the table. Only `restricted_areas` so far |
+| GET | `/api/aviation/sources/{key}.json`, `/sources/{key}/{file}` | The passages of the AIP a layer was read from, as pictures by `designator` (by `name` when it has none, by `designator\|name` when two share one): the clause and the row of the table, or the page. For `restricted_areas`, `drone_prohibited_areas`, `drone_flying_areas`, `lla_drone_activities`, `nature_areas`, `airfields`, `helipads` and `offshore_rigs` |
 | POST | `/api/analysis/run` | A declarative analysis recipe (filter, group, spatial join...) run on the map layers. API key with the `analysis` scope only; see [analysis-api.md](analysis-api.md) |
 
 Every UUID returned by the API is a stable identifier you can store

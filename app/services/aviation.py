@@ -48,7 +48,7 @@ def layer_path(key: str) -> Path | None:
                  if x["key"] == key), None)
 
 
-@lru_cache(8)
+@lru_cache(32)
 def sources(key: str) -> dict | None:
     """The pictures of the passages a layer's records were read from, or None when
     the layer has none. Written by scripts/aviation_source_cuts.py."""

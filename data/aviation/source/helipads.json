@@ -1,0 +1,121 @@
+{
+ "areas": {
+  "LLRS": [
+   {
+    "file": "LLRS-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 14,
+    "width": 913,
+    "height": 1115
+   }
+  ],
+  "LLIC": [
+   {
+    "file": "LLIC-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 855,
+    "height": 1311
+   }
+  ],
+  "LLAA": [
+   {
+    "file": "LLAA-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 927,
+    "height": 1269
+   }
+  ],
+  "LLBL": [
+   {
+    "file": "LLBL-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 932,
+    "height": 1272
+   }
+  ],
+  "LLHD|מנחת הדסה עין כרם (קרקעי)": [
+   {
+    "file": "LLHD-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 991,
+    "height": 1226
+   }
+  ],
+  "LLHD|מנחת הדסה עין כרם (מוגבה)": [
+   {
+    "file": "LLHD-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 991,
+    "height": 1226
+   }
+  ],
+  "LLHY": [
+   {
+    "file": "LLHY-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 984,
+    "height": 1217
+   }
+  ],
+  "LLYS": [
+   {
+    "file": "LLYS-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 982,
+    "height": 1298
+   }
+  ],
+  "LLSR": [
+   {
+    "file": "LLSR-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 905,
+    "height": 1192
+   }
+  ],
+  "LLPO": [
+   {
+    "file": "LLPO-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 991,
+    "height": 1164
+   }
+  ],
+  "LLRB": [
+   {
+    "file": "LLRB-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 875,
+    "height": 1292
+   }
+  ],
+  "LLSM": [
+   {
+    "file": "LLSM-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 891,
+    "height": 1209
+   }
+  ],
+  "LLIS": [
+   {
+    "file": "LLIS-p.webp",
+    "title": "העמוד הראשון של דפי המלל",
+    "page": 1,
+    "width": 944,
+    "height": 1118
+   }
+  ]
+ }
+}

@@ -72,8 +72,9 @@ def layer(request: Request, key: str):
 def sources(request: Request, response: Response, key: str):
     """The passages of the AIP a layer was read from, cut out as pictures.
 
-    ``areas`` lists, by ``designator``, the pictures of each record: the clause and
-    the row of the table of coordinates, with the page of the document.
+    ``areas`` lists the pictures of each record, with the page of the document each
+    was cut from. A record is listed by its ``designator``, by its ``name`` when it has
+    none, and by "designator|name" when two share one.
     """
     out = aviation.sources(key)
     if out is None:
