@@ -11,6 +11,10 @@ omap.org.il ("מפה לעם") draws the same models from here.
   `over_building_plans`, `over_building_model_plans`,
   `over_building_model_parcels`, published rows only. Their Hebrew captions are in
   `app/services/building_model_views.py`; a new column of a view needs one there.
+- The same table is a dataset of its own in the catalog (`over-building-models`, marked "מידע מעובד";
+  `app/services/building_model_dataset.py`): a CSV and a GeoPackage of the outlines, without the `model` JSON.
+  Looked at nightly, a new version only when something changed. `POST /api/admin/building-models/snapshot`
+  publishes at once.
 - `over_building_models` is the full table, one row per model (alembic 097): Hebrew names of the categories,
   height, area, basement, roof, main parcel, main plan file, how it was placed and how accurately, sources of a
   model with no plan, links, and `geometry_wkt`. What is not a column of its own comes from `facts`

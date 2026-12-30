@@ -16,6 +16,7 @@ import SourceGoneNotice from "../components/SourceGoneNotice";
 import { GovmapLayerRemovedNotice, govmapLayerIdOf } from "../components/GovmapRemovedLayers";
 import ImportWarningNotice from "../components/ImportWarningNotice";
 import { AddressGazetteerNotice, ProcessedChip } from "../components/AddressGazetteer";
+import BuildingModelsNotice from "../components/BuildingModelsNotice";
 import SourceChip from "../components/SourceChip";
 import TagChips from "../components/TagChips";
 import DriveExportButton from "../components/DriveExportButton";
@@ -647,6 +648,12 @@ export default function VersionsPage() {
           )}
           {dataset && (
             <AddressGazetteerNotice
+              ckanId={dataset.ckan_id}
+              summary={versionsList[0]?.change_summary}
+            />
+          )}
+          {dataset && (
+            <BuildingModelsNotice
               ckanId={dataset.ckan_id}
               summary={versionsList[0]?.change_summary}
             />
