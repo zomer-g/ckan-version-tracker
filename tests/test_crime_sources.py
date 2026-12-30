@@ -24,7 +24,7 @@ SEED = lib.read_seed()
 
 def test_the_list_is_whole():
     kinds = Counter(r["kind"] for r in SEED)
-    assert kinds == {"sheet": 733, "documents": 310, "dataset": 95}
+    assert kinds == {"sheet": 733, "documents": 310, "dataset": 103}
     for r in SEED:
         prefix, _, ident = r["source_id"].partition(":")
         assert prefix in {"over", "odata", "datagov"} and ident, r["key"]

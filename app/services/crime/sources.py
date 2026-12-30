@@ -158,9 +158,10 @@ FACETS = {
 
 def used_ids() -> set[str]:
     """The sources behind the page's own maps and charts, as the other stages declare them."""
-    from app.services.crime import outcomes_import, police, series
+    from app.services.crime import outcomes_import, police, series, victims
     out = {f"odata:{s[1]}" for s in outcomes_import.SOURCES.values()}
     out |= {"odata:" + f["url"].rsplit("/", 1)[1] for f in series.source_files()}
+    out |= {f"over:{i}" for i in victims.DATASETS.values()}
     years = (police.manifest() or {}).get("years", {}) if police.is_ready() else {}
     return out | {f"over:{y['dataset_id']}" for y in years.values() if y.get("dataset_id")}
 
