@@ -99,6 +99,21 @@ def test_severe_sums():
     assert {r["year"] for r in severe.rows() if r["partial"]} == {2025}
 
 
+def test_severe_rates():
+    got = {(r["series"], r["year"], r["group"], r["weapon"]): r["rate"] for r in severe.rows()}
+    near = lambda *k: round(got[k], 2)  # noqa: E731
+    assert (near("hospital", 2015, "arabs", "all"), near("hospital", 2015, "jews", "all")) == (38.82, 11.61)
+    assert (near("hospital", 2024, "arabs", "all"), near("hospital", 2024, "jews", "all")) == (59.73, 8.24)
+    assert near("homicide_victims", 2025, "all", "all") == 3.12
+    # Not rounded before the page rounds it: 0.648 is 0.6, and 0.65 would print as 0.7.
+    assert f'{got[("homicide_victims", 2025, "jews", "all")]:.1f}' == "0.6"
+    for (series, year, group, _), rate in got.items():
+        assert (rate is None) == (series == "homicide_events" or group == "other"), (series, year, group)
+    for year in range(2015, 2026):
+        people = severe.residents()
+        assert people[(year, "arabs")] + people[(year, "jews")] < people[(year, "all")]
+
+
 def test_api(client):
     body = client.get("/api/crime/victims").json()
     assert len(body["rows"]) == len(victims.rows()) and body["notes"] and len(body["sources"]) == 13
