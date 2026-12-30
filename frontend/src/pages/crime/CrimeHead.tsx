@@ -22,6 +22,8 @@ export const VIEWS = [
   { key: "trend", label: "מגמה" },
   { key: "compare", label: "השוואה" },
   { key: "outcomes", label: "אחרי התיק" },
+  { key: "victims", label: "נפגעי עבירה" },
+  { key: "severe", label: "אלימות קשה" },
   { key: "table", label: "טבלה" },
   { key: "sources", label: "מקורות" },
 ] as const;
