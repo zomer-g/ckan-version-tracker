@@ -156,6 +156,10 @@ THEMES: list[dict] = [
                             "tertiary_link", "unclassified", "residential", "living_street",
                             "service", "pedestrian", "track", "road"})],
      "extra": ["ref", "oneway", "maxspeed", "lanes", "surface", "bridge", "tunnel"]},
+    # Tracks of every kind, also those on a bridge or in a tunnel. ``service``: yard, siding, spur, crossover.
+    {"key": "railways", "title": "מסילות: רכבת, רכבת קלה ורכבלים על מסילה", "geom": "line",
+     "match": [("railway", {"rail", "light_rail", "subway", "tram", "narrow_gauge", "funicular"})],
+     "extra": ["ref", "service", "usage", "electrified", "gauge", "maxspeed", "bridge", "tunnel", "layer"]},
     # Ways that run through a tunnel (roads, rail, foot, cycle); culverts carry water, not a way.
     # open_start / open_end say whether an open road or track goes on from that end, which is
     # what makes it a portal and not an underground station. OSM has no height for a tunnel.
@@ -219,6 +223,7 @@ COLUMN_HE = {
     "website": "אתר", "oneway": "חד סטרי", "maxspeed": "מהירות מרבית", "lanes": "נתיבים",
     "bridge": "גשר", "tunnel": "מנהרה", "height": "גובה (כפי שנכתב)",
     "building_levels": "קומות (כפי שנכתב)",
+    "service": "מסילת שירות (חצר, עקיפה, שלוחה)", "usage": "שימוש", "electrified": "חשמול", "gauge": "רוחב המסילה (מ\"מ)",
     "highway": "סוג הדרך (OSM)", "railway": "סוג המסילה (OSM)",
     "bridge_name": "שם הגשר", "bridge_name_he": "שם הגשר בעברית", "bridge_structure": "מבנה הגשר",
     "width": "רוחב (כפי שנכתב)",
