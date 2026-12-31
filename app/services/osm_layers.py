@@ -169,7 +169,21 @@ THEMES: list[dict] = [
                ("railway", {"rail", "light_rail", "subway", "tram", "narrow_gauge", "funicular"})],
      "extra": ["tunnel", "highway", "railway", "ref", "tunnel:name", "tunnel:name:he", "layer",
                "length", "oneway", "maxspeed", "lanes"],
-     "ends": True},
+     "ends": "open"},
+    # Ways on a bridge. open_start / open_end: a road or track that is not on a bridge goes on
+    # from that end, so the deck meets the ground there (a bridge is often several ways in a row).
+    {"key": "bridges", "title": "גשרים: כבישים, מסילות ושבילים שעוברים על גשר", "geom": "line",
+     "need": ("bridge", {"yes", "viaduct", "cantilever", "covered", "movable", "aqueduct",
+                         "boardwalk", "trestle"}),
+     "match": [("highway", {"motorway", "trunk", "primary", "secondary", "tertiary",
+                            "motorway_link", "trunk_link", "primary_link", "secondary_link",
+                            "tertiary_link", "unclassified", "residential", "living_street",
+                            "service", "pedestrian", "track", "road", "busway", "footway",
+                            "cycleway", "path", "steps"}),
+               ("railway", {"rail", "light_rail", "subway", "tram", "narrow_gauge", "funicular"})],
+     "extra": ["bridge", "highway", "railway", "ref", "bridge:name", "bridge:name:he",
+               "bridge:structure", "layer", "length", "height", "width", "oneway", "lanes"],
+     "ends": "ground"},
     {"key": "buildings", "title": "מבנים (פוליגונים, עם גובה וקומות כשיש)", "geom": "area",
      "match": [("building", None)],
      "extra": ["height", "building:levels", *_ADDR],
@@ -206,6 +220,8 @@ COLUMN_HE = {
     "bridge": "גשר", "tunnel": "מנהרה", "height": "גובה (כפי שנכתב)",
     "building_levels": "קומות (כפי שנכתב)",
     "highway": "סוג הדרך (OSM)", "railway": "סוג המסילה (OSM)",
+    "bridge_name": "שם הגשר", "bridge_name_he": "שם הגשר בעברית", "bridge_structure": "מבנה הגשר",
+    "width": "רוחב (כפי שנכתב)",
     "tunnel_name": "שם המנהרה", "tunnel_name_he": "שם המנהרה בעברית",
     "layer": "שכבה (מתחת או מעל, לא גובה)", "length": "אורך (כפי שנכתב)",
     "open_start": "בתחילת הקו: המשך בדרך פתוחה", "open_end": "בסוף הקו: המשך בדרך פתוחה",
@@ -458,10 +474,15 @@ def is_open_way(tags: dict) -> bool:
                                    "platform", "disused") for k in ("highway", "railway"))
 
 
+def is_ground_way(tags: dict) -> bool:
+    """A road or track in use that is not on a bridge: what a bridge comes down to."""
+    return tags.get("bridge") in (None, "no") and is_open_way({**tags, "tunnel": None})
+
+
 def build_row(theme: dict, osm_type: str, osm_id: int, tags: dict, key: str, value: str,
               wkb: str, ends: tuple[bool, bool] | None = None) -> list:
     """One CSV row of ``theme``: columns_of(theme) in order. ``ends``: for a theme with
-    "ends", whether an open way goes on from the line's first and last node."""
+    "ends", whether a way of that kind (ENDS) goes on from the line's first and last node."""
     row = [osm_type, osm_id, tags.get("name"), tags.get("name:he"), tags.get("name:ar"),
            tags.get("name:en"), key, value, he_label(key, value)]
     row += [tags.get(k) for k in theme["extra"]]
@@ -470,6 +491,10 @@ def build_row(theme: dict, osm_type: str, osm_id: int, tags: dict, key: str, val
     if theme.get("ends"):
         row += ["yes" if e else "no" for e in ends or (False, False)]
     return row + [wkb]
+
+
+# A theme's "ends" → the ways that count as going on from its lines' ends.
+ENDS = {"open": is_open_way, "ground": is_ground_way}
 
 
 # ── extraction (pyosmium; Linux) ────────────────────────────────────────────
@@ -530,15 +555,18 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
                  lambda: wkbf.create_multipolygon(a))
 
     class Ends(osmium.SimpleHandler):
-        """Which of the held lines' end nodes an open road or track also touches."""
+        """Which of the held lines' end nodes each kind of way (ENDS) also touches."""
         def __init__(self, ids):
             super().__init__()
-            self.ids, self.open = ids, set()
+            self.ids, self.on = ids, {k: set() for k in ENDS}
 
         def way(self, w):
             hit = [n.ref for n in w.nodes if n.ref in self.ids]
-            if hit and is_open_way({t.k: t.v for t in w.tags}):
-                self.open.update(hit)
+            if hit:
+                tags = {t.k: t.v for t in w.tags}
+                for k, fits in ENDS.items():
+                    if fits(tags):
+                        self.on[k].update(hit)
 
     t0 = time.monotonic()
     stamp = None
@@ -556,7 +584,7 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
                                             osmium.filter.KeyFilter("highway", "railway")])
             for theme, *rest, ends in held:
                 writers[theme["table"]].writerow(
-                    build_row(theme, *rest, tuple(n in e.open for n in ends or ()) or None))
+                    build_row(theme, *rest, tuple(n in e.on[theme["ends"]] for n in ends or ()) or None))
                 counts[theme["table"]] += 1
     finally:
         for f in files.values():
