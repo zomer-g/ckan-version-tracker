@@ -1,11 +1,12 @@
 """Levels of roads and bridges as approved plans give them: public.over_road_plan_levels.
 
-A row is one point on the axis of a road: its station, its planned height above sea level and the
+A row is one point on the axis of a road: its station, its height above sea level and the
 plan it was read from. The long sections of a detailed plan (an annex in mavat) give a height every
 20 to 40 metres, and its general arrangement the place, in the new Israeli grid. They were read by
-hand, plan by plan, and only for interchanges that the aerial photo shows built as planned.
+hand, plan by plan, and only for roads that the aerial photo shows built. Some sheets give the level
+of what already stood (the bridges over the Ayalon railway, Hativat HaNegev): `sheet` says so.
 
-מפה לעם draws bridges by them (server/bridges.py there). A planned height, not a survey of what was built.
+מפה לעם draws bridges by them (server/bridges.py there). The height a plan states, not a survey of what was built.
 
 The rows live in data/roads/plan_levels.geojson. The table is made from that file after a start whose
 file differs from the one it was last made from.
@@ -25,14 +26,14 @@ OWNER = "מינהל התכנון"
 CREDIT = "מינהל התכנון (מבא״ת), מידע מעובד של גרסאות לעם"
 TITLE = "גבהים של כבישים וגשרים מתוכניות מפורטות (מבא״ת)"
 DESCRIPTION = (
-    "שורה לכל נקודה על ציר של כביש או רמפה: הגובה המתוכנן מעל פני הים, לפי חתכי האורך שבנספחי התוכנית "
-    "במבא״ת. מידע מעובד של גרסאות לעם, נקרא מהתוכניות ידנית. זה הגובה שבתוכנית ולא מדידה של מה שנבנה. "
+    "שורה לכל נקודה על ציר של כביש או רמפה: הגובה מעל פני הים, לפי חתכי האורך שבנספחי התוכנית "
+    "במבא״ת. מידע מעובד של גרסאות לעם, נקרא מהתוכניות ידנית. זה הגובה שרשום בתוכנית: מתוכנן, ובחלק מהגיליונות קיים בזמן התכנון (מצוין בעמודת הנספחים), ולא מדידה של מה שנבנה. "
     "בינתיים רק מחלפים בודדים.")
 CAPTIONS = {
     "plan": "מספר התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך אישור התוכנית",
     "url": "קישור לתוכנית במבא״ת", "sheet": "הנספחים שמהם נקראו הנתונים", "axis": "הציר, כפי שהוא מסומן בתוכנית",
     "road": "הכביש או הרמפה", "station": "המרחק לאורך הציר, במטרים (חתך)",
-    "height": "הגובה המתוכנן מעל פני הים, במטרים",
+    "height": "הגובה מעל פני הים לפי התוכנית, במטרים",
 }
 _TEXT = ("plan", "plan_name", "approved", "url", "sheet", "axis", "road")
 
