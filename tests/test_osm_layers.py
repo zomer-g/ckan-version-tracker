@@ -33,10 +33,20 @@ def test_buildings_only_from_areas_roads_only_from_ways():
 def test_a_tunnel_is_a_road_and_a_tunnel_a_culvert_is_not():
     keys = lambda tags: [t["key"] for t, _, _ in O.themes_for(tags, "way")]
     assert keys({"highway": "trunk", "tunnel": "yes"}) == ["roads", "tunnels"]
-    assert keys({"railway": "rail", "tunnel": "yes"}) == ["tunnels"]
-    assert keys({"railway": "rail"}) == [] and keys({"highway": "trunk"}) == ["roads"]
+    assert keys({"railway": "rail", "tunnel": "yes"}) == ["railways", "tunnels"]
+    assert keys({"railway": "rail"}) == ["railways"] and keys({"highway": "trunk"}) == ["roads"]
     assert keys({"highway": "track", "tunnel": "culvert"}) == ["roads"]
     assert keys({"waterway": "canal", "tunnel": "yes"}) == []
+
+
+def test_railways_are_tracks_and_not_stations_or_old_lines():
+    keys = lambda tags: [t["key"] for t, _, _ in O.themes_for(tags, "way")]
+    assert keys({"railway": "light_rail"}) == ["railways"]
+    assert keys({"railway": "abandoned"}) == [] and keys({"railway": "platform"}) == []
+    t = _theme("railways")
+    d = dict(zip(O.columns_of(t), O.build_row(t, "way", 7, {"railway": "rail", "service": "yard"},
+                                              "railway", "rail", "0102"), strict=True))
+    assert (d["tag_value"], d["service"], d["wkb"]) == ("rail", "yard", "0102")
 
 
 def test_tunnel_row_says_which_ends_are_portals():
@@ -53,7 +63,7 @@ def test_tunnel_row_says_which_ends_are_portals():
 def test_a_bridge_row_says_which_ends_come_down_to_the_ground():
     keys = lambda tags: [t["key"] for t, _, _ in O.themes_for(tags, "way")]
     assert keys({"highway": "trunk", "bridge": "viaduct"}) == ["roads", "bridges"]
-    assert keys({"railway": "rail", "bridge": "yes"}) == ["bridges"]
+    assert keys({"railway": "rail", "bridge": "yes"}) == ["railways", "bridges"]
     assert keys({"highway": "trunk", "bridge": "no"}) == ["roads"]
     t = _theme("bridges")
     row = O.build_row(t, "way", 7, {"highway": "trunk", "bridge": "yes", "bridge:name:he": "גשר עכברה"},
