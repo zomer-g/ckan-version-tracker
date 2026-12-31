@@ -50,6 +50,23 @@ def test_tunnel_row_says_which_ends_are_portals():
     assert not O.is_open_way({"highway": "trunk", "tunnel": "yes"}) and not O.is_open_way({"building": "yes"})
 
 
+def test_a_bridge_row_says_which_ends_come_down_to_the_ground():
+    keys = lambda tags: [t["key"] for t, _, _ in O.themes_for(tags, "way")]
+    assert keys({"highway": "trunk", "bridge": "viaduct"}) == ["roads", "bridges"]
+    assert keys({"railway": "rail", "bridge": "yes"}) == ["bridges"]
+    assert keys({"highway": "trunk", "bridge": "no"}) == ["roads"]
+    t = _theme("bridges")
+    row = O.build_row(t, "way", 7, {"highway": "trunk", "bridge": "yes", "bridge:name:he": "גשר עכברה"},
+                      "highway", "trunk", "0102", (False, True))
+    d = dict(zip(O.columns_of(t), row, strict=True))
+    assert (d["open_start"], d["open_end"], d["bridge_name_he"]) == ("no", "yes", "גשר עכברה")
+    # another piece of the bridge is not the ground; a tunnel's mouth is
+    assert not O.is_ground_way({"highway": "trunk", "bridge": "yes"}) and O.is_ground_way({"highway": "trunk"})
+    assert O.is_ground_way({"highway": "trunk", "tunnel": "yes"})
+    assert O.is_open_way({"highway": "trunk", "bridge": "yes"})
+    assert {t["ends"] for t in O.THEMES if t.get("ends")} == set(O.ENDS)
+
+
 def test_leisure_polygons_and_points():
     assert [t["key"] for t, _, _ in O.themes_for({"leisure": "park"}, "area")] == ["leisure"]
     assert [t["key"] for t, _, _ in O.themes_for({"leisure": "playground"}, "node")] == ["leisure"]
