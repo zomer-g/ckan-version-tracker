@@ -29,7 +29,7 @@ from sqlalchemy.orm import selectinload
 from app.models.tracked_dataset import TrackedDataset
 from app.models.version_index import VersionIndex
 from app.sql_literal import json_has
-from app.services import append_store, column_aliases, current_views
+from app.services import append_store, column_aliases, current_views, road_plans
 from app.services.storage_client import dataset_archives_neon
 
 logger = logging.getLogger(__name__)
@@ -342,6 +342,8 @@ _OVER_TITLES = {
     "over_building_plans": "מודלים של בניינים: קובצי התוכניות, עם קישור להורדה",
     "over_building_model_plans": "מודלים של בניינים: איזה מודל נבנה מאיזו תוכנית ומאיזה עמוד",
     "over_building_model_parcels": "מודלים של בניינים: על איזה גוש וחלקה עומד כל בניין",
+    # Read from plans in mavat (app/services/road_plans.py).
+    road_plans.TABLE: road_plans.TITLE,
     # OpenStreetMap layers (app/services/osm_layers.py).
     "over_osm_loads": "OpenStreetMap: יומן הטעינות השבועיות (תאריך הקובץ ומספר השורות בכל טבלה)",
 }
@@ -435,6 +437,9 @@ async def _over_index_records() -> list[dict]:
                 columns, police_layers.captions([c["name"] for c in columns]))
         if table == address_extended.VIEW:
             columns = column_aliases.apply(columns, address_extended.CAPTIONS)
+        roads = table == road_plans.TABLE
+        if roads:
+            columns = column_aliases.apply(columns, road_plans.CAPTIONS)
         building = building_model_views.VIEWS.get(table)
         if building:
             columns = column_aliases.apply(columns, building[1])
@@ -447,7 +452,7 @@ async def _over_index_records() -> list[dict]:
             "kind": "over",
             "title": (f"שקיפות מחירים — {spec['title']} (טבלה אחידה)" if spec
                       else crime["title"] if crime else _OVER_TITLES.get(table, table)),
-            "description": (crime["description"] if crime else building[0] if building else spec["description"] + " כל הרשתות בסכמה אחת; ב-prices_market "
+            "description": (crime["description"] if crime else road_plans.DESCRIPTION if roads else building[0] if building else spec["description"] + " כל הרשתות בסכמה אחת; ב-prices_market "
                             "סננו לפי item_code_bare / chain+store_id, לא סריקה מלאה."
                             if spec else "גרסאות לעם (over.org.il) — אינדקס מעובד"),
             "dataset_id": None,
@@ -457,6 +462,7 @@ async def _over_index_records() -> list[dict]:
             "source_type": "over",
             "source_url": ("https://www.over.org.il/projects/prices?tab=table" if spec
                            else "https://www.over.org.il/projects/crime" if crime
+                           else road_plans.SOURCE_URL if roads
                            else building_model_views.SOURCE_URL if building else "https://www.over.org.il/data"),
             "tags": [],
             "columns": columns,
