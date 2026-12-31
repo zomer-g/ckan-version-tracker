@@ -30,6 +30,26 @@ def test_buildings_only_from_areas_roads_only_from_ways():
     assert [t["key"] for t, _, _ in O.themes_for({"highway": "bus_stop"}, "node")] == ["transport_stops"]
 
 
+def test_a_tunnel_is_a_road_and_a_tunnel_a_culvert_is_not():
+    keys = lambda tags: [t["key"] for t, _, _ in O.themes_for(tags, "way")]
+    assert keys({"highway": "trunk", "tunnel": "yes"}) == ["roads", "tunnels"]
+    assert keys({"railway": "rail", "tunnel": "yes"}) == ["tunnels"]
+    assert keys({"railway": "rail"}) == [] and keys({"highway": "trunk"}) == ["roads"]
+    assert keys({"highway": "track", "tunnel": "culvert"}) == ["roads"]
+    assert keys({"waterway": "canal", "tunnel": "yes"}) == []
+
+
+def test_tunnel_row_says_which_ends_are_portals():
+    t = _theme("tunnels")
+    row = O.build_row(t, "way", 7, {"highway": "trunk", "tunnel": "yes", "tunnel:name:he": "מנהרות הכרמל"},
+                      "highway", "trunk", "0102", (True, False))
+    d = dict(zip(O.columns_of(t), row, strict=True))
+    assert (d["open_start"], d["open_end"]) == ("yes", "no") and d["wkb"] == "0102"
+    assert d["tunnel_name_he"] == "מנהרות הכרמל" and d["highway"] == "trunk"
+    assert O.is_open_way({"railway": "rail"}) and not O.is_open_way({"railway": "platform"})
+    assert not O.is_open_way({"highway": "trunk", "tunnel": "yes"}) and not O.is_open_way({"building": "yes"})
+
+
 def test_leisure_polygons_and_points():
     assert [t["key"] for t, _, _ in O.themes_for({"leisure": "park"}, "area")] == ["leisure"]
     assert [t["key"] for t, _, _ in O.themes_for({"leisure": "playground"}, "node")] == ["leisure"]
@@ -142,6 +162,13 @@ def test_skip_setting():
     assert O.tables_to_load("") == list(O.TABLES)
     left = O.tables_to_load(" osm_buildings , osm_roads")
     assert "osm_buildings" not in left and "osm_roads" not in left and len(left) == len(O.TABLES) - 2
+
+
+def test_a_theme_added_since_the_last_load_is_noticed():
+    tables = {t: 1 for t in O.TABLES}
+    assert O.never_loaded({"tables": tables}) == []
+    del tables["osm_tunnels"]
+    assert O.never_loaded({"tables": tables}) == ["osm_tunnels"]
 
 
 def test_staging_table_is_logged_because_xhostd_refuses_unlogged():

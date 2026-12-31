@@ -156,6 +156,20 @@ THEMES: list[dict] = [
                             "tertiary_link", "unclassified", "residential", "living_street",
                             "service", "pedestrian", "track", "road"})],
      "extra": ["ref", "oneway", "maxspeed", "lanes", "surface", "bridge", "tunnel"]},
+    # Ways that run through a tunnel (roads, rail, foot, cycle); culverts carry water, not a way.
+    # open_start / open_end say whether an open road or track goes on from that end, which is
+    # what makes it a portal and not an underground station. OSM has no height for a tunnel.
+    {"key": "tunnels", "title": "מנהרות: כבישים, מסילות ושבילים שעוברים בתוך מנהרה", "geom": "line",
+     "need": ("tunnel", {"yes", "building_passage", "covered", "avalanche_protector", "passage"}),
+     "match": [("highway", {"motorway", "trunk", "primary", "secondary", "tertiary",
+                            "motorway_link", "trunk_link", "primary_link", "secondary_link",
+                            "tertiary_link", "unclassified", "residential", "living_street",
+                            "service", "pedestrian", "track", "road", "busway", "footway",
+                            "cycleway", "path", "steps"}),
+               ("railway", {"rail", "light_rail", "subway", "tram", "narrow_gauge", "funicular"})],
+     "extra": ["tunnel", "highway", "railway", "ref", "tunnel:name", "tunnel:name:he", "layer",
+               "length", "oneway", "maxspeed", "lanes"],
+     "ends": True},
     {"key": "buildings", "title": "מבנים (פוליגונים, עם גובה וקומות כשיש)", "geom": "area",
      "match": [("building", None)],
      "extra": ["height", "building:levels", *_ADDR],
@@ -191,6 +205,10 @@ COLUMN_HE = {
     "website": "אתר", "oneway": "חד סטרי", "maxspeed": "מהירות מרבית", "lanes": "נתיבים",
     "bridge": "גשר", "tunnel": "מנהרה", "height": "גובה (כפי שנכתב)",
     "building_levels": "קומות (כפי שנכתב)",
+    "highway": "סוג הדרך (OSM)", "railway": "סוג המסילה (OSM)",
+    "tunnel_name": "שם המנהרה", "tunnel_name_he": "שם המנהרה בעברית",
+    "layer": "שכבה (מתחת או מעל, לא גובה)", "length": "אורך (כפי שנכתב)",
+    "open_start": "בתחילת הקו: המשך בדרך פתוחה", "open_end": "בסוף הקו: המשך בדרך פתוחה",
 }
 
 
@@ -204,6 +222,8 @@ def columns_of(theme: dict) -> list[str]:
     cols = list(BASE_COLUMNS) + [col_name(k) for k in theme["extra"]]
     if theme.get("numeric"):
         cols += ["height_m", "levels"]
+    if theme.get("ends"):
+        cols += ["open_start", "open_end"]
     return cols + ["wkb"]
 
 
@@ -325,7 +345,12 @@ HE_TAGS: dict[tuple[str, str], str] = {
     ("highway", "unclassified"): "דרך לא מסווגת", ("highway", "residential"): "רחוב מגורים",
     ("highway", "living_street"): "רחוב משולב", ("highway", "service"): "דרך שירות / גישה",
     ("highway", "pedestrian"): "מדרחוב", ("highway", "track"): "דרך עפר",
-    ("highway", "road"): "דרך (לא ידוע)",
+    ("highway", "road"): "דרך (לא ידוע)", ("highway", "busway"): "נתיב תחבורה ציבורית",
+    ("highway", "footway"): "מעבר להולכי רגל", ("highway", "cycleway"): "שביל אופניים",
+    ("highway", "path"): "שביל", ("highway", "steps"): "מדרגות",
+    ("railway", "rail"): "מסילת רכבת", ("railway", "light_rail"): "רכבת קלה",
+    ("railway", "subway"): "רכבת תחתית", ("railway", "tram"): "חשמלית",
+    ("railway", "narrow_gauge"): "מסילה צרה", ("railway", "funicular"): "פוניקולר",
     # buildings
     ("building", "*"): "מבנה", ("building", "yes"): "מבנה", ("building", "house"): "בית",
     ("building", "residential"): "מבנה מגורים", ("building", "apartments"): "בניין דירות",
@@ -387,6 +412,9 @@ def parse_number(v: str | None) -> float | None:
 
 def match_theme(theme: dict, tags: dict) -> tuple[str, str] | None:
     """(key, value) of the first rule of ``theme`` the tags satisfy, else None."""
+    need = theme.get("need")
+    if need and tags.get(need[0]) not in need[1]:
+        return None
     for key, values in theme["match"]:
         v = tags.get(key)
         if v is None or v == "no":
@@ -422,14 +450,25 @@ def themes_for(tags: dict, geom_kind: str) -> list[tuple[dict, str, str]]:
     return out
 
 
+def is_open_way(tags: dict) -> bool:
+    """A road or track in use that is not inside a tunnel: what a portal leads to."""
+    if tags.get("tunnel") not in (None, "no", "culvert"):
+        return False
+    return any(tags.get(k) not in (None, "no", "proposed", "construction", "abandoned", "razed",
+                                   "platform", "disused") for k in ("highway", "railway"))
+
+
 def build_row(theme: dict, osm_type: str, osm_id: int, tags: dict, key: str, value: str,
-              wkb: str) -> list:
-    """One CSV row of ``theme``: columns_of(theme) in order."""
+              wkb: str, ends: tuple[bool, bool] | None = None) -> list:
+    """One CSV row of ``theme``: columns_of(theme) in order. ``ends``: for a theme with
+    "ends", whether an open way goes on from the line's first and last node."""
     row = [osm_type, osm_id, tags.get("name"), tags.get("name:he"), tags.get("name:ar"),
            tags.get("name:en"), key, value, he_label(key, value)]
     row += [tags.get(k) for k in theme["extra"]]
     if theme.get("numeric"):
         row += [parse_number(tags.get("height")), parse_number(tags.get("building:levels"))]
+    if theme.get("ends"):
+        row += ["yes" if e else "no" for e in ends or (False, False)]
     return row + [wkb]
 
 
@@ -453,8 +492,9 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
         w.writerow(columns_of(t))
         files[t["table"]], writers[t["table"]], counts[t["table"]] = f, w, 0
     wkbf = osmium.geom.WKBFactory()
+    held: list[tuple] = []      # rows of an "ends" theme, written after the second pass
 
-    def emit(kind: str, osm_type: str, osm_id: int, tags: dict, make) -> None:
+    def emit(kind: str, osm_type: str, osm_id: int, tags: dict, make, ends=None) -> None:
         hits = themes_for(tags, kind)
         if not hits:
             return
@@ -463,6 +503,9 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
         except Exception:  # noqa: BLE001: missing node locations, broken rings
             return
         for theme, key, value in hits:
+            if theme.get("ends"):
+                held.append((theme, osm_type, osm_id, tags, key, value, wkb, ends))
+                continue
             writers[theme["table"]].writerow(build_row(theme, osm_type, osm_id, tags, key, value, wkb))
             counts[theme["table"]] += 1
 
@@ -478,12 +521,24 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
             # its line themes (roads), and point themes when it is not closed.
             if w.is_closed() and tags.get("area") != "no" and not tags.get("highway"):
                 return
-            emit("way", "way", w.id, tags, lambda: wkbf.create_linestring(w))
+            emit("way", "way", w.id, tags, lambda: wkbf.create_linestring(w),
+                 (w.nodes[0].ref, w.nodes[-1].ref) if len(w.nodes) else None)
 
         def area(self, a):
             tags = {t.k: t.v for t in a.tags}
             emit("area", "way" if a.from_way() else "relation", a.orig_id(), tags,
                  lambda: wkbf.create_multipolygon(a))
+
+    class Ends(osmium.SimpleHandler):
+        """Which of the held lines' end nodes an open road or track also touches."""
+        def __init__(self, ids):
+            super().__init__()
+            self.ids, self.open = ids, set()
+
+        def way(self, w):
+            hit = [n.ref for n in w.nodes if n.ref in self.ids]
+            if hit and is_open_way({t.k: t.v for t in w.tags}):
+                self.open.update(hit)
 
     t0 = time.monotonic()
     stamp = None
@@ -495,6 +550,14 @@ def extract(pbf_path: str, out_dir: str, *, node_index: str | None = None) -> di
     try:
         Handler().apply_file(pbf_path, locations=True, idx=idx,
                              filters=[osmium.filter.KeyFilter(*FILTER_KEYS)])
+        if held:
+            e = Ends({n for h in held for n in h[7] or ()})
+            e.apply_file(pbf_path, filters=[osmium.filter.EntityFilter(osmium.osm.WAY),
+                                            osmium.filter.KeyFilter("highway", "railway")])
+            for theme, *rest, ends in held:
+                writers[theme["table"]].writerow(
+                    build_row(theme, *rest, tuple(n in e.open for n in ends or ()) or None))
+                counts[theme["table"]] += 1
     finally:
         for f in files.values():
             f.close()
@@ -699,16 +762,22 @@ async def run_weekly(*, url: str = PBF_URL) -> dict:
     return result
 
 
+def never_loaded(load: dict) -> list[str]:
+    """Themes the newest load did not have: added to THEMES since."""
+    return [t for t in tables_to_load() if t not in (load.get("tables") or {})]
+
+
 async def boot_check() -> dict | None:
-    """After a deploy: load now if no load ever succeeded (the first one), or
-    if the newest is over 8 days old (a missed week). Else wait for the cron."""
+    """After a deploy: load now if no load ever succeeded (the first one), if a
+    theme was added since the newest one, or if that one is over 8 days old (a
+    missed week). Else wait for the cron."""
     from app.services import append_store  # noqa: PLC0415
     if not append_store.is_configured():
         return None
     load = await latest_load()
     if load and load.get("finished_at"):
         age = datetime.now(timezone.utc) - datetime.fromisoformat(load["finished_at"])
-        if age.days < 8:
+        if age.days < 8 and not never_loaded(load):
             return None
     return await run_weekly()
 
