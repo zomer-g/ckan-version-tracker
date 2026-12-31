@@ -2,8 +2,8 @@
 
 A row is one point on the axis of a road: its station, its height above sea level and the
 plan it was read from. The long sections of a detailed plan (an annex in mavat) give a height every
-20 to 40 metres, and its general arrangement the place, in the new Israeli grid. They were read by
-hand, plan by plan, and only for roads that the aerial photo shows built. Some sheets give the level
+20 to 40 metres, and its general arrangement the place, in the new Israeli grid. They were read with
+a language model, plan by plan, and only for roads that the aerial photo shows built. Some sheets give the level
 of what already stood (the bridges over the Ayalon railway, Hativat HaNegev): `sheet` says so.
 
 מפה לעם draws bridges by them (server/bridges.py there). The height a plan states, not a survey of what was built.
@@ -27,7 +27,7 @@ CREDIT = "מינהל התכנון (מבא״ת), מידע מעובד של גרס�
 TITLE = "גבהים של כבישים וגשרים מתוכניות מפורטות (מבא״ת)"
 DESCRIPTION = (
     "שורה לכל נקודה על ציר של כביש או רמפה: הגובה מעל פני הים, לפי חתכי האורך שבנספחי התוכנית "
-    "במבא״ת. מידע מעובד של גרסאות לעם, נקרא מהתוכניות ידנית. זה הגובה שרשום בתוכנית: מתוכנן, ובחלק מהגיליונות קיים בזמן התכנון (מצוין בעמודת הנספחים), ולא מדידה של מה שנבנה. "
+    "במבא״ת. מידע מעובד של גרסאות לעם, נקרא מהתוכניות בעזרת מודל שפה (AI). זה הגובה שרשום בתוכנית: מתוכנן, ובחלק מהגיליונות קיים בזמן התכנון (מצוין בעמודת הנספחים), ולא מדידה של מה שנבנה. "
     "בינתיים רק מחלפים בודדים.")
 CAPTIONS = {
     "plan": "מספר התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך אישור התוכנית",
