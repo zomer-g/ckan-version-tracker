@@ -12,7 +12,8 @@
 - הקובץ: `israel-and-palestine-latest.osm.pbf` של Geofabrik
   (https://download.geofabrik.de/asia/israel-and-palestine.html), כ-123 MB.
 - עדכון: פעם בשבוע, יום ראשון 02:30 UTC (`OSM_LAYERS_CRON`), ובנוסף 15 דקות אחרי
-  עלייה לאוויר אם עדיין לא נטען אף פעם או שהטעינה האחרונה ישנה מ-8 ימים.
+  עלייה לאוויר אם עדיין לא נטען אף פעם, אם נוסף נושא שלא היה בטעינה האחרונה, או
+  שהטעינה האחרונה ישנה מ-8 ימים.
 - איפה רץ: בשרת של גרסאות לעם (xhostd, לינוקס). החילוץ ב-pyosmium רץ בתהליך בן משלו;
   המחשבים של עובדי GOVSCRAPER (חלונות) חוסמים את ה-DLL של pyosmium, ולכן לא שם.
 - טעינה ידנית: `POST /api/tables/geo/osm/refresh` (מנהל), מצב: `GET /api/tables/geo/osm/status`.

@@ -164,6 +164,13 @@ def test_skip_setting():
     assert "osm_buildings" not in left and "osm_roads" not in left and len(left) == len(O.TABLES) - 2
 
 
+def test_a_theme_added_since_the_last_load_is_noticed():
+    tables = {t: 1 for t in O.TABLES}
+    assert O.never_loaded({"tables": tables}) == []
+    del tables["osm_tunnels"]
+    assert O.never_loaded({"tables": tables}) == ["osm_tunnels"]
+
+
 def test_staging_table_is_logged_because_xhostd_refuses_unlogged():
     """The first production load (2026-12-18) failed on CREATE UNLOGGED TABLE:
     xhostd's Postgres refuses it. The CI's PostGIS does not, so only this

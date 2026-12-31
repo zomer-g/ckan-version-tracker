@@ -762,16 +762,22 @@ async def run_weekly(*, url: str = PBF_URL) -> dict:
     return result
 
 
+def never_loaded(load: dict) -> list[str]:
+    """Themes the newest load did not have: added to THEMES since."""
+    return [t for t in tables_to_load() if t not in (load.get("tables") or {})]
+
+
 async def boot_check() -> dict | None:
-    """After a deploy: load now if no load ever succeeded (the first one), or
-    if the newest is over 8 days old (a missed week). Else wait for the cron."""
+    """After a deploy: load now if no load ever succeeded (the first one), if a
+    theme was added since the newest one, or if that one is over 8 days old (a
+    missed week). Else wait for the cron."""
     from app.services import append_store  # noqa: PLC0415
     if not append_store.is_configured():
         return None
     load = await latest_load()
     if load and load.get("finished_at"):
         age = datetime.now(timezone.utc) - datetime.fromisoformat(load["finished_at"])
-        if age.days < 8:
+        if age.days < 8 and not never_loaded(load):
             return None
     return await run_weekly()
 
