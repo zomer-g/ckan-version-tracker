@@ -12,7 +12,7 @@ RING = [[35.1, 31.8], [35.1, 31.801], [35.11, 31.801], [35.11, 31.8], [35.1, 31.
 
 def feature(ring=RING, **kw):
     p = {"station": "s", "plan": "1", "plan_name": "p", "approved": "", "url": E.SOURCES[1] + "x", "sheet": "חתך", "part": "hall", "name": "n", "kind": "vault",
-         "seq": 1, "floor_a": 740, "floor_b": 741, "top_a": 750, "top_b": 751, "how": "read", "note": "", **kw}
+         "seq": 1, "floor_a": 740, "floor_b": 741, "top_a": 750, "top_b": 751, "how": "read", "status": "built", "note": "", **kw}
     return {"properties": p, "geometry": {"type": "Polygon", "coordinates": [ring]}}
 
 
@@ -22,9 +22,10 @@ def read(*features):
 
 def test_the_file_is_sound():
     out = E.rows()
-    by = {r[6]: r for r in out}
+    assert {r[0] for r in out if r[10] == "planned"} == {"תחנת מרכז העיר", "תחנת החאן"}
+    by = {r[6]: r for r in out if r[10] == "built"}
     assert set(E.CAPTIONS) == {*E._TEXT, *E._NUM} and len(by) >= 12
-    street, platform = by["entrance"][14], by["platform-north"][14]
+    street, platform = by["entrance"][15], by["platform-north"][15]
     assert 74 < street - platform < 77                                     # how deep the platforms lie
 
 
@@ -32,7 +33,7 @@ def test_good_rows():
     assert len(read(feature(), feature(seq=2, how="assumed", note="n"))[0]) == len(E._TEXT) + len(E._NUM) + 1
 
 
-@pytest.mark.parametrize("change", [{"url": "https://example.com/"}, {"kind": "room"}, {"how": "assumed"}, {"how": "guess"}, {"top_a": 700}, {"floor_b": None}, {"name": ""},
+@pytest.mark.parametrize("change", [{"url": "https://example.com/"}, {"kind": "room"}, {"how": "assumed"}, {"how": "guess"}, {"status": "soon"}, {"top_a": 700}, {"floor_b": None}, {"name": ""},
                                     {"ring": RING[:4]}, {"ring": [[10, 10]] * 5}])
 def test_a_bad_row_is_refused(change):
     with pytest.raises(ValueError):

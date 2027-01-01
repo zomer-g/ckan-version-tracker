@@ -32,16 +32,16 @@ TITLE = "תחנות רכבת תת-קרקעיות לפי תוכניות: רציפ
 DESCRIPTION = (
     "שורה לכל חלק של תחנה תת-קרקעית: המתאר שלו והגובה מעל פני הים בשני קצותיו, לפי היתר הבנייה ותוכנית התשתית הלאומית. "
     "לכל חלק רשום הגיליון, ואם הנתון נקרא, חושב או הונח. מידע מעובד של גרסאות לעם, נקרא מהתוכניות בעזרת מודל שפה (AI), "
-    "ולא מדידה של מה שנבנה. בלי חדרים טכניים. בינתיים תחנת ירושלים - יצחק נבון בלבד.")
+    "ולא מדידה של מה שנבנה. בלי חדרים טכניים. תחנת ירושלים - יצחק נבון, ושתי התחנות המתוכננות בהמשך הקו, מרכז העיר והחאן, שבהן רק הרציפים והמקום של מבני הכניסה ידועים.")
 CAPTIONS = {
     "station": "התחנה", "plan": "מספר ההיתר או התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך האישור",
-    "url": "קישור למקור", "sheet": "הגיליון שממנו נקרא הנתון", "part": "החלק (קוד)", "name": "החלק", "kind": "הצורה",
+    "url": "קישור למקור", "status": "מצב: בנוי (built) או מתוכנן (planned)", "sheet": "הגיליון שממנו נקרא הנתון", "part": "החלק (קוד)", "name": "החלק", "kind": "הצורה",
     "how": "נקרא (read), חושב (calculated) או הונח (assumed)", "note": "הערה", "seq": "מספר הקטע בחלק",
     "floor_a": "גובה הרצפה בקצה הראשון, מטרים מעל פני הים", "floor_b": "גובה הרצפה בקצה השני",
     "top_a": "גובה התקרה בקצה הראשון", "top_b": "גובה התקרה בקצה השני",
 }
-_MUST = ("station", "plan", "plan_name", "url", "sheet", "part", "name", "kind", "how")
-_TEXT = ("station", "plan", "plan_name", "approved", "url", "sheet", "part", "name", "kind", "how", "note")
+_MUST = ("station", "plan", "plan_name", "url", "sheet", "part", "name", "kind", "how", "status")
+_TEXT = ("station", "plan", "plan_name", "approved", "url", "sheet", "part", "name", "kind", "how", "status", "note")
 _NUM = ("seq", "floor_a", "floor_b", "top_a", "top_b")
 KINDS = ("vault", "box", "shaft", "block", "floor", "platform", "escalator", "track")
 
@@ -54,10 +54,10 @@ def rows(raw: bytes | None = None) -> list[tuple]:
         ring = g["coordinates"][0] if g.get("type") == "Polygon" and len(g["coordinates"]) == 1 else []
         n = [p.get(c) for c in _NUM]
         good = (all(isinstance(p.get(c), str) and p[c] for c in _MUST) and all(isinstance(p.get(c, ""), str) for c in _TEXT)
-                and p["url"].startswith(SOURCES) and p["kind"] in KINDS and p["how"] in ("read", "calculated", "assumed")
+                and p["url"].startswith(SOURCES) and p["kind"] in KINDS and p["how"] in ("read", "calculated", "assumed") and p["status"] in ("built", "planned")
                 and (p["how"] == "read" or p.get("note")) and all(isinstance(v, (int, float)) and math.isfinite(v) for v in n)
                 and all(-450 < v < 2300 for v in n[1:]) and n[3] >= n[1] and n[4] >= n[2]
-                and len(ring) >= 5 and ring[0] == ring[-1] and all(34 < x < 36.5 and 29 < y < 34 for x, y in ring))
+                and len(ring) >= (4 if p["kind"] == "floor" else 5) and ring[0] == ring[-1] and all(34 < x < 36.5 and 29 < y < 34 for x, y in ring))
         if not good:
             raise ValueError(f"station elements: {p}")
         out.append((*(p.get(c, "") for c in _TEXT), int(n[0]), *(float(v) for v in n[1:]), json.dumps(g)))
