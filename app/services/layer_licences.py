@@ -334,7 +334,7 @@ def _auto_licence(rec: dict, *, manifest_licence: dict | None = None,
             owner = police_layers.LAYERS[table]["owner"]
             out.update(lic=SOURCE_ONLY, owner=owner, credit=owner, basis="over:from-police")
         elif table in (road_plans.TABLE, bridge_elements.TABLE, rail_tracks.TABLE):
-            out.update(lic=SOURCE_ONLY, owner=road_plans.OWNER, credit=road_plans.CREDIT,
+            out.update(lic=SOURCE_ONLY, owner=road_plans.OWNER, credit=road_plans.CREDIT if table == road_plans.TABLE else road_plans.MAVAT,
                        basis="over:from-plans")
         elif table == station_elements.TABLE:
             out.update(lic=SOURCE_ONLY, owner=station_elements.OWNER, credit=station_elements.CREDIT,

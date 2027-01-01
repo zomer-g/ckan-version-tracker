@@ -17,7 +17,7 @@ from pathlib import Path
 from app.services import road_plans
 
 TABLE = "over_rail_plan_tracks"
-SOURCE_URL, OWNER, CREDIT = road_plans.SOURCE_URL, road_plans.OWNER, road_plans.CREDIT
+SOURCE_URL, OWNER, CREDIT = road_plans.SOURCE_URL, road_plans.OWNER, road_plans.MAVAT
 FILE = Path(__file__).resolve().parents[2] / "data" / "roads" / "rail_plan_tracks.geojson"
 TITLE = "מסילות רכבת מתוכננות עם גבהים, מתוכניות מפורטות (מבא״ת)"
 DESCRIPTION = (

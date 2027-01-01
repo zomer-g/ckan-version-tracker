@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 TABLE = "over_bridge_plan_elements"
 FILE = Path(__file__).resolve().parents[2] / "data" / "roads" / "bridge_elements.geojson"
-SOURCE_URL, OWNER, CREDIT = road_plans.SOURCE_URL, road_plans.OWNER, road_plans.CREDIT
+SOURCE_URL, OWNER, CREDIT = road_plans.SOURCE_URL, road_plans.OWNER, road_plans.MAVAT
 TITLE = "גשרים לפי תוכניות מפורטות: פני הכביש, תחתית הגשר, עמודים ומה שעובר מתחת (מבא״ת)"
 DESCRIPTION = (
     "שורה לכל נתון שנקרא מתוכנית של גשר: גובה הכביש שעליו, תחתית הגשר או עוביו, שיפועים לרוחב, קצוות, עמודים ונציבים, "
