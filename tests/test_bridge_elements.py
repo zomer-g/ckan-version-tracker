@@ -58,3 +58,16 @@ def test_load(tmp_path, monkeypatch):
 def test_licence_names_the_source():
     out = layer_licences.auto_licence({"table": B.TABLE, "source_type": "over", "source_url": B.SOURCE_URL})
     assert out["owner"] == B.OWNER and "מבא״ת" in out["credit"]
+
+
+def test_the_ground_is_only_under_a_bridge():
+    """A line of kind `ground` is the ground along the bridge; a deck is a road's or a railway's."""
+    for f in B.json.loads(B.FILE.read_bytes())["features"]:
+        if f["properties"]["kind"] == "ground":
+            assert B.rows(B.json.dumps({"features": [f]}).encode())
+            f["properties"]["role"] = "deck"
+            with pytest.raises(ValueError):
+                B.rows(B.json.dumps({"features": [f]}).encode())
+            break
+    else:
+        pytest.fail("no ground line in the file")
