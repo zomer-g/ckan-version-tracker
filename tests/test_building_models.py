@@ -491,6 +491,12 @@ def test_towns_of_single_buildings_are_taken_in(client, store):
             ("rishon-lezion", "il-rishon-lezion-1", "ראשון לציון", [34.8047, 31.9705], "https://rishonlezion.complot.co.il/tikbinyan/#building/1", "complot"),
             ("herzliya", "il-herzliya-1", "הרצליה", [34.8442, 32.1621], "https://handasa.herzliya.muni.il/tikbinyan/#building/1", "complot"),
             ("rehovot", "il-rehovot-1", "רחובות", [34.8054, 31.91], "https://rechovot.complot.co.il/buildings/#building/1", "complot"),
+            ("akko", "il-akko-213-1", "עכו", [35.0715, 32.9227], "https://mavat.iplan.gov.il/SV4/1/2000318383/310", "mavat"),
+            ("kfar-saba", "il-kfar-saba-1", "כפר סבא", [34.9251, 32.1683], "https://ksaba.complot.co.il/iturbakashot/#request/1", "complot"),
+            ("givat-shmuel", "il-givat-shmuel-1", "גבעת שמואל", [34.8462, 32.0801], "https://gsm.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1", "bartech"),
+            ("ganei-tikva", "il-ganei-tikva-1", "גני תקווה", [34.8679, 32.057], "https://handasa.ganeytikva.org.il/iturbakashot/#request/1", "complot"),
+            ("yehud", "il-yehud-1", "יהוד-מונוסון", [34.8966, 32.0311], "https://yhd.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1", "bartech"),
+            ("haifa", "il-haifa-1", "חיפה", [34.9695, 32.8125], "https://haifa.complot.co.il/tikbinyan/#building/1", "complot"),
             ("eilat", "il-eilat-1", "אילת", [34.903, 29.4909], "https://eilat.complot.co.il/iturbakashot/#request/1", "complot"),
             ("binyamina", "il-binyamina-1", "בנימינה-גבעת עדה", [34.9535, 32.5211], "https://www.vaada-habaron.org.il/newengine/Pages/request2.aspx#request/1", "complot"),
             ("merav", "il-merav-1", "מירב", [35.4188, 32.4552], "https://emy.bartech-net.co.il/PermitApplicationDetails?Entity_Number=1", "bartech")):
