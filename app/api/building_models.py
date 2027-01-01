@@ -394,7 +394,7 @@ async def get_model(request: Request, model_id: str, db: AsyncSession = Depends(
         .where(BuildingModelPlan.model_id == m.id, BuildingPlan.ready.is_(True))
         .order_by(BuildingModelPlan.position))).all()
     return {**_row_view(m), "archive": B.CITIES[m.city].archive, "source_url": m.source_url,
-            "missing_plan": m.missing_plan, "note": B.PLAN_NOTE if m.tik else m.missing_plan, "model": m.body,
+            "missing_plan": m.missing_plan, "note": B.model_note(m.body), "model": m.body,
             "parcels": await links.parcels_of(db, m.id),
             "geojson_url": f"/api/building-models/{m.id}/geojson",
             "plans": [B.plan_view(p, link) for p, link in rows]}

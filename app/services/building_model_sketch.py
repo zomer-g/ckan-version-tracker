@@ -11,8 +11,9 @@ smallest ones.
 """
 import math
 
-KINDS = ("basement", "ground", "upper", "roof_room", "roof", "balcony")
+KINDS = ("basement", "ground", "upper", "roof_room", "roof", "balcony", "deck", "pier", "abutment")
 MAX_POINTS = 2000
+BRIDGE_REACH = 130             # metres of a bridge to each side, in its picture
 UNITS = 400                    # the building's largest side, in units
 
 
@@ -44,7 +45,19 @@ def _area(r: list) -> float:
     return abs(sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(r, r[1:] + r[:1]))) / 2
 
 
+def _bridge(m: dict) -> list:
+    """A whole bridge is a thread in a small picture, so the picture shows the stretch of it among its piers."""
+    mid = lambda f: [sum(p[i] for p in f["r"][0]) / len(f["r"][0]) for i in (0, 1)]  # noqa: E731
+    deck = [f for f in m["f"] if f["k"] == "deck"]
+    on = [mid(f) for f in m["f"] if f["k"] == "pier"] or [mid(f) for f in deck]
+    heart = [sum(p[i] for p in on) / len(on) for i in (0, 1)]
+    at = min(map(mid, deck), key=lambda p: math.dist(p, heart))
+    return [f for f in m["f"] if math.dist(mid(f), at) < BRIDGE_REACH]
+
+
 def sketch(m: dict) -> dict | None:
+    if any(f["k"] == "deck" for f in m["f"]):
+        m = {"f": _bridge(m)}
     # The same floors as the model's own page (buildScene).
     shown = [f for f in m["f"] if f["k"] != "basement" or f["t"] > 0]
     floors = [(f["k"], max(f["b"], 0) if shown and f["k"] == "basement" else f["b"], f["t"], f["r"])
