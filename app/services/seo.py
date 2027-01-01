@@ -465,6 +465,8 @@ async def _lookup_dynamic(path: str):
                 return _NOT_FOUND
             text = (f"מודל תלת-ממדי של {m.name}, {place_of(m.city, parts[2])[1]}, לפי תוכניות ההיתר "
                     f"בתיק הבניין {m.tik}, עם התוכניות להורדה.")
+            if parts[2].startswith("br-"):
+                text = f"מודל תלת-ממדי של {m.name}, לפי תוכנית {m.tik} ממבא״ת, עם התוכניות להורדה."
             if not m.tik:
                 text = f"מודל תלת-ממדי של {m.name}, {place_of(m.city, parts[2])[1]}. {m.missing_plan}"
             return PageMeta(

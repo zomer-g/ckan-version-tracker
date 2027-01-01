@@ -9,11 +9,14 @@ type V3 = [number, number, number];
 interface Face { rings: V3[][]; n: V3; rgb: V3 }
 interface Edge { a: V3; b: V3; n: V3[]; rgb: V3 }
 /** Points are metres from the middle of the model: east, north, up. */
-export interface Scene { faces: Face[]; edges: Edge[]; rXY: number; r: number }
+export interface Scene { faces: Face[]; edges: Edge[]; rXY: number; r: number;
+  /** Of a bridge: the middle of its deck, every few metres from one end to the other. */
+  path: V3[] }
 
 const HUE: Record<string, V3> = {
   basement: [120, 113, 108], ground: [214, 178, 130], upper: [226, 204, 170],
   roof_room: [186, 146, 110], roof: [186, 146, 110], balcony: [198, 188, 172],
+  deck: [196, 190, 180], pier: [158, 150, 140], abutment: [158, 150, 140],
 };
 /** Two walls that turn less than this between them are one curved wall. */
 const SHARP = Math.cos((25 * Math.PI) / 180);
@@ -34,8 +37,18 @@ export function buildScene(floors: BuildingFloor[]): Scene {
   const cz = mid(use.flatMap((f) => [f.b, f.t]));
 
   const faces: Face[] = [], edges: Edge[] = [];
+  const path: V3[] = [];
+  // A deck comes in short pieces: where two of them meet there is no end to draw.
+  const at2 = (p: number[], q: number[]) => [p, q].map((v) => `${v[0].toFixed(1)},${v[1].toFixed(1)}`).sort().join(" ");
+  const sides = new Map<string, number>();
+  for (const f of use) if (f.k === "deck")
+    f.r[0].forEach((p, j) => { const k = at2(p, f.r[0][(j + 1) % f.r[0].length]); sides.set(k, (sides.get(k) ?? 0) + 1); });
   let rXY = 0, r = 0;
   for (const f of use) {
+    if (f.k === "deck") {
+      const n = f.r[0].length, sum = (i: number) => f.r[0].reduce((a, p) => a + p[i], 0) / n;
+      path.push([sum(0) - cx, sum(1) - cy, (f.b + f.t) / 2 - cz]);
+    }
     const rgb = HUE[f.k] ?? HUE.upper, line = rgb.map((v) => v * 0.55) as V3;
     const top: V3[][] = [], bottom: V3[][] = [];
     f.r.forEach((ring, i) => {
@@ -56,16 +69,18 @@ export function buildScene(floors: BuildingFloor[]): Scene {
         const flat = Math.hypot(up[j][0], up[j][1]);
         rXY = Math.max(rXY, flat);
         r = Math.max(r, Math.hypot(flat, up[j][2]), Math.hypot(flat, dn[j][2]));
+        const inner = f.k === "deck" && (sides.get(at2(at[j], at[k])) ?? 0) > 1;
         faces.push({ rings: [[dn[j], dn[k], up[k], up[j]]], n: ns[j], rgb });
+        if (inner) return;
         edges.push({ a: up[j], b: up[k], n: [ns[j], [0, 0, 1]], rgb: line });
         edges.push({ a: dn[j], b: dn[k], n: [ns[j], [0, 0, -1]], rgb: line });
-        if (before[0] * ns[j][0] + before[1] * ns[j][1] < SHARP)
+        if (f.k !== "deck" && before[0] * ns[j][0] + before[1] * ns[j][1] < SHARP)
           edges.push({ a: dn[j], b: up[j], n: [before, ns[j]], rgb: line });
       });
     });
     if (top.length) faces.push({ rings: top, n: [0, 0, 1], rgb }, { rings: bottom, n: [0, 0, -1], rgb });
   }
-  return { faces, edges, rXY: rXY || 1, r: r || 1 };
+  return { faces, edges, rXY: rXY || 1, r: r || 1, path };
 }
 
 /** Pixels to a metre: the largest at which the model stays whole at every angle. */
@@ -74,14 +89,15 @@ export const fixedScale = (s: Scene, w: number, h: number) =>
 
 /** Draws into `out` (RGBA words, clear where there is no building). `turn` goes
  *  round the building; `tilt` is 90 straight from above, 0 level, -90 from below.
- *  `fit` is for a picture that does not turn. */
+ *  `fit` is for a picture that does not turn. `zoom` comes nearer, to the point `look`. */
 export function render(s: Scene, turn: number, tilt: number, w: number, h: number,
-  out: Uint32Array, depth: Float32Array, line = 1, fit = false) {
+  out: Uint32Array, depth: Float32Array, line = 1, fit = false, zoom = 1, look: V3 = [0, 0, 0]) {
   out.fill(0);
   depth.fill(Infinity);
   const a = (turn * Math.PI) / 180, p = (tilt * Math.PI) / 180;
   const c = Math.cos(a), si = Math.sin(a), cp = Math.cos(p), sp = Math.sin(p);
-  let k = fixedScale(s, w, h), ox = w / 2, oy = h / 2;
+  const whole = fixedScale(s, w, h);
+  let k = whole * zoom, ox = w / 2, oy = h / 2;
   if (fit) {
     // a still picture: as large as this one angle lets it be, and in the middle
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -94,8 +110,8 @@ export function render(s: Scene, turn: number, tilt: number, w: number, h: numbe
   }
   // to the right, down the screen, away from the viewer: all in pixels
   const view = (v: V3): V3 => {
-    const d = v[0] * si + v[1] * c;
-    return [ox + (v[0] * c - v[1] * si) * k, oy - (d * sp + v[2] * cp) * k, (d * cp - v[2] * sp) * k];
+    const x = v[0] - look[0], y = v[1] - look[1], z = v[2] - look[2], d = x * si + y * c;
+    return [ox + (x * c - y * si) * k, oy - (d * sp + z * cp) * k, (d * cp - z * sp) * k];
   };
   const turned = (n: V3): V3 => {
     const d = n[0] * si + n[1] * c;
@@ -130,7 +146,7 @@ export function render(s: Scene, turn: number, tilt: number, w: number, h: numbe
       }
     }
   }
-  const near = Math.max(1.5 * line, 0.006 * s.r * k); // lines lie on their faces: let them win
+  const near = Math.max(1.5 * line, 0.006 * s.r * (fit ? k : whole)); // lines lie on their faces: let them win
   for (const e of s.edges) {
     if (!e.n.some((n) => turned(n)[2] < -1e-3)) continue;
     const u = view(e.a), v = view(e.b), colour = word(e.rgb, 1);
@@ -145,7 +161,7 @@ export function render(s: Scene, turn: number, tilt: number, w: number, h: numbe
   }
 }
 
-const KINDS = ["basement", "ground", "upper", "roof_room", "roof", "balcony"];
+const KINDS = ["basement", "ground", "upper", "roof_room", "roof", "balcony", "deck", "pier", "abutment"];
 /** The small shape of the list (app/services/building_model_sketch.py) as floors. Equal storeys
  *  come as one: they are parted again, but never more finely than `lines` over the whole height,
  *  or a tower in a small picture would be all lines. */

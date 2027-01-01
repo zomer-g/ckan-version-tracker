@@ -82,6 +82,11 @@ CITIES["etzba-hagalil"] = City("אצבע הגליל", ("il-metula-",), (35.49, 3
                                "ארכיון הוועדה המקומית לתכנון ובנייה אצבע הגליל",
                                "אצבע הגליל", "bartech")
 
+#: Bridges and interchanges read from statutory plans (mavat), not from a building file. One row here is
+#: one district's planning committee; its interchanges are in PLACES.
+CITIES["bridges-center"] = City("גשרים ומחלפים במחוז מרכז", ("br-420-", "br-413-"), (34.60, 31.75, 35.10, 32.45),
+                                "מבא״ת, מינהל התכנון", "מחוזית מרכז", "mavat")
+
 
 @dataclass(frozen=True)
 class Place:
@@ -103,6 +108,8 @@ PLACES: dict[str, Place] = {
     "alonei-habashan": Place("אלוני הבשן", "golan", "il-alonei-habashan-"),
     "hermon": Place("אתר החרמון", "golan", "il-hermon-"),
     "metula": Place("מטולה", "etzba-hagalil", "il-metula-"),
+    "inba": Place("מחלף ענבה", "bridges-center", "br-420-0517110"),
+    "ein-hakore": Place("מחלף עין הקורא", "bridges-center", "br-413-0351288"),
 }
 
 
@@ -133,7 +140,8 @@ def may_miss_plan(city: str, m: dict, why: str | None) -> bool:
     return no_plan(m) or bool(why and city in MAY_MISS_PLAN)
 
 STATUSES = ("draft", "published", "removed")
-KINDS = {"basement", "ground", "upper", "roof_room", "roof", "balcony"}   # roof: a step of a sloping roof
+KINDS = {"basement", "ground", "upper", "roof_room", "roof", "balcony",   # roof: a step of a sloping roof
+         "deck", "pier", "abutment"}                                      # of a bridge
 #: ext -> (content type, the bytes such a file starts with)
 FILE_TYPES = {
     "pdf": ("application/pdf", b"%PDF"),
@@ -245,6 +253,13 @@ def source_url(city: str, m: dict) -> str | None:
 
 
 PLAN_NOTE = "מודל נפח לפי תוכנית הבניין, לא מדידה של מה שנבנה. ייתכנו טעויות."
+BRIDGE_NOTE = "מודל נפח לפי תוכנית הגשר, לא מדידה של מה שנבנה. ייתכנו טעויות."
+
+
+def is_bridge(m: dict) -> bool:
+    """A bridge: short pieces of its deck one after the other, each ``[left start, left end, right end,
+    right start]`` with the height of the underside and of the top, on piers."""
+    return any(f["k"] == "deck" for f in m["f"])
 
 
 def model_note(m: dict) -> str:
@@ -252,6 +267,8 @@ def model_note(m: dict) -> str:
     if no_plan(m):
         return ("המודל לא נבנה לפי תוכנית. מתאר הבניין: " + m["vol"]["outline"][0].strip(". ")
                 + ". הגובה: " + m["vol"]["heights"][0].strip(". ") + ". זו הערכה, וייתכנו טעויות.")
+    if is_bridge(m):
+        return " ".join(filter(None, (BRIDGE_NOTE, (m.get("more") or "").strip())))
     return PLAN_NOTE
 
 
@@ -268,8 +285,10 @@ def plan_filename(tik: str, doc_no: str | None, ext: str) -> str:
 # ── on the map ───────────────────────────────────────────────────────────────
 
 KIND_NAMES = {"basement": "מרתף", "ground": "קומת קרקע", "upper": "קומה",
-              "roof_room": "גג", "roof": "גג משופע", "balcony": "מרפסת"}
+              "roof_room": "גג", "roof": "גג משופע", "balcony": "מרפסת",
+              "deck": "מיסעת הגשר", "pier": "עמוד", "abutment": "קצה הגשר"}
 MAX_PRINTS = 200
+MAX_PRINTS_BRIDGE = 800        # every piece of a deck counts, or the bridge would end in the middle
 
 
 def _area(r: list) -> float:
@@ -291,14 +310,16 @@ def _closed(m: dict, ring: list, ccw: bool) -> list:
 def footprint(m: dict) -> list:
     """The outer outlines of what stands above the ground, each once, the largest
     first. Balconies and buried floors do not say which parcel a building is on."""
-    use = [f for f in m["f"] if f["t"] > 0 and f["k"] != "balcony"] or m["f"]
+    bridge = is_bridge(m)
+    use = ([f for f in m["f"] if f["k"] == "deck"] if bridge else
+           [f for f in m["f"] if f["t"] > 0 and f["k"] != "balcony"] or m["f"])
     seen, out = set(), []
     for f in sorted(use, key=lambda f: -abs(_area(f["r"][0]))):
         key = frozenset((round(p[0], 1), round(p[1], 1)) for p in f["r"][0])
         if key not in seen and abs(_area(f["r"][0])) > 0.5:
             seen.add(key)
             out.append(_closed(m, f["r"][0], True))
-    return out[:MAX_PRINTS]
+    return out[:MAX_PRINTS_BRIDGE if bridge else MAX_PRINTS]
 
 
 def footprint_wkt(prints: list) -> str:

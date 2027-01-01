@@ -63,7 +63,7 @@ the end of the view `over_building_models`.
 | `place` | the id and the city | the cities and settlements |
 | `committee` | the city | the cities, each one planning committee |
 | `system` | the address of the plan, else the city's archive | `complot` `bartech` `own` `mavat` `none` `unknown` |
-| `use` (several) | words of the name | `home` `education` `religion` `health` `culture` `office_trade` `hotel` `industry` `farm` `government` `transport` `shelter` `unknown` |
+| `use` (several) | words of the name | `home` `education` `religion` `health` `culture` `office_trade` `hotel` `industry` `farm` `government` `transport` `bridge` `shelter` `unknown` |
 | `permit` | the file's status `st` (Jerusalem only today) | `issued` `draft` `in_process` `closed` `not_a_request` `unknown` |
 | `period` | `year`, of the file or the plan and not of the building | `to_1969` `1970s` `1980s` `1990s` `2000s` `2010s` `from_2020` `unknown` |
 | `storeys` | `floors` | `1` `2` `3_5` `6_10` `11_20` `from_21` `unknown` |
@@ -80,6 +80,17 @@ the end of the view `over_building_models`.
 - `city` takes a settlement or a committee, as before the categories.
 - **Backfill**: the scheduler fills every row whose `catalog_rules` is not `RULES`, from about a minute and a half after
   a start. After changing a rule raise `RULES` and deploy. It leaves `updated_at` alone, so the export's ETag stays.
+
+## Bridges
+
+Models of bridges read from statutory plans in mavat live in the same table and pages, with `use` `transport` and
+`bridge`. Floors of three more kinds: `deck`, `pier`, `abutment`. The deck comes in short pieces, in order, each one
+ring of exactly four points `[left start, left end, right end, right start]` with `b` its underside and `t` the rail or
+the road; `floors` is 0, and `zero` is the lowest ground under the bridge. Ids are `br-<plan number>`, one for an
+interchange with all its branches. One row of `CITIES` is one district committee, the interchanges are in `PLACES`.
+The model's page walks along the deck. The levels, what passes below and the clear heights are in the table
+`over_bridge_plan_elements` (`services/bridge_elements.py`), which the map draws from; a model here is made from it by
+`scripts/bridge_models.py`. Nothing keeps the two in step: after a change there, run the script and upload again.
 
 ## Parcels
 
@@ -113,7 +124,7 @@ An admin creates the key in the admin page, API tab. It is sent as `X-API-Key`.
 5. `DELETE /api/building-models/{id}?city=` takes a model off the site. A PUT brings it back.
 
 Cities and the start of their ids: `jerusalem` `p-` / `r-`, `telaviv` `tlv-`, `haifa`
-`hfa-`, `beersheva` `b7-`, `ramatgan` `rg-`, `givatayim` `gv-`, `negev` (the Western Negev planning committee: Be'eri, Nir Oz, Kfar Aza, Kerem Shalom) `neg-`, `il-kerem-shalom-`, `hof-ashkelon` (the Hof Ashkelon planning committee: Netiv HaAsara, Zikim) `hof-`, `golan` (the Golan planning committee: Alonei HaBashan, the Hermon site) `il-alonei-habashan-`, `il-hermon-`, `etzba-hagalil` (the Etzba HaGalil planning committee: Metula) `il-metula-`. Towns with single buildings, `nof-hagalil`, `beit-shemesh`, `ashkelon`, `dimona`, `betar-illit`, `bat-yam`, `eilat`, `rishon-lezion`, `herzliya`, `rehovot`, `binyamina`, `merav`, have ids `il-<town>-`; a further town is one row of `_TOWNS`, or its own `City` when its committee has another name (`binyamina`: Yishuvei HaBaron, `merav`: Emek HaMaayanot). Outside Jerusalem `model.url` (the building file's page) is required.
+`hfa-`, `beersheva` `b7-`, `ramatgan` `rg-`, `givatayim` `gv-`, `negev` (the Western Negev planning committee: Be'eri, Nir Oz, Kfar Aza, Kerem Shalom) `neg-`, `il-kerem-shalom-`, `hof-ashkelon` (the Hof Ashkelon planning committee: Netiv HaAsara, Zikim) `hof-`, `golan` (the Golan planning committee: Alonei HaBashan, the Hermon site) `il-alonei-habashan-`, `il-hermon-`, `etzba-hagalil` (the Etzba HaGalil planning committee: Metula) `il-metula-`, `bridges-center` (bridges, see below) `br-420-`, `br-413-`. Towns with single buildings, `nof-hagalil`, `beit-shemesh`, `ashkelon`, `dimona`, `betar-illit`, `bat-yam`, `eilat`, `rishon-lezion`, `herzliya`, `rehovot`, `binyamina`, `merav`, have ids `il-<town>-`; a further town is one row of `_TOWNS`, or its own `City` when its committee has another name (`binyamina`: Yishuvei HaBaron, `merav`: Emek HaMaayanot). Outside Jerusalem `model.url` (the building file's page) is required.
 
 Settlements inside a committee's area are in `PLACES` (`app/services/building_models.py`), known by the start
 of the id (`neg-beeri-`, `neg-nir-oz-`, `neg-kfar-aza-`, `hof-netiv-haasara-`, `hof-zikim-`, `il-kerem-shalom-`, `il-alonei-habashan-`, `il-hermon-`, `il-metula-`): the list answers `places` beside `cities`, each row has

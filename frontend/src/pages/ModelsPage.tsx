@@ -64,7 +64,8 @@ export default function ModelsPage() {
         <p className="text-muted" style={{ marginTop: "0.35rem", lineHeight: 1.7, maxWidth: "52rem" }}>
           מודלים תלת-ממדיים של בניינים, שנבנו לפי תוכניות ההיתר שבארכיוני הבניין של הערים ושל ועדות התכנון. לכל בניין
           אפשר להוריד את התוכניות ואת המודל. זה מודל נפח לפי התוכנית ולא מדידה של מה שנבנה, וייתכנו
-          בו טעויות. חלק מהבניינים ביישובי העוטף נבנו בלי תוכנית, וזה כתוב בדף שלהם. את כל המודלים רואים גם ב<a href="https://omap.org.il/?bm=on:1" target="_blank"
+          בו טעויות. חלק מהבניינים ביישובי העוטף נבנו בלי תוכנית, וזה כתוב בדף שלהם. יש כאן
+          גם <Link to="/projects/models?use=bridge">גשרים ומחלפים</Link>, לפי תוכניות ממבא״ת. את כל המודלים רואים גם ב<a href="https://omap.org.il/?bm=on:1" target="_blank"
           rel="noopener noreferrer">מפה לעם<span className="sr-only"> (נפתח בחלון חדש)</span></a>.
         </p>
       </div>
@@ -94,7 +95,7 @@ export default function ModelsPage() {
           <ActiveFilters facets={data.facets} chosen={chosen} q={q} onChange={filter} onClear={clear} onClearSearch={() => go({ q: "" })} />
           <p className="text-sm text-muted" role="status" style={{ margin: "0.75rem 0" }}>
             {data.total === 0 ? (all ? "אין מודלים שמתאימים לכל מה שנבחר." : "עדיין אין כאן מודלים.")
-              : data.total === 1 ? "נמצא בניין אחד" : `${data.total.toLocaleString("he-IL")} בניינים`}
+              : data.total === 1 ? "נמצא מודל אחד" : `${data.total.toLocaleString("he-IL")} מודלים`}
           </p>
           {data.total === 0 && all > 0 && (
             <div className="card" style={{ padding: "1rem" }}>

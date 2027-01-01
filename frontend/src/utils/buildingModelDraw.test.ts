@@ -65,6 +65,28 @@ describe("the building model view", () => {
   });
 });
 
+describe("a bridge", () => {
+  const piece = (i: number) => ({ k: "deck", b: 10, t: 13, r: [[[i * 5, 0], [i * 5 + 5, 0], [i * 5 + 5, 8], [i * 5, 8]]] });
+  const deck = Array.from({ length: 100 }, (_, i) => piece(i));
+  it("has no lines between the pieces of its deck, and a path along it", () => {
+    const s = buildScene(deck);
+    expect(s.path).toHaveLength(100);
+    expect(s.path[0][0]).toBeCloseTo(-247.5);
+    // above and under on both sides, and the two open ends
+    expect(s.edges).toHaveLength(100 * 2 * 2 + 2 * 2);
+  });
+  it("comes near to one place, which is then in the middle", () => {
+    const s = buildScene(deck), d = new Float32Array(W * H);
+    const far = new Uint32Array(W * H), near = new Uint32Array(W * H);
+    render(s, 0, 90, W, H, far, d);
+    render(s, 0, 90, W, H, near, d, 1, false, 5, s.path[0]);
+    const n = (o: Uint32Array) => o.reduce((a, v) => a + (v ? 1 : 0), 0);
+    expect(n(near)).toBeGreaterThan(n(far) * 3);
+    expect(near[(H / 2) * W + W / 2 + 10]).not.toBe(0);
+    expect(near[(H / 2) * W + W / 2 - 20]).toBe(0);      // past the end of the bridge
+  });
+});
+
 describe("the small picture of the list", () => {
   const s = { u: 0.5, f: [[1, 0, 8, 1, [[0, 0, 40, 0, 40, 20, 0, 20]]], [2, 8, 248, 40, [[0, 0, 40, 0, 40, 20, 0, 20]]]] } as
     Parameters<typeof sketchFloors>[0];

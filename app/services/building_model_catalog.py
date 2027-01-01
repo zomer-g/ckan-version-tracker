@@ -20,7 +20,7 @@ from app.services import building_models as B
 from app.services.building_model_sketch import sketch
 from app.services.hebrew_search import keys, tokens
 
-RULES = 3          # 2: the small shape of the cards' pictures; 3: facts
+RULES = 4          # 2: the small shape of the cards' pictures; 3: facts; 4: bridges
 UNKNOWN = "unknown"
 _UNKNOWN = {UNKNOWN: "לא ידוע"}
 
@@ -51,6 +51,7 @@ FACETS: dict[str, tuple[str, dict[str, str]]] = {
         "farm": "חקלאות",
         "government": "רשויות, משפט וחירום",
         "transport": "תחבורה ותשתיות",
+        "bridge": "גשרים ומחלפים",
         "shelter": "מקלט או מרחב מוגן", **_UNKNOWN}),
     "permit": ("מצב ההיתר לפי התיק", {
         "issued": "הופק או הוצא היתר",
@@ -121,7 +122,8 @@ _USES = {
     "farm": "לול|רפת|חממה|חממות|מתבן|בית אריזה|מכון חליבה|סככה חקלאית",
     "government": "עיריית|קריית הממשלה|קריה המחוזית|בית משפט|בית המשפט|בתי המשפט|משטרה|משטרת|כיבוי אש|מגן דוד אדום"
                   "|משרד הפנים|משרד החוץ|משרד ראש הממשלה|משרד החינוך|משרדי הממשלה|חברי הכנסת|הוועדות בכנסת|מבקר המדינה|מס הכנסה|ביטוח לאומי|בנק ישראל",
-    "transport": "תחנת רכבת|תחנת הרכבת|תחנה המרכזית|תחנת הרכבל|תחנה הראשונה|רכבת הקלה|גשר המיתרים|גשר הולכי הרגל|חניון|חניה|גנרטור|מכון חשמל"
+    "bridge": "גשר הרכבת|גשר המיתרים|גשר הולכי הרגל",          # never the word alone: a theatre is called גשר
+    "transport": "גשר הרכבת|תחנת רכבת|תחנת הרכבת|תחנה המרכזית|תחנת הרכבל|תחנה הראשונה|רכבת הקלה|גשר המיתרים|גשר הולכי הרגל|חניון|חניה|גנרטור|מכון חשמל"
                  "|חברת החשמל|תחנת הדלק",
     "shelter": "מקלט|ממ״ד|מרחב מוגן",
 }

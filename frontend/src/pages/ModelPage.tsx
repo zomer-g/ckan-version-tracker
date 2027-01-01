@@ -40,20 +40,21 @@ export default function ModelPage() {
   if (!m) return <div className="container mt-3"><p className="text-muted" aria-live="polite">טוען…</p></div>;
 
   const mavat = isMavat(m.source_url);
+  const bridge = m.model.f.some((f) => f.k === "deck");
   const top = Math.max(...m.model.f.map((f) => f.t));
 
   return (
     <div className="container mt-3" style={{ maxWidth: "60rem" }}>
       <nav aria-label="מיקום באתר" className="text-sm">
-        <Link to="/projects/models">מודלים של בניינים</Link>{" › "}
+        <Link to="/projects/models">{bridge ? "מודלים של בניינים וגשרים" : "מודלים של בניינים"}</Link>{" › "}
         <Link to={`/projects/models?place=${m.place}`}>{m.place_name}</Link>
       </nav>
       <div className="page-header">
         <h1>{m.name}</h1>
         <p className="text-muted">
           {m.place_name}{m.tik && <>, {mavat ? "תוכנית" : "תיק"} <bdi>{m.tik}</bdi></>}{m.year ? `, שנת ${m.year}` : ""}.{" "}
-          {m.no_plan ? "גובה הבניין, לפי הערכה:" : "גובה הבניין לפי התוכנית:"}{" "}
-          {top.toLocaleString("he-IL", { maximumFractionDigits: 1 })} מטר מעל {m.no_plan ? "הקרקע" : "קו האפס שלה"}.
+          {bridge ? "הנקודה הגבוהה בגשר לפי התוכנית:" : m.no_plan ? "גובה הבניין, לפי הערכה:" : "גובה הבניין לפי התוכנית:"}{" "}
+          {top.toLocaleString("he-IL", { maximumFractionDigits: 1 })} מטר מעל {bridge ? "הקרקע הנמוכה ביותר שמתחתיו" : m.no_plan ? "הקרקע" : "קו האפס שלה"}.
         </p>
         <ModelTags tags={m.tags} to={(t) => `/projects/models?${t.facet}=${t.value}`} />
       </div>
@@ -65,14 +66,14 @@ export default function ModelPage() {
           style={{ display: "inline-flex", alignItems: "center", padding: "0.5rem 1.1rem", textDecoration: "none" }}>
           הורדת המודל (GeoJSON)
         </a>
-        <a href={`https://omap.org.il/?bm=on:1#map=17.5/${m.lat}/${m.lng}/0/50`} target="_blank" rel="noopener noreferrer">
-          הבניין במפה לעם<span className="sr-only"> (נפתח בחלון חדש)</span>
+        <a href={bridge ? `https://omap.org.il/#map=16/${m.lat}/${m.lng}/0/60` : `https://omap.org.il/?bm=on:1#map=17.5/${m.lat}/${m.lng}/0/50`} target="_blank" rel="noopener noreferrer">
+          {bridge ? "הגשר במפה לעם, עם המרווח מעל כל כביש שמתחתיו" : "הבניין במפה לעם"}<span className="sr-only"> (נפתח בחלון חדש)</span>
         </a>
       </div>
 
       {m.parcels.length > 0 && (
         <p>
-          הבניין עומד על{" "}
+          {bridge ? "הגשר עובר מעל" : "הבניין עומד על"}{" "}
           {m.parcels.map((p, i) => (
             <span key={p.parcel_key}>{i > 0 && ", "}
               <Link to={p.nadlan_url}>גוש {p.gush} חלקה {p.helka}</Link></span>
@@ -89,7 +90,7 @@ export default function ModelPage() {
       </p>
       {/* The address is written out too: a mailto link does nothing where no mail program is set. */}
       <p>
-        <a href={`mailto:${REPORT_EMAIL}?subject=${encodeURIComponent(`טעות במודל בניין: ${m.name} (${m.id})`)}`}>
+        <a href={`mailto:${REPORT_EMAIL}?subject=${encodeURIComponent(`טעות במודל ${bridge ? "גשר" : "בניין"}: ${m.name} (${m.id})`)}`}>
           דיווח על טעות או בקשת הסרה</a>, במייל אל <bdi style={{ whiteSpace: "nowrap" }}>{REPORT_EMAIL}</bdi>
       </p>
     </div>

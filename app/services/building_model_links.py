@@ -140,7 +140,7 @@ def summary(m: BuildingModel) -> dict:
         "id": m.id, "name": m.name, "city": m.city, "city_name": B.CITIES[m.city].name,
         "tik": m.tik, "year": m.year, "lon": m.lng, "lat": m.lat,
         "archive": B.CITIES[m.city].archive, "source_url": m.source_url,
-        "missing_plan": m.missing_plan, "no_plan": not m.tik, "note": B.PLAN_NOTE if m.tik else m.missing_plan,
+        "missing_plan": m.missing_plan, "no_plan": not m.tik, "note": m.missing_plan if not m.tik else B.BRIDGE_NOTE if m.id.startswith("br-") else B.PLAN_NOTE,
         "updated_at": m.updated_at.isoformat() if m.updated_at else None,
         "page_url": f"{SITE}/projects/models/{m.id}",
         "api_url": f"{SITE}/api/building-models/{m.id}",
