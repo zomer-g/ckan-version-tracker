@@ -160,6 +160,13 @@ THEMES: list[dict] = [
     {"key": "railways", "title": "מסילות: רכבת, רכבת קלה ורכבלים על מסילה", "geom": "line",
      "match": [("railway", {"rail", "light_rail", "subway", "tram", "narrow_gauge", "funicular"})],
      "extra": ["ref", "service", "usage", "electrified", "gauge", "maxspeed", "bridge", "tunnel", "layer"]},
+    # Tracks that are being built: railway=construction, and what they will be in ``construction`` (or, on some
+    # ways, only in one of the other keys). Not in osm_railways, osm_bridges or osm_tunnels: nothing runs on them yet.
+    {"key": "rail_construction", "title": "מסילות בבנייה: רכבת ורכבת קלה, עוד לא בשימוש", "geom": "line",
+     "match": [("railway", {"construction"})],
+     "skip": ("construction", {"platform", "station", "halt", "tram_stop"}),
+     "extra": ["construction", "railway:construction", "construction:railway", "planned", "proposed",
+               "opening_date", "service", "bridge", "tunnel", "layer"]},
     # Ways that run through a tunnel (roads, rail, foot, cycle); culverts carry water, not a way.
     # open_start / open_end say whether an open road or track goes on from that end, which is
     # what makes it a portal and not an underground station. OSM has no height for a tunnel.
@@ -224,6 +231,9 @@ COLUMN_HE = {
     "bridge": "גשר", "tunnel": "מנהרה", "height": "גובה (כפי שנכתב)",
     "building_levels": "קומות (כפי שנכתב)",
     "service": "מסילת שירות (חצר, עקיפה, שלוחה)", "usage": "שימוש", "electrified": "חשמול", "gauge": "רוחב המסילה (מ\"מ)",
+    "construction": "מה נבנה (OSM)", "railway_construction": "מה נבנה, בתגית railway:construction",
+    "construction_railway": "מה נבנה, בתגית construction:railway", "planned": "מתוכנן (OSM)", "proposed": "מוצע (OSM)",
+    "opening_date": "מועד פתיחה צפוי, כפי שנכתב ב-OSM",
     "highway": "סוג הדרך (OSM)", "railway": "סוג המסילה (OSM)",
     "bridge_name": "שם הגשר", "bridge_name_he": "שם הגשר בעברית", "bridge_structure": "מבנה הגשר",
     "width": "רוחב (כפי שנכתב)",
@@ -371,6 +381,7 @@ HE_TAGS: dict[tuple[str, str], str] = {
     ("highway", "path"): "שביל", ("highway", "steps"): "מדרגות",
     ("railway", "rail"): "מסילת רכבת", ("railway", "light_rail"): "רכבת קלה",
     ("railway", "subway"): "רכבת תחתית", ("railway", "tram"): "חשמלית",
+    ("railway", "construction"): "מסילה בבנייה",
     ("railway", "narrow_gauge"): "מסילה צרה", ("railway", "funicular"): "פוניקולר",
     # buildings
     ("building", "*"): "מבנה", ("building", "yes"): "מבנה", ("building", "house"): "בית",
@@ -435,6 +446,9 @@ def match_theme(theme: dict, tags: dict) -> tuple[str, str] | None:
     """(key, value) of the first rule of ``theme`` the tags satisfy, else None."""
     need = theme.get("need")
     if need and tags.get(need[0]) not in need[1]:
+        return None
+    skip = theme.get("skip")
+    if skip and tags.get(skip[0]) in skip[1]:
         return None
     for key, values in theme["match"]:
         v = tags.get(key)
