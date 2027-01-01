@@ -43,12 +43,14 @@ CAPTIONS = {
     "plan": "מספר התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך אישור התוכנית",
     "url": "קישור לתוכנית במבא״ת", "sheet": "הגיליון שממנו נקרא הנתון", "bridge": "הגשר",
     "osm_way": "הגשר ב-OpenStreetMap (מספרי way)", "role": "הגשר עצמו (deck) או מה שעובר מתחתיו (under)",
-    "line": "הציר, כפי שהוא מסומן בתוכנית", "road": "הכביש או המסילה", "kind": "כביש (road) או מסילה (rail)",
+    "line": "הציר, כפי שהוא מסומן בתוכנית", "road": "הכביש או המסילה", "kind": "כביש (road), מסילה (rail) או פני הקרקע (ground)",
     "element": "סוג הנתון", "how": "נקרא (read), חושב (calculated) או חסר (missing)", "note": "הערה",
     "station": "המרחק לאורך הציר, במטרים (חתך)", "side": "המרחק מהציר, במטרים (ימינה חיובי)", "value": "הערך (מטרים או אחוזים)",
 }
 _MUST = ("plan", "plan_name", "url", "bridge", "osm_way", "role", "line", "road", "kind", "element", "how")
 _TEXT = ("plan", "plan_name", "approved", "url", "sheet", "bridge", "osm_way", "role", "line", "road", "kind", "element", "how", "note")
+#: the ground along the bridge, where the plan draws it, is a line under it like any other
+KINDS = {"deck": ("road", "rail"), "under": ("road", "rail", "ground")}
 #: element -> (roles, lowest, highest); no range: an element without a value
 ELEMENTS = {
     "surface": ("deck under", -450, 2300), "underside": ("deck", -450, 2300), "depth": ("deck", .1, 20),
@@ -66,7 +68,7 @@ def rows(raw: bytes | None = None) -> list[tuple]:
         role, *span = ELEMENTS.get(p.get("element"), ("",))
         v, how = p.get("value"), p.get("how")
         good = (all(isinstance(p.get(c), str) and p[c] for c in _MUST) and all(isinstance(p.get(c, ""), str) for c in _TEXT)
-                and p["url"].startswith(SOURCE_URL) and p["role"] in role.split() and p["kind"] in ("road", "rail")
+                and p["url"].startswith(SOURCE_URL) and p["role"] in role.split() and p["kind"] in KINDS[p["role"]]
                 and how in ("read", "calculated", "missing") and all(w.strip().isdigit() for w in p["osm_way"].split(";"))
                 and (v is None if how == "missing" or not span else v is not None and span[0] <= float(v) <= span[1])
                 and (how == "missing" or p.get("sheet")) and (how != "calculated" or p.get("note"))
