@@ -9,7 +9,6 @@ model says so. Uploading is scripts/push_building_models.py, with the sheets as 
 """
 import json
 import math
-import statistics
 import sys
 from bisect import bisect_right
 from pathlib import Path
@@ -57,7 +56,7 @@ def model(plan: str, rows: list[dict]) -> dict:
     for b in of.values():
         top = [(s, v, (x - at[0]) * kx, (y - at[1]) * ky) for s, v, x, y in b["surface"]]
         under, ground = [p[:2] for p in b["underside"]], [p[:2] for p in b["ground"]]
-        half = [statistics.fmean(p[1] for p in b[k]) for k in ("edge_left", "edge_right")]
+        edges = [[p[:2] for p in b[k]] for k in ("edge_left", "edge_right")]
         s0, s1 = top[0][0], top[-1][0]
 
         def place(s):
@@ -65,6 +64,9 @@ def model(plan: str, rows: list[dict]) -> dict:
             a, c = between(top, max(s0, s - 2))[1:], between(top, min(s1, s + 2))[1:]
             d = math.hypot(c[0] - a[0], c[1] - a[1])
             return x, y, (c[0] - a[0]) / d, (c[1] - a[1]) / d
+
+        def half(s):                                  # a deck grows wider before its branches part
+            return [between(e, s)[0] for e in edges]
 
         def across(s, left, right, off=0.0):
             x, y, dx, dy = place(s)
@@ -78,7 +80,7 @@ def model(plan: str, rows: list[dict]) -> dict:
                 floors.append({"k": kind, "b": round(lo, 2), "t": round(hi, 2), "r": [[a, q, c, d]]})
 
         n = math.ceil((s1 - s0) / PIECE)
-        cuts = [across(s0 + (s1 - s0) * i / n, *half) for i in range(n + 1)]
+        cuts = [across(s, *half(s)) for s in (s0 + (s1 - s0) * i / n for i in range(n + 1))]
         for i in range(n):
             mid = s0 + (s1 - s0) * (i + 0.5) / n
             floors.append({"k": "deck", "b": round(between(under, mid)[0] - zero, 2), "t": round(between(top, mid)[0] - zero, 2),
@@ -87,9 +89,9 @@ def model(plan: str, rows: list[dict]) -> dict:
             x, y, *_ = place(s)
             if all(math.hypot(x - u, y - v) > 4 for u, v in stood):      # where a branch leaves, both have the same pier
                 stood.append((x, y))
-                box(s, PIER[0], half[0] * PIER[1], half[1] * PIER[1], "pier")
+                box(s, PIER[0], *(v * PIER[1] for v in half(s)), "pier")
         for s, *_ in b.get("abutment", []):
-            box(min(max(s, s0 + 0.75), s1 - 0.75), 1.5, *half, "abutment")
+            box(min(max(s, s0 + 0.75), s1 - 0.75), 1.5, *half(s), "abutment")
     m = {"id": f"br-{plan}", "name": name, "tik": plan, "year": year, "at": at, "zero": zero, "floors": 0, "f": floors,
          "place": "grid", "more": said + MORE, "url": rows[0]["properties"]["url"]}
     city = next(k for k, c in B.CITIES.items() if m["id"].startswith(c.prefixes))
