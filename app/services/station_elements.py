@@ -1,0 +1,78 @@
+"""Underground railway stations as approved plans give them: public.over_station_elements.
+
+A row per piece of a station: a hall, a passage, a flight of escalators, a platform. Its geometry is its outline on the ground;
+`floor_a` and `top_a` are its heights above sea level at the end where the outline starts (its first two corners), `floor_b` and
+`top_b` at the other end, so a piece may slope.
+
+  kind        what it is
+  vault, box  a hall or a tunnel: arched, or with a flat roof
+  shaft       an upright shaft
+  block       the floors of a building under the street, as one mass
+  floor, platform, escalator, track      a surface that people or trains stand on
+
+`how` says `read` (stands in the sheet or measured on it), `calculated` (from values of the sheet: `note` says how) or `assumed`
+(`note` says what we assumed). Only what passengers use, and outer shapes: no technical rooms.
+
+The rows live in data/roads/station_elements.geojson (written by scripts/station_navon.py); the table is made from it as in
+road_plans.py. The map מפה לעם draws the station from here.
+"""
+import json
+import math
+from pathlib import Path
+
+from app.services import road_plans
+
+TABLE = "over_station_elements"
+FILE = Path(__file__).resolve().parents[2] / "data" / "roads" / "station_elements.geojson"
+SOURCES = ("https://mavat.iplan.gov.il/", "https://ykpubdata.jerusalem.muni.il/")
+SOURCE_URL = SOURCES[0]
+OWNER = "מינהל התכנון ועיריית ירושלים"
+CREDIT = "מינהל התכנון (מבא״ת) וארכיון תיקי הבניין של עיריית ירושלים, מידע מעובד של גרסאות לעם"
+TITLE = "תחנות רכבת תת-קרקעיות לפי תוכניות: רציפים, אולמות, פירים ומדרגות נעות"
+DESCRIPTION = (
+    "שורה לכל חלק של תחנה תת-קרקעית: המתאר שלו והגובה מעל פני הים בשני קצותיו, לפי היתר הבנייה ותוכנית התשתית הלאומית. "
+    "לכל חלק רשום הגיליון, ואם הנתון נקרא, חושב או הונח. מידע מעובד של גרסאות לעם, נקרא מהתוכניות בעזרת מודל שפה (AI), "
+    "ולא מדידה של מה שנבנה. בלי חדרים טכניים. בינתיים תחנת ירושלים - יצחק נבון בלבד.")
+CAPTIONS = {
+    "station": "התחנה", "plan": "מספר ההיתר או התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך האישור",
+    "url": "קישור למקור", "sheet": "הגיליון שממנו נקרא הנתון", "part": "החלק (קוד)", "name": "החלק", "kind": "הצורה",
+    "how": "נקרא (read), חושב (calculated) או הונח (assumed)", "note": "הערה", "seq": "מספר הקטע בחלק",
+    "floor_a": "גובה הרצפה בקצה הראשון, מטרים מעל פני הים", "floor_b": "גובה הרצפה בקצה השני",
+    "top_a": "גובה התקרה בקצה הראשון", "top_b": "גובה התקרה בקצה השני",
+}
+_MUST = ("station", "plan", "plan_name", "url", "sheet", "part", "name", "kind", "how")
+_TEXT = ("station", "plan", "plan_name", "approved", "url", "sheet", "part", "name", "kind", "how", "note")
+_NUM = ("seq", "floor_a", "floor_b", "top_a", "top_b")
+KINDS = ("vault", "box", "shaft", "block", "floor", "platform", "escalator", "track")
+
+
+def rows(raw: bytes | None = None) -> list[tuple]:
+    """The file as rows (text columns, numbers, the outline as GeoJSON), checked. Raises ValueError."""
+    out = []
+    for f in json.loads(raw if raw is not None else FILE.read_bytes())["features"]:
+        p, g = f["properties"], f["geometry"]
+        ring = g["coordinates"][0] if g.get("type") == "Polygon" and len(g["coordinates"]) == 1 else []
+        n = [p.get(c) for c in _NUM]
+        good = (all(isinstance(p.get(c), str) and p[c] for c in _MUST) and all(isinstance(p.get(c, ""), str) for c in _TEXT)
+                and p["url"].startswith(SOURCES) and p["kind"] in KINDS and p["how"] in ("read", "calculated", "assumed")
+                and (p["how"] == "read" or p.get("note")) and all(isinstance(v, (int, float)) and math.isfinite(v) for v in n)
+                and all(-450 < v < 2300 for v in n[1:]) and n[3] >= n[1] and n[4] >= n[2]
+                and len(ring) >= 5 and ring[0] == ring[-1] and all(34 < x < 36.5 and 29 < y < 34 for x, y in ring))
+        if not good:
+            raise ValueError(f"station elements: {p}")
+        out.append((*(p.get(c, "") for c in _TEXT), int(n[0]), *(float(v) for v in n[1:]), json.dumps(g)))
+    at = {c: i for i, c in enumerate((*_TEXT, *_NUM))}
+    if len({tuple(r[at[c]] for c in ("station", "part", "seq")) for r in out}) != len(out):
+        raise ValueError("station elements: the same piece twice")
+    return out
+
+
+async def load(conn, *, ext: str, role: str | None = None) -> int | None:
+    """Make the table from the file; None when it was already made from this very file."""
+    raw = FILE.read_bytes()
+    columns = [*(f"{c} text NOT NULL" for c in _TEXT), "seq integer NOT NULL", *(f"{c} double precision NOT NULL" for c in _NUM[1:])]
+    return await road_plans.make(conn, TABLE, raw, rows(raw), columns, "station, part, seq", ext=ext, role=role, shape="Polygon")
+
+
+async def boot_load() -> None:
+    await road_plans.boot(load, "station elements")

@@ -29,7 +29,7 @@ from sqlalchemy.orm import selectinload
 from app.models.tracked_dataset import TrackedDataset
 from app.models.version_index import VersionIndex
 from app.sql_literal import json_has
-from app.services import append_store, bridge_elements, column_aliases, current_views, road_plans
+from app.services import append_store, bridge_elements, column_aliases, current_views, road_plans, station_elements
 from app.services.storage_client import dataset_archives_neon
 
 logger = logging.getLogger(__name__)
@@ -345,6 +345,7 @@ _OVER_TITLES = {
     # Read from plans in mavat (app/services/road_plans.py).
     road_plans.TABLE: road_plans.TITLE,
     bridge_elements.TABLE: bridge_elements.TITLE,
+    station_elements.TABLE: station_elements.TITLE,
     # OpenStreetMap layers (app/services/osm_layers.py).
     "over_osm_loads": "OpenStreetMap: יומן הטעינות השבועיות (תאריך הקובץ ומספר השורות בכל טבלה)",
 }
@@ -438,7 +439,7 @@ async def _over_index_records() -> list[dict]:
                 columns, police_layers.captions([c["name"] for c in columns]))
         if table == address_extended.VIEW:
             columns = column_aliases.apply(columns, address_extended.CAPTIONS)
-        roads = {m.TABLE: m for m in (road_plans, bridge_elements)}.get(table)
+        roads = {m.TABLE: m for m in (road_plans, bridge_elements, station_elements)}.get(table)
         if roads:
             columns = column_aliases.apply(columns, roads.CAPTIONS)
         building = building_model_views.VIEWS.get(table)

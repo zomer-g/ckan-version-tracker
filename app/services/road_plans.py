@@ -54,19 +54,21 @@ def rows(raw: bytes | None = None) -> list[tuple]:
     return out
 
 
-async def make(conn, table: str, raw: bytes, data: list[tuple], columns: list[str], key: str, *, ext: str, role: str | None) -> int | None:
-    """Make a table of points from a file (its last two values: lon, lat); None when it was already made from this very file."""
+async def make(conn, table: str, raw: bytes, data: list[tuple], columns: list[str], key: str, *, ext: str, role: str | None,
+               shape: str = "Point") -> int | None:
+    """Make a table of points from a file (the last two values of a row: lon, lat), or of another shape (the last value: GeoJSON); None when it was already made from this very file."""
     mark = "file:" + hashlib.sha256(raw).hexdigest()[:16]
     if await conn.fetchval("SELECT obj_description(to_regclass($1), 'pg_class')", f"public.{table}") == mark:
         return None
     n = len(columns)
+    geom = f"{ext}.ST_MakePoint(${n + 1}, ${n + 2})" if shape == "Point" else f"{ext}.ST_GeomFromGeoJSON(${n + 1}::text)"
     async with conn.transaction():
         await conn.execute("SET LOCAL lock_timeout = '60s'")
         await conn.execute(f"DROP TABLE IF EXISTS public.{table}")
-        await conn.execute(f"CREATE TABLE public.{table} ({', '.join(columns)}, geom {ext}.geometry(Point, 4326) NOT NULL, PRIMARY KEY ({key}))")
+        await conn.execute(f"CREATE TABLE public.{table} ({', '.join(columns)}, geom {ext}.geometry({shape}, 4326) NOT NULL, PRIMARY KEY ({key}))")
         marks = ", ".join(f"${i + 1}" for i in range(n))
         await conn.executemany(
-            f"INSERT INTO public.{table} VALUES ({marks}, {ext}.ST_SetSRID({ext}.ST_MakePoint(${n + 1}, ${n + 2}), 4326))", data)
+            f"INSERT INTO public.{table} VALUES ({marks}, {ext}.ST_SetSRID({geom}, 4326))", data)
         await conn.execute(f"CREATE INDEX {table}_geom ON public.{table} USING gist (geom)")
         await conn.execute(f"COMMENT ON TABLE public.{table} IS '{mark}'")
         if role:
