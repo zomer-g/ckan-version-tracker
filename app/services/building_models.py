@@ -28,7 +28,7 @@ CITIES: dict[str, City] = {
     "telaviv": City("תל אביב", ("tlv-",), (34.73, 32.02, 34.86, 32.15),
                     "הארכיון ההנדסי של עיריית תל אביב-יפו",
                      "תל אביב יפו", "own", ("handasa.tel-aviv.gov.il",)),
-    "haifa": City("חיפה", ("hfa-",), (34.93, 32.74, 35.10, 32.88),
+    "haifa": City("חיפה", ("hfa-", "il-haifa-"), (34.93, 32.74, 35.10, 32.88),
                   "הארכיון ההנדסי של עיריית חיפה",
                      "חיפה", "complot"),
     "beersheva": City("באר שבע", ("b7-",), (34.70, 31.18, 34.88, 31.32),
@@ -64,6 +64,11 @@ _TOWNS = (
     ("rishon-lezion", "ראשון לציון", (34.70, 31.92, 34.86, 32.02), "complot", ()),
     ("herzliya", "הרצליה", (34.77, 32.14, 34.88, 32.21), "complot", ("handasa.herzliya.muni.il",)),
     ("rehovot", "רחובות", (34.76, 31.86, 34.85, 31.93), "complot", ("rechovot.complot.co.il",)),
+    ("akko", "עכו", (35.05, 32.89, 35.12, 32.96), "bartech", ()),
+    ("kfar-saba", "כפר סבא", (34.87, 32.15, 34.96, 32.21), "complot", ()),
+    ("givat-shmuel", "גבעת שמואל", (34.83, 32.06, 34.87, 32.10), "bartech", ()),
+    ("ganei-tikva", "גני תקווה", (34.85, 32.04, 34.90, 32.08), "complot", ("handasa.ganeytikva.org.il",)),
+    ("yehud", "יהוד-מונוסון", (34.86, 32.01, 34.93, 32.05), "bartech", ()),
 )
 CITIES |= {k: City(name, (f"il-{k}-",), box, f"ארכיון הוועדה המקומית לתכנון ובנייה {name}", name, system, hosts)
            for k, name, box, system, hosts in _TOWNS}
