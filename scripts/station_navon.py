@@ -1,4 +1,5 @@
-"""data/roads/station_elements.geojson: the Yitzhak Navon station under the ground, from two approved plans.
+"""data/roads/station_elements.geojson: the Yitzhak Navon station under the ground, from two approved plans, and the
+two stations planned after it (the end of this file).
 
 Written by hand from the sheets, by a language model that read them:
   - permit 2007/0777.05 (Jerusalem's building archive; the plan is kept in OVER with the model p-2007-0777.05): a schematic
@@ -51,7 +52,7 @@ def add(src, sheet, part, name, kind, ring, floor, top, how="read", note=""):
     floor, top: heights at the two ends."""
     f, c = (v if isinstance(v, tuple) else (v, v) for v in (floor, top))
     rows.append({"type": "Feature", "properties": {
-        "station": "תחנת ירושלים - יצחק נבון", **src, "sheet": sheet, "part": part, "name": name, "kind": kind,
+        "station": "תחנת ירושלים - יצחק נבון", "status": "built", **src, "sheet": sheet, "part": part, "name": name, "kind": kind,
         "seq": sum(r["properties"]["part"] == part for r in rows) + 1, "floor_a": round(f[0], 2), "floor_b": round(f[1], 2), "top_a": round(c[0], 2), "top_b": round(c[1], 2), "how": how, "note": note},
         "geometry": {"type": "Polygon", "coordinates": [[at(*p) for p in [*ring, ring[0]]]]}})
 
@@ -101,6 +102,47 @@ pit = [((x - 704) * .0718, (520 - y) * .0718) for x, y in ((447, 125), (1380, 29
 add(PERMIT, FLOORS, "entrance", "קומות הכניסה שמתחת לרחוב", "block", pit, PIT, STREET, "read", "המפלסים רשומים בגיליון")
 add(PERMIT, FLOORS, "floor-entrance", "קומת הכניסה", "floor", pit, ENTRANCE, ENTRANCE, "read", "המפלס רשום בגיליון")
 add(PERMIT, FLOORS, "floor-passengers", "אולם הנוסעים", "floor", pit, HALL, HALL, "read", "המפלס רשום בגיליון")
+
+# The two stations plan 108 lays down the line, the city centre and the Khan. It gives their platforms, tracks, the rail's height and
+# where the entrance buildings stand; no section of a station, so the halls are assumed and nothing between them and the street is drawn.
+AHEAD = {                                   # platforms: the corners of a side at the first end and at the other; the rail there; entrances and the ground
+    "תחנת מרכז העיר": (719.72, 718.71, [
+        ("north", "רציף צפוני", [[35.2149489, 31.7847645], [35.2148835, 31.7846707], [35.2186334, 31.7828216], [35.2186989, 31.7829154]]),
+        ("south", "רציף דרומי", [[35.2147409, 31.7844768], [35.2146754, 31.7843831], [35.2184264, 31.7825348], [35.2184908, 31.7826277]])], [
+        ("מבנה הכניסה הראשי", 801.8, [[35.2167466, 31.7844423], [35.2171712, 31.7842632], [35.2168568, 31.7839648]]),
+        ("מבנה כניסה משני", 794.8, [[35.2182047, 31.7834991], [35.2185535, 31.7832788], [35.2184491, 31.7831582], [35.2182337, 31.7832902], [35.2181494, 31.7831838], [35.2180159, 31.783261]]),
+        ("מבנה כניסה דרומי", 801.0, [[35.2161975, 31.7830678], [35.2165101, 31.7830311], [35.2164862, 31.7829082], [35.2161806, 31.7829483]])]),
+    "תחנת החאן": (700.35, 699.34, [
+        ("north", "רציף מערבי", [[35.2247558, 31.7680639], [35.2246291, 31.7680748], [35.2241987, 31.7644864], [35.2243254, 31.7644747]]),
+        ("south", "רציף מזרחי", [[35.2251686, 31.7680278], [35.2250419, 31.7680395], [35.2246146, 31.7644494], [35.2247402, 31.7644376]])], [
+        ("מבנה הכניסה הראשי", 751.3, [[35.2241386, 31.7669358], [35.2243953, 31.7669992], [35.2244319, 31.7666582], [35.2242327, 31.7666407]]),
+        ("מבנה כניסה משני", 755.4, [[35.2249275, 31.7650466], [35.2249415, 31.7652966], [35.2251726, 31.7652815], [35.2251584, 31.7651121], [35.2252465, 31.7651093], [35.225237, 31.7650312]])]),
+}
+SAME = "הגובה חושב מהחתך לאורך"
+for station, (r0, r1, platforms, doors) in AHEAD.items():
+    def planned(part, name, kind, ring, floor, top, how, note, sheet=TRACK):
+        rows.append({"type": "Feature", "properties": {
+            "station": station, "status": "planned", **PLAN, "sheet": sheet, "part": part, "name": name, "kind": kind,
+            "seq": sum(r["properties"]["part"] == part and r["properties"]["station"] == station for r in rows) + 1,
+            "floor_a": floor[0], "floor_b": floor[1], "top_a": top[0], "top_b": top[1], "how": how, "note": note},
+            "geometry": {"type": "Polygon", "coordinates": [[*ring, ring[0]]]}})
+
+    for k, name, ring in platforms:
+        mid = lambda p, q: ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        p0, p1 = mid(ring[0], ring[1]), mid(ring[3], ring[2])
+        ux, uy = (p1[0] - p0[0]) * KX, (p1[1] - p0[1]) * KY
+        n = math.hypot(ux, uy)
+        side = lambda p, t: [round(p[0] - uy / n * t / KX, 7), round(p[1] + ux / n * t / KY, 7)]      # t metres to the left of the way along
+        strip = lambda t, w: [side(p0, t + w / 2), side(p0, t - w / 2), side(p1, t - w / 2), side(p1, t + w / 2)]
+        planned("cavern-" + k, "אולם " + name, "vault", strip(0, 23), (round(r0 - 1.5, 2), round(r1 - 1.5, 2)), (round(r0 + 10.5, 2), round(r1 + 10.5, 2)), "assumed",
+                "בתוכנית אין חתך של התחנה: רוחב האולם (23 מטר) והגובה שלו (12 מטר) הם הנחה, שמכילה את הרציף ואת שתי המסילות")
+        planned("platform-" + k, name, "platform", strip(0, 12.1), (r0, r1), (round(r0 + 1.06, 2), round(r1 + 1.06, 2)), "calculated",
+                "המיקום, האורך והרוחב נקראו; " + SAME + " ועוד 1.06 מטר, כמו בתחנת יצחק נבון")
+        for t in (-7.66, 7.66):
+            planned("track-" + k, "מסילה", "track", strip(t, 2.4), (r0, r1), (r0, r1), "calculated", SAME)
+    for name, h, ring in doors:
+        planned("entrance-site", name, "floor", ring, (h, h), (h, h), "calculated",
+                "המיקום נקרא; הגובה הוא גובה הקרקע היום לפי מודל הגבהים של המרכז למיפוי ישראל. מה שבין הכניסה לרציפים לא מצויר, כי התוכנית לא נותנת לו גבהים")
 
 if __name__ == "__main__":
     OUT.write_text('{"type":"FeatureCollection","features":[\n' + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n]}\n", encoding="utf-8", newline="\n")

@@ -541,7 +541,7 @@ async def init_scheduler() -> None:
         )
 
     # Levels of roads read from plans: made from the file in data/roads when it changed.
-    from app.services import bridge_elements, road_plans, station_elements
+    from app.services import bridge_elements, rail_tracks, road_plans, station_elements
     scheduler.add_job(
         road_plans.boot_load,
         trigger="date",
@@ -561,6 +561,13 @@ async def init_scheduler() -> None:
         trigger="date",
         run_date=datetime.now(timezone.utc) + timedelta(minutes=2, seconds=40),
         id="station_elements_boot_load",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        rail_tracks.boot_load,
+        trigger="date",
+        run_date=datetime.now(timezone.utc) + timedelta(minutes=3),
+        id="rail_tracks_boot_load",
         replace_existing=True,
     )
 
