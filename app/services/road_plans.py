@@ -22,15 +22,16 @@ logger = logging.getLogger(__name__)
 TABLE = "over_road_plan_levels"
 FILE = Path(__file__).resolve().parents[2] / "data" / "roads" / "plan_levels.geojson"
 SOURCE_URL = "https://mavat.iplan.gov.il/"
-SOURCES = (SOURCE_URL, "https://ykpubdata.jerusalem.muni.il/")       # a bridge that was built by a building permit: the city's archive
+SOURCES = (SOURCE_URL, "https://ykpubdata.jerusalem.muni.il/",      # what was built by a building permit: the city's archive
+           "https://handasa.tel-aviv.gov.il/")
 OWNER = "מינהל התכנון"
 MAVAT = "מינהל התכנון (מבא״ת), מידע מעובד של גרסאות לעם"               # the credit of a table whose plans are all from mavat
-CREDIT = "מינהל התכנון (מבא״ת) וארכיון תיקי הבניין של עיריית ירושלים, מידע מעובד של גרסאות לעם"
+CREDIT = "מינהל התכנון (מבא״ת) וארכיוני תיקי הבניין של ירושלים ושל תל אביב-יפו, מידע מעובד של גרסאות לעם"
 TITLE = "גבהים של כבישים וגשרים מתוכניות מפורטות (מבא״ת)"
 DESCRIPTION = (
     "שורה לכל נקודה על ציר של כביש או רמפה: הגובה מעל פני הים, לפי חתכי האורך שבנספחי התוכנית "
     "במבא״ת. מידע מעובד של גרסאות לעם, נקרא מהתוכניות בעזרת מודל שפה (AI). זה הגובה שרשום בתוכנית: מתוכנן, ובחלק מהגיליונות קיים בזמן התכנון (מצוין בעמודת הנספחים), ולא מדידה של מה שנבנה. "
-    "בינתיים רק מחלפים בודדים, וגשר המיתרים לפי היתר הבנייה שלו.")
+    "בינתיים רק מחלפים בודדים, וגשר המיתרים ורחוב עוזי חיטמן ליד מידטאון לפי היתרי הבנייה.")
 CAPTIONS = {
     "plan": "מספר התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך אישור התוכנית",
     "url": "קישור לתוכנית (מבא״ת או ארכיון ההיתרים)", "sheet": "הנספחים שמהם נקראו הנתונים", "axis": "הציר, כפי שהוא מסומן בתוכנית",
