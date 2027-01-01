@@ -22,16 +22,18 @@ logger = logging.getLogger(__name__)
 TABLE = "over_road_plan_levels"
 FILE = Path(__file__).resolve().parents[2] / "data" / "roads" / "plan_levels.geojson"
 SOURCE_URL = "https://mavat.iplan.gov.il/"
+SOURCES = (SOURCE_URL, "https://ykpubdata.jerusalem.muni.il/")       # a bridge that was built by a building permit: the city's archive
 OWNER = "מינהל התכנון"
-CREDIT = "מינהל התכנון (מבא״ת), מידע מעובד של גרסאות לעם"
+MAVAT = "מינהל התכנון (מבא״ת), מידע מעובד של גרסאות לעם"               # the credit of a table whose plans are all from mavat
+CREDIT = "מינהל התכנון (מבא״ת) וארכיון תיקי הבניין של עיריית ירושלים, מידע מעובד של גרסאות לעם"
 TITLE = "גבהים של כבישים וגשרים מתוכניות מפורטות (מבא״ת)"
 DESCRIPTION = (
     "שורה לכל נקודה על ציר של כביש או רמפה: הגובה מעל פני הים, לפי חתכי האורך שבנספחי התוכנית "
     "במבא״ת. מידע מעובד של גרסאות לעם, נקרא מהתוכניות בעזרת מודל שפה (AI). זה הגובה שרשום בתוכנית: מתוכנן, ובחלק מהגיליונות קיים בזמן התכנון (מצוין בעמודת הנספחים), ולא מדידה של מה שנבנה. "
-    "בינתיים רק מחלפים בודדים.")
+    "בינתיים רק מחלפים בודדים, וגשר המיתרים לפי היתר הבנייה שלו.")
 CAPTIONS = {
     "plan": "מספר התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך אישור התוכנית",
-    "url": "קישור לתוכנית במבא״ת", "sheet": "הנספחים שמהם נקראו הנתונים", "axis": "הציר, כפי שהוא מסומן בתוכנית",
+    "url": "קישור לתוכנית (מבא״ת או ארכיון ההיתרים)", "sheet": "הנספחים שמהם נקראו הנתונים", "axis": "הציר, כפי שהוא מסומן בתוכנית",
     "road": "הכביש או הרמפה", "station": "המרחק לאורך הציר, במטרים (חתך)",
     "height": "הגובה מעל פני הים לפי התוכנית, במטרים",
 }
@@ -43,7 +45,7 @@ def rows(raw: bytes | None = None) -> list[tuple]:
     out = []
     for f in json.loads(raw if raw is not None else FILE.read_bytes())["features"]:
         p, (lon, lat) = f["properties"], f["geometry"]["coordinates"]
-        if not all(isinstance(p.get(c), str) and p[c] for c in _TEXT) or not p["url"].startswith(SOURCE_URL):
+        if not all(isinstance(p.get(c), str) and p[c] for c in _TEXT) or not p["url"].startswith(SOURCES):
             raise ValueError(f"road plan levels: {p}")
         s, h = float(p["station"]), float(p["height"])
         if not (math.isfinite(s) and -450 < h < 2300 and 34 < lon < 36.5 and 29 < lat < 34):
