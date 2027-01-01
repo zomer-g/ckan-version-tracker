@@ -17,6 +17,7 @@ from pathlib import Path
 from app.services import road_plans
 
 TABLE = "over_rail_plan_tracks"
+SOURCE_URL, OWNER, CREDIT = road_plans.SOURCE_URL, road_plans.OWNER, road_plans.CREDIT
 FILE = Path(__file__).resolve().parents[2] / "data" / "roads" / "rail_plan_tracks.geojson"
 TITLE = "מסילות רכבת מתוכננות עם גבהים, מתוכניות מפורטות (מבא״ת)"
 DESCRIPTION = (
@@ -45,7 +46,7 @@ def rows(raw: bytes | None = None) -> list[tuple]:
         except (KeyError, AttributeError, TypeError, ValueError) as e:
             raise ValueError(f"rail plan tracks: {p}") from e
         good = (all(isinstance(p.get(c), str) and p[c] for c in _MUST) and all(isinstance(p.get(c, ""), str) for c in _TEXT)
-                and p["url"].startswith(road_plans.SOURCE_URL) and p["kind"] in ("passenger", "storage") and p["status"] in ("planned", "built")
+                and p["url"].startswith(SOURCE_URL) and p["kind"] in ("passenger", "storage") and p["status"] in ("planned", "built")
                 and p["how"] in ("read", "calculated", "assumed") and (p["how"] == "read" or p.get("note")) and 2 < width < 40
                 and len(line) >= 2 and len(h) == len(line) and all(math.isfinite(v) and -450 < v < 2300 for v in h)
                 and all(34 < x < 36.5 and 29 < y < 34 for x, y in line))
