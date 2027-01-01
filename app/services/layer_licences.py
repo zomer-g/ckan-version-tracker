@@ -317,7 +317,7 @@ def _auto_licence(rec: dict, *, manifest_licence: dict | None = None,
         out.update(LICENCE, basis="osm")
         return out
     if stype == "over" or table.startswith("over_"):
-        from app.services import road_plans
+        from app.services import bridge_elements, road_plans
         from app.services.crime import police_layers
         if table.startswith(("over_israel_boundary", "over_govmap_abroad")):
             # Built by OVER from GovMap layers (119 districts, Atlas 232711 borders;
@@ -333,7 +333,7 @@ def _auto_licence(rec: dict, *, manifest_licence: dict | None = None,
         elif table in police_layers.LAYERS:
             owner = police_layers.LAYERS[table]["owner"]
             out.update(lic=SOURCE_ONLY, owner=owner, credit=owner, basis="over:from-police")
-        elif table == road_plans.TABLE:
+        elif table in (road_plans.TABLE, bridge_elements.TABLE):
             out.update(lic=SOURCE_ONLY, owner=road_plans.OWNER, credit=road_plans.CREDIT,
                        basis="over:from-plans")
         return out

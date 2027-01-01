@@ -54,31 +54,34 @@ def rows(raw: bytes | None = None) -> list[tuple]:
     return out
 
 
-async def load(conn, *, ext: str, role: str | None = None) -> int | None:
-    """Make the table from the file; None when it was already made from this very file."""
-    raw = FILE.read_bytes()
+async def make(conn, table: str, raw: bytes, data: list[tuple], columns: list[str], key: str, *, ext: str, role: str | None) -> int | None:
+    """Make a table of points from a file (its last two values: lon, lat); None when it was already made from this very file."""
     mark = "file:" + hashlib.sha256(raw).hexdigest()[:16]
-    if await conn.fetchval("SELECT obj_description(to_regclass($1), 'pg_class')", f"public.{TABLE}") == mark:
+    if await conn.fetchval("SELECT obj_description(to_regclass($1), 'pg_class')", f"public.{table}") == mark:
         return None
-    data = rows(raw)
+    n = len(columns)
     async with conn.transaction():
         await conn.execute("SET LOCAL lock_timeout = '60s'")
-        await conn.execute(f"DROP TABLE IF EXISTS public.{TABLE}")
-        await conn.execute(
-            f"CREATE TABLE public.{TABLE} ({', '.join(c + ' text NOT NULL' for c in _TEXT)}, "
-            f"station double precision NOT NULL, height double precision NOT NULL, "
-            f"geom {ext}.geometry(Point, 4326) NOT NULL, PRIMARY KEY (plan, axis, station))")
-        marks = ", ".join(f"${i + 1}" for i in range(9))
+        await conn.execute(f"DROP TABLE IF EXISTS public.{table}")
+        await conn.execute(f"CREATE TABLE public.{table} ({', '.join(columns)}, geom {ext}.geometry(Point, 4326) NOT NULL, PRIMARY KEY ({key}))")
+        marks = ", ".join(f"${i + 1}" for i in range(n))
         await conn.executemany(
-            f"INSERT INTO public.{TABLE} VALUES ({marks}, {ext}.ST_SetSRID({ext}.ST_MakePoint($10, $11), 4326))", data)
-        await conn.execute(f"CREATE INDEX {TABLE}_geom ON public.{TABLE} USING gist (geom)")
-        await conn.execute(f"COMMENT ON TABLE public.{TABLE} IS '{mark}'")
+            f"INSERT INTO public.{table} VALUES ({marks}, {ext}.ST_SetSRID({ext}.ST_MakePoint(${n + 1}, ${n + 2}), 4326))", data)
+        await conn.execute(f"CREATE INDEX {table}_geom ON public.{table} USING gist (geom)")
+        await conn.execute(f"COMMENT ON TABLE public.{table} IS '{mark}'")
         if role:
-            await conn.execute(f'GRANT SELECT ON public.{TABLE} TO "{role}"')
+            await conn.execute(f'GRANT SELECT ON public.{table} TO "{role}"')
     return len(data)
 
 
-async def boot_load() -> None:
+async def load(conn, *, ext: str, role: str | None = None) -> int | None:
+    """Make the table from the file; None when it was already made from this very file."""
+    raw = FILE.read_bytes()
+    columns = [*(c + " text NOT NULL" for c in _TEXT), "station double precision NOT NULL", "height double precision NOT NULL"]
+    return await make(conn, TABLE, raw, rows(raw), columns, "plan, axis, station", ext=ext, role=role)
+
+
+async def boot(load, what: str) -> None:
     from app.services import append_store, data_catalog, postgis_schema
     from app.services.index_mirror import _readonly_role
     if not append_store.is_configured():
@@ -89,10 +92,14 @@ async def boot_load() -> None:
         async with pool.acquire() as conn:
             n = await load(conn, ext=postgis_schema.qschema(), role=_readonly_role())
     except Exception:  # noqa: BLE001 — the table of the last start stays
-        logger.exception("road plan levels: load failed")
+        logger.exception("%s: load failed", what)
         return
     if n is not None:
-        logger.info("road plan levels: %d rows", n)
+        logger.info("%s: %d rows", what, n)
         data_catalog.invalidate_catalog_cache()
         from app.api import geo_layers
         geo_layers.clear_caches()
+
+
+async def boot_load() -> None:
+    await boot(load, "road plan levels")
