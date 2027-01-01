@@ -49,6 +49,19 @@ def test_railways_are_tracks_and_not_stations_or_old_lines():
     assert (d["tag_value"], d["service"], d["wkb"]) == ("rail", "yard", "0102")
 
 
+def test_tracks_being_built_have_a_table_of_their_own():
+    keys = lambda tags: [t["key"] for t, _, _ in O.themes_for(tags, "way")]
+    building = {"railway": "construction", "construction": "rail"}
+    assert keys(building) == ["rail_construction"]
+    assert keys({**building, "bridge": "yes"}) == keys({**building, "tunnel": "yes"}) == ["rail_construction"]
+    assert keys({"railway": "construction", "planned": "light_rail"}) == ["rail_construction"]
+    assert keys({"railway": "construction", "construction": "platform"}) == [] and keys({"railway": "proposed"}) == []
+    t = _theme("rail_construction")
+    d = dict(zip(O.columns_of(t), O.build_row(t, "way", 7, {**building, "opening_date": "2027"},
+                                              "railway", "construction", "0102"), strict=True))
+    assert (d["kind_he"], d["construction"], d["opening_date"]) == ("מסילה בבנייה", "rail", "2027")
+
+
 def test_tunnel_row_says_which_ends_are_portals():
     t = _theme("tunnels")
     row = O.build_row(t, "way", 7, {"highway": "trunk", "tunnel": "yes", "tunnel:name:he": "מנהרות הכרמל"},
