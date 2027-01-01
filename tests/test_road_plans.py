@@ -10,7 +10,7 @@ from app.services import layer_licences, road_plans as R
 def test_the_file_is_sound():
     rows = R.rows()
     assert len(rows) > 50 and {r[0] for r in rows} == {
-        "101-0186346", "352-0243907", "304-0098590", "102-0557025", "605-0927764", "תתל/33", "תתל/16", "תתל/108", "2004/0659"}
+        "101-0186346", "352-0243907", "304-0098590", "102-0557025", "605-0927764", "תתל/33", "תתל/16", "תתל/108", "2004/0659", "00541440"}
     axes = {}
     for r in rows:
         axes.setdefault((r[0], r[5]), []).append((r[7], r[8]))
