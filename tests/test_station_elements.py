@@ -1,0 +1,58 @@
+"""The pieces of underground stations read from plans: the checks, the statements and the wiring (no database)."""
+import asyncio
+import json
+
+import pytest
+
+from app.services import layer_licences, station_elements as E
+from tests.test_road_plans import Conn
+
+RING = [[35.1, 31.8], [35.1, 31.801], [35.11, 31.801], [35.11, 31.8], [35.1, 31.8]]
+
+
+def feature(ring=RING, **kw):
+    p = {"station": "s", "plan": "1", "plan_name": "p", "approved": "", "url": E.SOURCES[1] + "x", "sheet": "חתך", "part": "hall", "name": "n", "kind": "vault",
+         "seq": 1, "floor_a": 740, "floor_b": 741, "top_a": 750, "top_b": 751, "how": "read", "note": "", **kw}
+    return {"properties": p, "geometry": {"type": "Polygon", "coordinates": [ring]}}
+
+
+def read(*features):
+    return E.rows(json.dumps({"features": list(features)}).encode())
+
+
+def test_the_file_is_sound():
+    out = E.rows()
+    by = {r[6]: r for r in out}
+    assert set(E.CAPTIONS) == {*E._TEXT, *E._NUM} and len(by) >= 12
+    street, platform = by["entrance"][14], by["platform-north"][14]
+    assert 74 < street - platform < 77                                     # how deep the platforms lie
+
+
+def test_good_rows():
+    assert len(read(feature(), feature(seq=2, how="assumed", note="n"))[0]) == len(E._TEXT) + len(E._NUM) + 1
+
+
+@pytest.mark.parametrize("change", [{"url": "https://example.com/"}, {"kind": "room"}, {"how": "assumed"}, {"how": "guess"}, {"top_a": 700}, {"floor_b": None}, {"name": ""},
+                                    {"ring": RING[:4]}, {"ring": [[10, 10]] * 5}])
+def test_a_bad_row_is_refused(change):
+    with pytest.raises(ValueError):
+        read(feature(**change))
+
+
+def test_twice_is_refused():
+    with pytest.raises(ValueError):
+        read(feature(), feature())
+
+
+def test_load():
+    c = Conn()
+    assert asyncio.run(E.load(c, ext="public", role="ro")) == len(E.rows())
+    insert = next(s for s in c.sql if s.startswith("INSERT"))
+    assert f"ST_GeomFromGeoJSON(${len(c.data[0])}::text)" in insert and f"${len(c.data[0]) + 1}" not in insert
+    assert any("geometry(Polygon, 4326)" in s for s in c.sql)
+    assert asyncio.run(E.load(c, ext="public")) is None
+
+
+def test_licence_names_the_source():
+    out = layer_licences.auto_licence({"table": E.TABLE, "source_type": "over", "source_url": E.SOURCE_URL})
+    assert out["owner"] == E.OWNER and "ירושלים" in out["credit"]
