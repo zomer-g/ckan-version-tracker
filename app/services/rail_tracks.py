@@ -1,6 +1,6 @@
 """Railway and light rail tracks under the ground as approved plans lay them: public.over_rail_plan_tracks.
 
-Most are not built yet (`status` planned). Those of the Red Line in Tel Aviv are (`built`): their heights are largely assumed, and `note` says from what.
+Most are not built yet (`status` planned). Those of the Red Line are (`built`): their heights are largely assumed, and `note` says from what.
 
 A row per track: its line on the ground, and in `heights` the height of the rail above sea level at every vertex of it, in
 metres, in the same order, with a space between. `kind`: passenger, light (light rail) or storage (tracks where trains stand between journeys).
@@ -10,7 +10,7 @@ grid of the new Israeli network, and the heights reckoned from the points, grade
 Short links between tracks are left out.
 
 The rows live in data/roads/rail_plan_tracks.geojson; the table is made from it as in road_plans.py. The map מפה לעם draws
-the planned ones as tunnels. Jerusalem was written by hand, Tel Aviv by scripts/station_telaviv_lrt.py.
+the planned ones as tunnels. Jerusalem was written by hand, Tel Aviv by scripts/station_telaviv_lrt.py, the Red Line east of it by scripts/station_redline_east.py.
 """
 import json
 import math
@@ -26,7 +26,7 @@ DESCRIPTION = (
     "שורה לכל מסילה תת-קרקעית שתוכנית מאושרת קובעת: התוואי שלה, וגובה המסילה מעל פני הים בכל נקודה שלו, לפי התנוחה "
     "והחתך לאורך שבנספחי התוכנית. מידע מעובד של גרסאות לעם, נקרא מהתוכניות בעזרת מודל שפה (AI). זה מה שתוכנן, ולא מה שנבנה. "
     "בינתיים: המשך קו הרכבת לירושלים, מתחנת יצחק נבון ועד אחרי תחנת החאן (תת״ל 108); מנהרות הקו הירוק של הרכבת הקלה בתל אביב, שבבנייה (תת״ל 71/ב); "
-    "ומנהרות הקו האדום מיפו עד תחנת אבא הלל, שכבר נבנו: שם חלק גדול מהגבהים הוא הנחה, כי לא מצאנו תוכנית פתוחה של מה שנבנה.")
+    "ומנהרות הקו האדום מיפו ועד היציאה לקרקע בפתח תקווה, שכבר נבנו: שם חלק גדול מהגבהים הוא הנחה, כי לא מצאנו תוכנית פתוחה של מה שנבנה.")
 CAPTIONS = {
     "plan": "מספר התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך אישור התוכנית", "url": "קישור לתוכנית במבא״ת",
     "sheet": "הנספחים שמהם נקראו הנתונים", "track": "המסילה (קוד)", "name": "המסילה", "kind": "נוסעים (passenger), רכבת קלה (light) או דיור רכבות (storage)",
