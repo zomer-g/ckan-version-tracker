@@ -8,6 +8,8 @@ Written by hand from the sheets, by a language model that read them:
     tunnels, the Yehudit station and the outline of Karlibach, and writes the rail's height where the metro passes under it;
   - plan תממ/5/1 (mavat; the Red Line, approved 2003): the track annex, 1:1250. Its heights were changed later: at Karlibach the rail was
     drawn at +6.48, and the plan of 2016 has it at -3.00. What still rests on it is marked as assumed.
+  - the plans of the authorisations to build the boxes of Allenby, Yehudit, Shaul HaMelech and Arlozorov (Tel Aviv's engineering archive, June 2015,
+    1:200): the box's corners in a table of coordinates, the floors' heights, the halls, platforms, stairs, escalators, lifts and entrances.
 Only what passengers use, and the outer shape of the rest: no technical rooms.
 
 Places are metres on the new Israeli grid (EPSG:2039). Run it to write its rows again; the other rows of the files stay.
@@ -25,6 +27,11 @@ LAT = (32.0776019222, .0003492717, .0901774273, -4.42697e-05, 1.1706e-06, -6.448
 GREEN = {"plan": "תתל/71/ב", "plan_name": "רכבת קלה במטרופולין ת״א, הקו הירוק, מקטע מרכזי", "approved": "2017-01-09", "url": "https://mavat.iplan.gov.il/SV4/1/99000312179/310"}
 METRO = {"plan": "תתל/102", "plan_name": "קו מטרו M2", "approved": "2024-04-30", "url": "https://mavat.iplan.gov.il/SV4/1/99001003585/310"}
 RED = {"plan": "תממ/5/1", "plan_name": "תוכנית מתאר מחוזית, מחוז תל אביב, שינוי מס׳ 1, מערכת הסעת המונים", "approved": "2003-09-02", "url": "https://mavat.iplan.gov.il/SV4/1/99001666/310"}
+def permit(number, folder):
+    return {"plan": "הרשאה " + number, "plan_name": "תוכנית הבקשה לבניית קופסת התחנה, הקו האדום, 2015", "approved": "",
+            "url": f"https://handasa.tel-aviv.gov.il/Pages/SearchResultsAnonPageNew.aspx?partialAddress=5002_{folder}"}
+
+
 TRACKS, WAYS, M2 = "נספח המסילה, תנוחה וחתך לאורך 1:1250", "נספח מבני דרך, תנוחות וחתכים של התחנות", "נספח מסילה, גיליונות 8 ו-9, 1:1250"
 OLD = "נספח מס׳ 2, תנוחת המסילות וחתכים לאורך 1:1250"
 
@@ -118,6 +125,33 @@ def along(line, known):
     return out
 
 
+class Box:
+    """A station's box by its inner corners, as its plan writes them: left and right at the start, left and right at the end.
+    Places in it: s metres from its start along its middle, t metres to the left of the middle."""
+
+    def __init__(self, a, d, b, c):
+        self.p, q = ((a[0] + d[0]) / 2, (a[1] + d[1]) / 2), ((b[0] + c[0]) / 2, (b[1] + c[1]) / 2)
+        self.L = math.dist(self.p, q)
+        self.u = (q[0] - self.p[0]) / self.L, (q[1] - self.p[1]) / self.L
+
+    def at(self, s, t=0):
+        return self.p[0] + s * self.u[0] - t * self.u[1], self.p[1] + s * self.u[1] + t * self.u[0]
+
+    def where(self, p):
+        x, y = p[0] - self.p[0], p[1] - self.p[1]
+        return x * self.u[0] + y * self.u[1], y * self.u[0] - x * self.u[1]
+
+    def through(self, line, off=0, room=45):
+        """A line that passes the station, moved to run through its box `off` metres to the left of its middle."""
+        keep = [p for p in line if abs(self.where(p)[1]) > 60 or not -room < self.where(p)[0] < self.L + room]
+        k = next(i for i, p in enumerate(keep) if self.where(p)[0] > 0 and abs(self.where(p)[1]) < 60) if any(self.where(p)[0] > 0 and abs(self.where(p)[1]) < 60 for p in keep) else len(keep)
+        return [*keep[:k], self.at(0, off), self.at(self.L, off), *keep[k:]]
+
+
+B_ALLENBY = Box((178851.83, 663331.59), (178864.27, 663313.44), (178957.66, 663404.08), (178970.09, 663385.93))
+B_YEHUDIT = Box((180123.39, 664128.01), (180140.82, 664114.59), (180202.17, 664230.32), (180219.60, 664216.90))
+B_SHAUL = Box((180474.22, 664834.20), (180493.87, 664824.30), (180529.68, 664944.18), (180549.33, 664934.27))
+B_ARLOZOROV = Box((180878.91, 665424.94), (180885.85, 665404.07), (180995.79, 665463.80), (181002.73, 665442.92))
 # ---------- the tracks ----------
 tracks = []
 
@@ -147,25 +181,30 @@ west = [sheet8(*p) for p in ((1545, 400), (1575, 408), (1640, 420), (1720, 428),
 center = [sheet9(*p) for p in ((1390, 531), (1452, 514), (1532, 493), (1612, 472), (1680, 455), (1750, 440), (1830, 438), (1900, 450), (2000, 485), (2100, 530), (2200, 575), (2290, 605))] + [(179433.5, 663467.7), (179552, 663552), (179596, 663584.1)]
 north = [sheet11(*p) for p in ((1760, 350), (1850, 333), (1950, 313), (2050, 296), (2150, 280), (2220, 272))] + \
         [sheet12(*p) for p in ((520, 255), (560, 238), (600, 225), (650, 217), (700, 217), (755, 222), (874, 233), (1000, 247), (1200, 267), (1400, 287), (1480, 300), (1560, 320), (1650, 345), (1740, 372))]
-ALLENBY, KARLIBACH, YEHUDIT, SHAUL, ARLOZOROV = 0.0, -3.0, -4.7, -4.5, -9.6          # the Red Line's rail in its stations
+KARLIBACH = -3.0                                            # the Red Line's rail in its stations
+ALLENBY, YEHUDIT, SHAUL, ARLOZOROV = .35 - .35, -4.15 - .35, -9.15 - .35, -13.15 - .35          # the platform's height is written; the rail 0.35 below it
+west = [*west[:-1], B_ALLENBY.at(-48), B_ALLENBY.at(0)]
+center = [B_ALLENBY.at(0), B_ALLENBY.at(B_ALLENBY.L), *center[5:]]
+W, E = (B_SHAUL.through(B_YEHUDIT.through(line, off), off) for line, off in ((W, 6.6), (E, -6.6)))
+north = B_ARLOZOROV.through(north, 0, 60)
 GUESS = "קו בנוי, ואלה לא נתונים של מה שנבנה. "
 track(RED, OLD, "אדום-יפו", "הקו האדום, מהיציאה ביפו עד תחנת אלנבי, שתי המסילות", dense(west), along(dense(west), [(west[0], -.16), (west[-1], ALLENBY)]), "assumed",
-      GUESS + "התוואי מתוכנית 2003, ששונתה אחר כך. הגובה הוא הנחה: 0.16 מטר מתחת לפני הים ביציאה לפי התוכנית, ובגובה פני הים באלנבי, המשך של השיפוע שתוכנית הקו הירוק רושמת ממערב לקרליבך", "built", 11)
-known = [(center[0], ALLENBY), (center[3], ALLENBY), ((179247, 663368), -1.25), ((179552, 663552), KARLIBACH), ((179596, 663584), KARLIBACH)]
+      GUESS + "התוואי מתוכנית 2003, ששונתה אחר כך. הגובה הוא הנחה: 0.16 מטר מתחת לפני הים ביציאה לפי התוכנית, ובגובה פני הים באלנבי לפי תוכנית התחנה מ-2015", "built", 11)
+known = [(center[0], ALLENBY), (center[1], ALLENBY), ((179247, 663368), -1.25), ((179552, 663552), KARLIBACH), ((179596, 663584), KARLIBACH)]
 d = dense(center)
 for code, name, off in (("מערב", "המערבית", 6.6), ("מזרח", "המזרחית", -6.6)):
     track(RED, OLD, "אדום-דרום-" + code, "הקו האדום, תחנת אלנבי עד קרליבך, המסילה " + name, left(d, off), along(d, known), "assumed",
-          GUESS + "התוואי מתוכנית 2003. הגובה בקרליבך ו-360 מטר ממערב לה נקרא מהחתך של הקו הירוק (תתל/71/ב, 2016), ומשם לאלנבי הוא המשך של אותו שיפוע", "built")
+          GUESS + "התוואי מתוכנית 2003, ובאלנבי מתוכנית התחנה מ-2015. הגובה באלנבי מתוכנית התחנה, ובקרליבך ו-360 מטר ממערב לה מהחתך של הקו הירוק (תתל/71/ב, 2016)", "built")
 for code, name, line in (("מערב", "המערבית", W), ("מזרח", "המזרחית", E)):
     d = dense(line)
     track(METRO, M2, "אדום-מרכז-" + code, "הקו האדום, תחנת קרליבך עד שאול המלך, המסילה " + name, d,
-          along(d, [(d[0], KARLIBACH), ((179754, 663737), KARLIBACH), ((180062, 664035), -4.4), ((180137, 664124), YEHUDIT), ((180216, 664226), YEHUDIT), ((180352, 664513), -7.6), ((180482, 664830), SHAUL), ((180544.5, 664941.5), SHAUL), (d[-1], -4.95)]), "assumed",
-          GUESS + "התוואי והרוחב נמדדו בתוכנית המטרו, שמשרטטת את הקו. הגובה נקרא בקרליבך (3.00 מטר מתחת לפני הים) וליד תחנת יהודית (4.4 מתחת); מצפון ליהודית הוא לפי תוכנית 2003, ששונתה אחר כך", "built")
+          along(d, [(d[0], KARLIBACH), ((179754, 663737), KARLIBACH), ((180062, 664035), -4.4), (B_YEHUDIT.at(0), YEHUDIT), (B_YEHUDIT.at(B_YEHUDIT.L), YEHUDIT), (B_SHAUL.at(0), SHAUL), (B_SHAUL.at(B_SHAUL.L), SHAUL), (d[-1], -10.0)]), "assumed",
+          GUESS + "התוואי והרוחב נמדדו בתוכנית המטרו, שמשרטטת את הקו. הגובה נקרא בקרליבך (3.00 מטר מתחת לפני הים) וליד תחנת יהודית (4.4 מתחת), ובתחנות יהודית ושאול המלך הוא מתוכניות התחנות מ-2015; בין התחנות השיפוע הושלם בקו ישר", "built")
     side = 6.6 if code == "מערב" else -6.6
     q = [d[-1], *left(dense(north), side)]
     track(RED, OLD, "אדום-צפון-" + code, "הקו האדום, תחנת שאול המלך עד תחנת אבא הלל, המסילה " + name, q,
-          along(q, [(q[0], -4.95), (sheet12(600, 225), -10.14), (sheet12(770, 224), ARLOZOROV), (sheet12(1040, 251), ARLOZOROV), (sheet12(1740, 372), -2.0)]), "assumed",
-          GUESS + "התוואי והגובה מתוכנית 2003, ששונתה אחר כך", "built")
+          along(q, [(q[0], -10.0), (B_ARLOZOROV.at(0), ARLOZOROV), (B_ARLOZOROV.at(B_ARLOZOROV.L), ARLOZOROV), (sheet12(1740, 372), -2.0)]), "assumed",
+          GUESS + "התוואי מתוכנית 2003, ובתחנת ארלוזורוב מתוכנית התחנה. הגובה בשאול המלך ובארלוזורוב מתוכניות התחנות מ-2015, ובאבא הלל מתוכנית 2003; ביניהם הושלם בקו ישר", "built")
 
 # ---------- the stations ----------
 rows = []
@@ -381,43 +420,158 @@ for st, r, low, high, name in ((green, 7.5, 7.5, 12.8, "קומת הקו הירו
     st.add("entrance-site", "הרחוב שמעל התחנה", "floor", st.run(0, st.L, 0, 10), 24.0, 24.0, "assumed", NOT_HERE)
 green.add("cavern-north", "היציאה של הקו הירוק מהקופסה", "box", [(179702, 663711), (179746.5, 663745), (179733, 663759), (179729, 663778.5), (179707.5, 663774.5), (179712.5, 663744)], 7.5, 12.8, "calculated", "המתאר נמדד בתוכנית המטרו; הגבהים לפי החתך לאורך של 2016", METRO, M2)
 
-# the other stations of the Red Line
-NOW = "הקופסה, הרציף והמסילות נמדדו בתוכנית המטרו, שמשרטטת את התחנה. הגובה: המסילה 4.7 מטר מתחת לפני הים, המשך של 4.4 שרשום בתוכנית כ-110 מטר מדרום לתחנה; החלוקה לקומות לפי התחנות של הקו הירוק, והיא הנחה"
-LIKE = "קו בנוי, ואלה לא נתונים של מה שנבנה. מידות הקופסה והרציף הן של תחנת יהודית, וחלוקת הקומות של התחנות בקו הירוק. "
-ye = Station("תחנת יהודית", "built", (180154.8, 664147.2), (180203.6, 664210.1), METRO, M2)
-island(ye, YEHUDIT, -29, 100, 10.3, 21.5, 6.6, 2.25, 7.45, "assumed", NOW)
-px = lambda *q: [(180075 + x / 8, 664262 - y / 8) for x, y in q]
-inside(ye, 2.25, YEHUDIT, -1.7, 1.04, "assumed", "הסידור הוא של תחנות הקו הירוק, והוא הנחה; תוכנית המטרו לא מציירת אותו")
-IN = "המתאר נמדד בתוכנית המטרו. הגובה הוא הנחה, לפי רצפת אולם הכרטיסים"
-DOOR = "המקום נמדד בתוכנית המטרו, שמשרטטת את הפתח ברחוב; גובה הרחוב הוא הקרקע של היום לפי מודל הגבהים של המרכז למיפוי ישראל"
-STEPS = "הפתח והאגף נמדדו בתוכנית המטרו; המדרגות עצמן לא מצוירות, והרוחב, השיפוע והמקום שלהן בתוך הפתח הם הנחה"
-# an entrance: the ring of its wing, the street, the opening from the side one walks in (two corners there, two at its end), its flights down, its lift
-for name, ring, street, hole, runs, cab in (
-        ("כניסה צפון-מערבית", ((788, 222), (962, 356), (882, 462), (745, 357), (697, 415), (657, 380), (720, 303)), 19.2, ((698, 410), (660, 380), (724, 306), (782, 312)), (((680, 394), (764, 292), 11.3), ((788, 300), (905, 392), 2.25)), ((779, 334), (80, 60))),
-        ("כניסה צפון-מזרחית", ((1205, 345), (1269, 393), (1380, 233), (1426, 263), (1281, 475), (1102, 580), (1054, 544), (1116, 453)), 15.8, ((1382, 235), (1423, 264), (1368, 341), (1330, 314)), (((1402, 250), (1295, 405), 2.25),), None),
-        ("כניסה דרום-מערבית", ((532, 769), (594, 817), (415, 1055), (369, 1167), (348, 1127), (74, 1252), (50, 1199), (280, 1096)), 18.5, ((76, 1247), (53, 1203), (147, 1160), (166, 1203)), (((64, 1225), (268, 1129), 2.25),), ((170, 1177), (90, -42))),
-        ("כניסה דרום-מזרחית", ((764, 919), (814, 958), (590, 1252), (494, 1451), (461, 1435), (584, 1170), (577, 1164)), 16.5, ((464, 1433), (494, 1447), (533, 1362), (505, 1350)), (((479, 1440), (562, 1261), 2.25),), None)):
-    ye.add("passage", "מעבר, " + name, "block", px(*ring), 2.25, 6.0, "assumed", IN)
-    ye.opening(name, px(*hole), street, "calculated", DOOR)
-    high = street
-    wide = 6.3 if cab and not name.endswith("דרום-מערבית") else 5
-    for a, b, low in runs:
-        a, b = px(a, b)
-        ye.flight("escalator", a, b, 2.4 if wide > 5.5 else 1.6, high, low, "assumed", STEPS, 1.1 if wide > 5.5 else .9)
-        ye.flight("stairs", a, b, 2 if wide > 5.5 else 1.5, high, low, "assumed", STEPS, -1.4 if wide > 5.5 else -.9)
-        high = low
-    if cab:
-        ye.lift(px(cab[0])[0], (cab[1][0], -cab[1][1]), (3, 3), 2.25, street + 2.8, "calculated", DOOR)
-for name, r, c, way, street, src, sheet, why in (
-        ("תחנת אלנבי", ALLENBY, (178895.2, 663347), (86.2, 58.2), 23.0, RED, OLD, "המקום והכיוון מתוכנית 2003, שהגבהים שלה שונו אחר כך. המסילה בגובה 0: המשך של השיפוע שתוכנית הקו הירוק רושמת ממערב לקרליבך"),
-        ("תחנת שאול המלך", SHAUL, (180517.3, 664888.5), (36, 75.7), 14.2, METRO, M2, "הרציף והמסילות נמדדו בתוכנית המטרו. גובה המסילה, 4.5 מטר מתחת לפני הים, מתוכנית 2003, ששונתה אחר כך"),
-        ("תחנת ארלוזורוב (הקו האדום)", ARLOZOROV, (180935, 665433), (105.6, 19.5), 10.0, RED, OLD,
-         "הכיוון וגובה המסילה, 9.6 מטר מתחת לפני הים, מתוכנית 2003, ששונתה אחר כך; המקום לאורך הקו לפי התחנה שנפתחה, כ-40 מטר מזרחה מהתוכנית")):
-    w = math.hypot(*way)
-    st = Station(name, "built", (c[0] - way[0] / w * 40, c[1] - way[1] / w * 40), (c[0] + way[0] / w * 40, c[1] + way[1] / w * 40), src, sheet)
-    island(st, r, -25, 105, 10.3, 21.5, 6.6, r + 6.95, r + 12.15, "assumed", LIKE + why)
-    inside(st, r + 6.95, r, -1.7, 1.04, "assumed", LIKE + "גם סידור המדרגות והמעליות הוא של הקו הירוק")
-    st.add("entrance-site", "הרחוב שמעל התחנה", "floor", st.run(0, 80, 0, 10.3), street, street, "assumed", NOT_HERE)
+# the four stations whose own plans of 2015 are known. Places: s metres along the box from its start, t to the left of its middle
+WRITTEN = "המפלסים והמידות כתובים בתוכניות של 2015, שלב בניית הקופסה. אלה לא נתונים של מה שנבנה"
+RAILS = "גובה הרציף כתוב בתוכנית; המסילה נמצאת כ-0.35 מטר מתחתיו"
+READ = "המקום נמדד בתוכנית של 2015, שמשרטטת את המדרגות והמעליות, והגבהים כתובים בה. השיפוע המדויק לא נמדד"
+HIGH = "המקום נמדד בתוכנית של 2015. גובה הרחוב נקרא מהמדידה שבתוכנית או ממודל הגבהים של המרכז למיפוי ישראל"
+MIDDLE = "המקום נמדד בתוכנית של 2015. גובה מפלס הביניים לא כתוב בה, וחושב מאורך המדרגות"
+PASS = "המתאר נמדד בתוכנית של 2015. הרצפה היא בגובה אולם הכרטיסים, והתקרה היא הנחה"
+
+
+class Built(Station):
+    def __init__(self, name, box, src, platform, tech, hall, roof, ends, public):
+        super().__init__(name, "built", box.at(0), box.at(box.L), src, "תוכניות הקומות וחתכים, 1:200")
+        rail = platform - .35
+        self.platform, self.hall = platform, hall
+        self.add("cavern-north", "קומת הרציף", "box", self.run(0, self.L, 0, 22), rail, tech - .9, "read", WRITTEN + ". בין קומת הרציף לאולם יש קומה טכנית, שלא מוצגת כאן")
+        self.add("platform-north", "הרציף", "platform", self.run(*ends, 0, 9.8), rail, platform, "read", WRITTEN + ". " + RAILS)
+        for side in (6.6, -6.6):
+            self.add("track-north", "מסילה", "track", self.run(0, self.L, side, 2.4), rail, rail, "calculated", RAILS)
+        for ring in public:
+            self.add("hall", "אולם הכרטיסים", "box", self.ring(*ring), hall, roof, "read", WRITTEN + ". גובה התקרה נמדד בחתך")
+
+    def ring(self, *q):
+        return [self.at(*p) for p in q]
+
+    def down(self, kind, a, b, width, high=None, low=None, why=READ, tunnel=None):
+        """Stairs or escalators between two places; tunnel: the sloping passage around them, its width and how far along them it starts."""
+        high, low = self.hall if high is None else high, self.platform if low is None else low
+        self.flight(kind, self.at(*a), self.at(*b), width, high, low, "calculated", why)
+
+    def slope(self, a, b, width, high, low, start):
+        k = lambda i: a[i] + (b[i] - a[i]) * start
+        self.tunnel(self.at(k(0), k(1)), self.at(*b), width, high + (low - high) * start, low, "calculated", HIGH)
+
+    def cab(self, c, size, low, high, name="מעלית", to=(1, 0), why=READ):
+        p, q = self.at(0, 0), self.at(*to)
+        self.lift(self.at(*c), (q[0] - p[0], q[1] - p[1]), size, low, high, "calculated", why, name)
+
+    def way(self, name, *q, floor=None, clear=3.4, why=PASS):
+        floor = self.hall if floor is None else floor
+        self.add("passage", name, "block", self.ring(*q), floor, floor + clear, "calculated", why)
+
+
+# Allenby
+al = Built("תחנת אלנבי", B_ALLENBY, permit("20151118", 4), .35, 7.05, 12.95, 17.9, (28, 108), [((29, 8.5), (29, -8.5), (108, -8.5), (108, 8.5))])
+al.down("escalator", (47.6, 1.2), (70.5, 1.2), 2.9)
+al.down("escalator", (77.9, -1.2), (100.3, -1.2), 2.9)
+al.down("stairs", (89.5, 1.9), (76, 1.9), 2.1, low=6.5)
+al.down("stairs", (76, -.6), (86.5, -.6), 2.1, high=6.5)
+al.cab((48.2, -1.9), (3.1, 1.9), al.platform, al.hall + 3.2, "מעלית לרציף")
+al.way("מעבר לכניסה המערבית", (-58, 16.3), (-58.9, 10.3), (-18, 3.9), (29, 3.4), (29, 9.6), (-18.5, 9.6))
+al.opening("הכניסה המערבית", al.ring((-72.6, 17.5), (-73.6, 12.4), (-59.2, 10), (-58.4, 15)), 21.3, "calculated", HIGH)
+al.down("escalator", (-69.5, 16.2), (-52.5, 14.2), 1.4, 21.3, 12.95, HIGH)
+al.down("stairs", (-70.5, 14.3), (-54, 12.4), 2.1, 21.3, 12.95, HIGH)
+al.down("escalator", (-70, 12.7), (-52.8, 10.9), 1.4, 21.3, 12.95, HIGH)
+al.slope((-70, 14.4), (-52.6, 12.5), 6.4, 21.3, 12.95, .62)
+al.way("מעבר לכניסה הצפון-מזרחית", (102, 8.5), (110.8, 8.5), (111.7, 14), (113.3, 15.7), (135.7, 19.4), (134.7, 25.3), (98.7, 19.4), (98.7, 12.7), (102, 12.7))
+al.opening("הכניסה הצפון-מזרחית", al.ring((150.7, 26.3), (151.4, 21), (139.3, 19), (138.4, 24.3)), 23.1, "calculated", HIGH)
+al.down("escalator", (147.8, 24.4), (127.8, 22.2), 2.9, 23.1, 12.95, HIGH)
+al.down("stairs", (150, 21.9), (129.5, 19.6), 2.3, 23.1, 12.95, HIGH)
+al.slope((148.5, 23.4), (128.3, 21.4), 6, 23.1, 12.95, .49)
+al.way("מעבר לכניסה הדרומית", (27.5, -8.5), (34, -8.5), (34, -12.8), (53.3, -12.8), (53.3, -25), (35.5, -25.7), (35.5, -20), (23, -20.4), (23, -12.8), (27.5, -12.8))
+al.opening("הכניסה הדרומית", al.ring((23.2, -20.4), (23.6, -26.1), (36, -25.7), (35.7, -20.1)), 22.65, "calculated", HIGH)
+al.down("escalator", (25.5, -21.3), (45.4, -20.6), 1.4, 22.65, 12.95, HIGH)
+al.down("stairs", (25, -23.1), (44, -22.5), 2, 22.65, 12.95, HIGH)
+al.down("escalator", (25.3, -25), (45.4, -24.3), 1.4, 22.65, 12.95, HIGH)
+al.slope((25.3, -23.1), (45.2, -22.5), 5.6, 22.65, 12.95, .53)
+al.cab((24.9, -19), (3.1, 1.8), 12.95, 25.45, why=HIGH)
+# Yehudit: an old drainage pipe crosses the hall, so it is two halls
+ye = Built("תחנת יהודית", B_YEHUDIT, permit("20151119", 8), -4.15, 2.55, 8.45, 13.4, (23, 109),
+           [((23.5, 8.3), (23.5, -8.3), (73.5, -8.3), (59, 8.3)), ((69, 8.3), (83, -8.3), (108.5, -8.3), (108.5, 8.3))])
+ye.down("escalator", (56, .9), (34, .9), 2.9)
+ye.down("escalator", (86.6, -1.2), (64.6, -1.2), 2.9)
+ye.down("stairs", (79, 2.3), (91, 2.3), 2, low=2.2)
+ye.down("stairs", (91, -.6), (82, -.6), 2, high=2.2)
+ye.cab((100.8, -.6), (3, 1.9), ye.platform, ye.hall + 3.2, "מעלית לרציף")
+ye.way("מעבר לכניסה המערבית", (-30.5, 31), (-33.5, 25.5), (-12, 14), (23, 13.2), (23, 8.3), (29, 8.3), (29, 13.2), (33.5, 13.2), (33.5, 21), (-14.5, 21))
+ye.opening("הכניסה המערבית", ye.ring((-43.6, 36.2), (-46.3, 31.2), (-35.4, 25.6), (-32.9, 30.6)), 19.5, "calculated", HIGH)
+ye.down("escalator", (-40.4, 33.7), (-24.5, 25.4), 1.4, 19.5, 8.45, HIGH)
+ye.down("stairs", (-43, 32.8), (-26.5, 24), 2.3, 19.5, 8.45, HIGH)
+ye.down("escalator", (-42.2, 30.1), (-26.3, 21.9), 1.4, 19.5, 8.45, HIGH)
+ye.slope((-42, 32.1), (-25.5, 23.6), 6, 19.5, 8.45, .5)
+ye.way("מעבר לכניסה הדרומית", (23.2, -8.3), (29, -8.3), (29, -13), (32.7, -13), (32.7, -19.7), (-6, -19.7), (-23.5, -23), (-24, -19.7), (-7, -16), (1, -13), (23.2, -13))
+ye.opening("הכניסה הדרומית", ye.ring((-34.8, -22.1), (-34.1, -25.1), (-23, -22.6), (-23.6, -19.7)), 18.9, "calculated", HIGH)
+ye.down("escalator", (-30.3, -22.5), (-11.9, -18.1), 2.9, 18.9, 8.45, HIGH)
+ye.slope((-30.3, -22.5), (-11.9, -18.1), 3.4, 18.9, 8.45, .38)
+ye.way("מעבר לכניסה הצפונית", (103, 8.3), (108.7, 8.3), (108.7, 32), (94, 32), (94, 24), (99.5, 24), (99.5, 13.2), (103, 13))
+ye.way("מפלס הביניים של הכניסה הצפונית", (96.5, 32.8), (96.5, 38.3), (108.5, 38), (108.5, 29.5), (102.5, 29.5), (102.5, 32.6), floor=12.5, clear=3.2, why=MIDDLE)
+ye.opening("הכניסה הצפונית", ye.ring((83.9, 38.8), (83.9, 33.3), (96.5, 32.8), (96.5, 38.3)), 17.6, "calculated", HIGH)
+ye.down("escalator", (88, 34.9), (96.6, 34.5), 2.9, 17.6, 12.5, MIDDLE)
+ye.down("stairs", (84.6, 37.6), (96.5, 37.2), 2, 17.6, 12.5, MIDDLE)
+ye.down("escalator", (104.5, 29.9), (104.5, 22.8), 2.9, 12.5, 8.45, MIDDLE)
+ye.down("stairs", (107.3, 30), (107.3, 22), 1.7, 12.5, 8.45, MIDDLE)
+ye.cab((97.9, 31), (3, 1.8), 8.45, 21.2, why=HIGH)
+ye.way("מעבר לכניסה המזרחית", (103, -8.3), (109, -8.3), (109, -13), (113, -13.3), (128.5, -22.3), (142, -21.8), (142, -28), (122.6, -28.7), (98.8, -19.3), (98.8, -12.7), (103, -12.7))
+ye.opening("הכניסה המזרחית", ye.ring((153.5, -21.7), (153.7, -27), (142, -27.6), (141.7, -22.3)), 17.8, "calculated", HIGH)
+ye.down("escalator", (149.8, -22.6), (134, -23.2), 1.4, 17.8, 8.45, HIGH)
+ye.down("stairs", (153, -24.5), (134.5, -25.2), 2.3, 17.8, 8.45, HIGH)
+ye.down("escalator", (150, -26.3), (134, -27), 1.4, 17.8, 8.45, HIGH)
+ye.slope((150, -24.4), (134, -25.1), 5.6, 17.8, 8.45, .5)
+# Shaul HaMelech
+sh = Built("תחנת שאול המלך", B_SHAUL, permit("20151120", 10), -9.15, -2.45, 3.45, 8.7, (23, 103), [((23, 8.5), (23, -8.5), (102.5, -8.5), (102.5, 8.5))])
+sh.down("escalator", (54.5, 1), (32, 1), 2.9)
+sh.down("escalator", (84.8, -1.2), (62, -1.2), 2.9)
+sh.down("stairs", (42.5, -1.8), (55, -1.8), 2, low=-2.9)
+sh.down("stairs", (55, .7), (44.5, .7), 2, high=-2.9)
+sh.cab((82.8, 2), (3.1, 1.9), sh.platform, sh.hall + 3.2, "מעלית לרציף")
+sh.way("מעבר לכניסה הצפונית", (97, 8.5), (102.5, 8.5), (102.5, 12.5), (112.6, 12.5), (118.7, 16.1), (121.5, 16), (121.5, 20.2), (128.9, 20), (129.2, 25.6), (106.8, 26.6), (106.3, 20.5), (97, 19.6))
+sh.opening("הכניסה הצפונית", sh.ring((143.1, 24.5), (142.8, 19.1), (128.9, 20), (129.2, 25.6)), 13.9, "calculated", HIGH)
+sh.down("escalator", (139.2, 24), (121.5, 25), 1.4, 13.9, 3.45, HIGH)
+sh.down("stairs", (142, 21.9), (122, 23.1), 2.3, 13.9, 3.45, HIGH)
+sh.down("escalator", (139, 20.5), (121.3, 21.3), 1.4, 13.9, 3.45, HIGH)
+sh.slope((139, 22.2), (121.4, 23.1), 5.6, 13.9, 3.45, .57)
+sh.cab((122.8, 18.8), (2.9, 1.8), 3.45, 16.7, why=HIGH)
+sh.way("מעבר לכניסה הצפון-מזרחית", (97, -8.5), (102.7, -8.5), (102.7, -12.5), (145, -14), (155.5, -35.3), (168.7, -35.7), (168.5, -41.4), (157, -41), (155, -40), (141.5, -19.3), (94.5, -17), (94.5, -12.8), (97, -12.8))
+sh.opening("הכניסה הצפון-מזרחית", sh.ring((180.6, -36.4), (180.2, -41.9), (168.5, -41.4), (168.7, -35.7)), 12.6, "calculated", HIGH)
+sh.down("escalator", (177.5, -37.8), (159.5, -37.2), 2.9, 12.6, 3.45, HIGH)
+sh.down("stairs", (178.3, -41), (160, -40.3), 1.9, 12.6, 3.45, HIGH)
+sh.slope((177.5, -39), (159.5, -38.4), 5.4, 12.6, 3.45, .5)
+sh.way("מעבר לכניסה הדרומית", (22.8, -8.5), (28.5, -8.5), (28.5, -12.5), (30.5, -12.5), (30.5, -16.7), (-12.8, -17), (-14.3, -20), (-13, -33), (-11.8, -36), (-11.6, -41), (-20, -40.5), (-20, -33.9), (-17.6, -33.6), (-20.6, -13), (22.8, -12.9))
+sh.way("מפלס הביניים של הכניסה הדרומית", (-24.3, -51), (-24, -61), (-19, -60.3), (-11, -53), (-11.3, -46), (-17.2, -46), (-17, -49), (-19, -53.5), (-19, -51.5), floor=6.7, clear=3.2, why=MIDDLE)
+sh.opening("הכניסה הדרומית", sh.ring((-26, -35.3), (-19.4, -35), (-18.9, -48), (-25.3, -48)), 14.0, "calculated", HIGH)
+sh.down("escalator", (-21.8, -38.3), (-21, -51.6), 2.9, 14.0, 6.7, MIDDLE)
+sh.down("stairs", (-24.6, -36), (-23.8, -50.8), 2, 14.0, 6.7, MIDDLE)
+sh.down("escalator", (-15.5, -46), (-16, -39.8), 2.9, 6.7, 3.45, MIDDLE)
+sh.down("stairs", (-12.4, -46.5), (-12.8, -40.3), 1.9, 6.7, 3.45, MIDDLE)
+sh.cab((-18.8, -38.2), (3.1, 2.1), 3.45, 16.8, to=(0, 1), why=HIGH)
+# Arlozorov
+ar = Built("תחנת ארלוזורוב (הקו האדום)", B_ARLOZOROV, permit("20151121", 12), -13.15, -6.45, -.55, 4.75, (23, 103), [((23.5, 8.3), (23.5, -8.3), (102, -8.3), (102, 8.3))])
+ar.down("escalator", (53.8, 1.3), (31.7, 1.3), 2.9)
+ar.down("escalator", (83.8, -1), (61.3, -1), 2.9)
+ar.down("stairs", (42.8, -1.6), (55.5, -1.6), 2, low=-6.9)
+ar.down("stairs", (55.5, .9), (44.8, .9), 2, high=-6.9)
+ar.cab((82.3, 2), (3.1, 2), ar.platform, ar.hall + 3.2, "מעלית לרציף")
+ar.way("מעבר לכניסה המערבית", (32, 8.3), (37.5, 8.3), (37.5, 13), (40, 13.5), (40, 17.6), (29.7, 17.8), (27.5, 20.4), (18, 21.3), (18, 19.2), (12, 19), (12, 13.5), (32, 13.2))
+ar.way("מפלס הביניים של הכניסה המערבית", (-7.8, 13), (4, 13), (4, 18.6), (-4.5, 18.6), (-1.6, 23.4), (-6.6, 25.8), (-12, 18.1), floor=7.7, clear=3, why=MIDDLE)
+ar.opening("הכניסה המערבית", ar.ring((-2, 33.4), (3.2, 31), (-1.6, 23.4), (-6.6, 25.8)), 11.4, "calculated", HIGH)
+ar.down("escalator", (-2, 30.3), (-5.1, 25.3), 2.9, 11.4, 7.7, MIDDLE)
+ar.down("stairs", (1.6, 31), (-2.3, 24.5), 2, 11.4, 7.7, MIDDLE)
+ar.down("escalator", (6.5, 14.9), (20.6, 15), 2.9, 7.7, -.55, MIDDLE)
+ar.down("stairs", (4.4, 17.6), (21.2, 17.7), 1.9, 7.7, -.55, MIDDLE)
+ar.slope((6, 16), (20.8, 16.1), 5.8, 7.7, -.55, 0)
+ar.cab((16.3, 20.2), (3, 1.8), -.55, 13.7, why=HIGH)
+ar.way("מעבר לכניסה המזרחית", (96.6, 8.3), (102, 8.3), (102, 12.8), (105.5, 13.3), (105.5, 18.5), (86, 18.8), (86, 13.2), (96.6, 13))
+ar.way("מעבר למעלית", (71.7, 8.3), (75.9, 8.3), (75.9, 16.8), (79, 19), (79, 21), (71.8, 21))
+ar.way("מפלס הביניים של הכניסה המזרחית", (74, 4), (78.8, 5.8), (77, 11.6), (82, 13.2), (82, 18.8), (76.5, 18.8), (76.5, 13), (70.8, 11.6), floor=6.7, clear=3, why=MIDDLE)
+ar.opening("הכניסה המזרחית", ar.ring((77.8, -5.2), (82.6, -3.4), (78.8, 5.8), (74, 4)), 10.0, "calculated", HIGH)
+ar.down("escalator", (78, -2), (75.9, 3.4), 2.9, 10.0, 6.7, MIDDLE)
+ar.down("stairs", (81, -2.4), (78, 5.2), 2, 10.0, 6.7, MIDDLE)
+ar.down("escalator", (81.8, 17.2), (93, 17.2), 2.9, 6.7, -.55, MIDDLE)
+ar.down("stairs", (80, 14.4), (94, 14.4), 1.9, 6.7, -.55, MIDDLE)
+ar.slope((81.8, 16), (93.4, 16), 5.6, 6.7, -.55, 0)
+ar.cab((77.6, 20), (3, 1.8), -.55, 12.8, why=HIGH)
 
 if __name__ == "__main__":
     save(ROADS / "station_elements.geojson", rows, "station")
