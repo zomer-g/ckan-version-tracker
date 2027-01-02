@@ -32,19 +32,32 @@ def test_the_file_is_sound():
 def test_tel_aviv():
     out = E.rows()
     at = {c: i for i, c in enumerate((*E._TEXT, *E._NUM))}
-    lrt = [r for r in out if r[at["plan"]] in ("תתל/71/ב", "תתל/102", "תממ/5/1")]
+    lrt = [r for r in out if r[at["plan"]] in ("תתל/71/ב", "תתל/102", "תממ/5/1") or r[at["plan"]].startswith("הרשאה ")]
     assert len({r[0] for r in lrt}) == 13
     for name in {r[0] for r in lrt}:
         mine = [r for r in lrt if r[0] == name]
         rail = [r[at["floor_a"]] for r in mine if r[at["kind"]] == "platform"]
         street = [r[at["floor_a"]] for r in mine if r[at["part"]] in ("opening", "entrance-site")]
         assert rail and street and 6 < min(street) - rail[0] < 30, name      # every platform well under its street; Levinsky's, in a cut, by 6.3
-        assert {r[at["status"]] for r in mine} == {"built" if rail[0] in (0, -3, -4.7, -4.5, -9.6, -2, 2.5, 0.9) else "planned"}
+        assert {r[at["status"]] for r in mine} == {"built" if rail[0] in (0, -3, -4.5, -9.5, -13.5, -2, 2.5, 0.9) else "planned"}
         parts = {r[at["part"]] for r in mine}
         assert {"lifts", "stairs", "escalators"} <= parts or "לוינסקי" in name, name      # one can always get down to the platform
     assert sum(r[at["part"]] == "opening" for r in lrt) >= 14
-    # nothing of the Red Line's heights is said to have been read off a sheet
-    assert all(r[at["how"]] != "read" for r in lrt if r[at["status"]] == "built")
+    # nothing of the Red Line's heights is said to have been read off a sheet, but in the four stations whose own plans are known
+    assert all(r[at["how"]] != "read" for r in lrt if r[at["status"]] == "built" and not r[at["plan"]].startswith("הרשאה "))
+
+
+def test_the_red_line_by_its_own_plans():
+    """Four stations by the plans of 2015: the written heights, every entrance's way down meets the hall, and the hall's meets the platform."""
+    at = {c: i for i, c in enumerate((*E._TEXT, *E._NUM))}
+    for name, platform, hall, doors in (("תחנת אלנבי", .35, 12.95, 3), ("תחנת יהודית", -4.15, 8.45, 4), ("תחנת שאול המלך", -9.15, 3.45, 3), ("תחנת ארלוזורוב (הקו האדום)", -13.15, -.55, 2)):
+        mine = [r for r in E.rows() if r[0] == name]
+        assert all(r[at["plan"]].startswith("הרשאה 201511") for r in mine)
+        assert {r[at["top_a"]] for r in mine if r[at["kind"]] == "platform"} == {platform}
+        assert {r[at["floor_a"]] for r in mine if r[at["part"]] == "hall"} == {hall}
+        assert sum(r[at["part"]] == "opening" for r in mine) == doors and not any(r[at["part"]] == "entrance-site" for r in mine)
+        ends = [{r[at["top_a"]], r[at["top_b"]]} for r in mine if r[at["part"]] in ("stairs", "escalators")]
+        assert {platform, hall} in ends and all(any(f == r[at["floor_a"]] for e in ends for f in e) for r in mine if r[at["part"]] == "opening")
 
 
 def test_two_sets_in_the_east():
