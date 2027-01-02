@@ -22,11 +22,26 @@ def read(*features):
 
 def test_the_file_is_sound():
     out = E.rows()
-    assert {r[0] for r in out if r[10] == "planned"} == {"תחנת מרכז העיר", "תחנת החאן"}
-    by = {r[6]: r for r in out if r[10] == "built"}
+    assert {r[0] for r in out if r[10] == "planned"} == {"תחנת מרכז העיר", "תחנת החאן", "תחנת לוינסקי", "תחנת קרליבך (הקו הירוק)", "תחנת קפלן", "תחנת כיכר רבין", "תחנת אבן גבירול-ארלוזורוב"}
+    by = {r[6]: r for r in out if r[0] == "תחנת ירושלים - יצחק נבון"}
     assert set(E.CAPTIONS) == {*E._TEXT, *E._NUM} and len(by) >= 12
     street, platform = by["entrance"][15], by["platform-north"][15]
     assert 74 < street - platform < 77                                     # how deep the platforms lie
+
+
+def test_tel_aviv():
+    out = E.rows()
+    at = {c: i for i, c in enumerate((*E._TEXT, *E._NUM))}
+    lrt = [r for r in out if r[at["plan"]] in ("תתל/71/ב", "תתל/102", "תממ/5/1")]
+    assert len({r[0] for r in lrt}) == 10
+    for name in {r[0] for r in lrt}:
+        mine = [r for r in lrt if r[0] == name]
+        rail = [r[at["floor_a"]] for r in mine if r[at["kind"]] == "platform"]
+        street = [r[at["top_a"]] for r in mine if r[at["part"]] in ("entrance", "entrance-site")]
+        assert rail and street and 8 < min(street) - rail[0] < 30, name      # every platform well under its street
+        assert {r[at["status"]] for r in mine} == {"built" if rail[0] in (0, -3, -4.7, -4.5, -9.6) else "planned"}
+    # nothing of the Red Line's heights is said to have been read off a sheet
+    assert all(r[at["how"]] != "read" for r in lrt if r[at["status"]] == "built")
 
 
 def test_good_rows():
