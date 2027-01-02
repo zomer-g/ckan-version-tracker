@@ -33,18 +33,32 @@ def test_tel_aviv():
     out = E.rows()
     at = {c: i for i, c in enumerate((*E._TEXT, *E._NUM))}
     lrt = [r for r in out if r[at["plan"]] in ("תתל/71/ב", "תתל/102", "תממ/5/1")]
-    assert len({r[0] for r in lrt}) == 10
+    assert len({r[0] for r in lrt}) == 13
     for name in {r[0] for r in lrt}:
         mine = [r for r in lrt if r[0] == name]
         rail = [r[at["floor_a"]] for r in mine if r[at["kind"]] == "platform"]
         street = [r[at["floor_a"]] for r in mine if r[at["part"]] in ("opening", "entrance-site")]
         assert rail and street and 6 < min(street) - rail[0] < 30, name      # every platform well under its street; Levinsky's, in a cut, by 6.3
-        assert {r[at["status"]] for r in mine} == {"built" if rail[0] in (0, -3, -4.7, -4.5, -9.6) else "planned"}
+        assert {r[at["status"]] for r in mine} == {"built" if rail[0] in (0, -3, -4.7, -4.5, -9.6, -2, 2.5, 0.9) else "planned"}
         parts = {r[at["part"]] for r in mine}
         assert {"lifts", "stairs", "escalators"} <= parts or "לוינסקי" in name, name      # one can always get down to the platform
     assert sum(r[at["part"]] == "opening" for r in lrt) >= 14
     # nothing of the Red Line's heights is said to have been read off a sheet
     assert all(r[at["how"]] != "read" for r in lrt if r[at["status"]] == "built")
+
+
+def test_two_sets_in_the_east():
+    """In the three stations east of Tel Aviv the stairs, the escalators and the lift here go between the platform and the hall only."""
+    at = {c: i for i, c in enumerate((*E._TEXT, *E._NUM))}
+    for name in ("תחנת אבא הלל", "תחנת ביאליק", "תחנת בן גוריון"):
+        mine = [r for r in E.rows() if r[0] == name]
+        hall, platform = (next(r for r in mine if r[at["part"]] == p) for p in ("hall", "platform-north"))
+        for r in mine:
+            if r[at["part"]] in ("stairs", "escalators"):
+                assert {r[at["top_a"]], r[at["top_b"]]} == {hall[at["floor_a"]], platform[at["top_a"]]}
+            if r[at["part"]] == "lifts":
+                assert r[at["floor_a"]] == platform[at["top_a"]] and hall[at["floor_a"]] < r[at["top_a"]] < hall[at["top_a"]]
+            assert r[at["how"]] == "assumed" and r[at["note"]]
 
 
 def test_good_rows():

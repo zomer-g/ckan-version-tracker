@@ -22,7 +22,7 @@ def read(*features):
 
 def test_the_file_is_sound():
     out = {r[5]: r for r in R.rows()}
-    assert set(R.CAPTIONS) == {*R._TEXT, "width"} and len(out) == 18
+    assert set(R.CAPTIONS) == {*R._TEXT, "width"} and len(out) == 20
     h = [float(v) for v in out["1"][11].split()]
     assert max(h) < 740 and 685 < h[-1] < 687                               # from the platforms at Navon down to the plan's end
 
