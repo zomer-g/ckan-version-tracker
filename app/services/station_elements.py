@@ -13,7 +13,7 @@ A row per piece of a station: a hall, a passage, a flight of escalators, a platf
 `how` says `read` (stands in the sheet or measured on it), `calculated` (from values of the sheet: `note` says how) or `assumed`
 (`note` says what we assumed). Only what passengers use, and outer shapes: no technical rooms.
 
-The rows live in data/roads/station_elements.geojson (written by scripts/station_navon.py); the table is made from it as in
+The rows live in data/roads/station_elements.geojson (written by scripts/station_navon.py and scripts/station_telaviv_lrt.py); the table is made from it as in
 road_plans.py. The map מפה לעם draws the station from here.
 """
 import json
@@ -32,7 +32,8 @@ TITLE = "תחנות רכבת תת-קרקעיות לפי תוכניות: רציפ
 DESCRIPTION = (
     "שורה לכל חלק של תחנה תת-קרקעית: המתאר שלו והגובה מעל פני הים בשני קצותיו, לפי היתר הבנייה ותוכנית התשתית הלאומית. "
     "לכל חלק רשום הגיליון, ואם הנתון נקרא, חושב או הונח. מידע מעובד של גרסאות לעם, נקרא מהתוכניות בעזרת מודל שפה (AI), "
-    "ולא מדידה של מה שנבנה. בלי חדרים טכניים. תחנת ירושלים - יצחק נבון, ושתי התחנות המתוכננות בהמשך הקו, מרכז העיר והחאן, שבהן רק הרציפים והמקום של מבני הכניסה ידועים.")
+    "ולא מדידה של מה שנבנה. בלי חדרים טכניים. ברכבת: תחנת ירושלים - יצחק נבון, ושתי התחנות המתוכננות בהמשך הקו, מרכז העיר והחאן, שבהן רק הרציפים והמקום של מבני הכניסה ידועים. "
+    "ברכבת הקלה בתל אביב: תחנות הקו הירוק שבבנייה, לוינסקי עד ארלוזורוב, לפי תת״ל 71/ב, ותחנות הקו האדום, אלנבי עד ארלוזורוב, שבהן חלק גדול מהגבהים הוא הנחה, כי לא מצאנו תוכנית פתוחה של מה שנבנה.")
 CAPTIONS = {
     "station": "התחנה", "plan": "מספר ההיתר או התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך האישור",
     "url": "קישור למקור", "status": "מצב: בנוי (built) או מתוכנן (planned)", "sheet": "הגיליון שממנו נקרא הנתון", "part": "החלק (קוד)", "name": "החלק", "kind": "הצורה",

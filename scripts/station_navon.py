@@ -144,6 +144,14 @@ for station, (r0, r1, platforms, doors) in AHEAD.items():
         planned("entrance-site", name, "floor", ring, (h, h), (h, h), "calculated",
                 "המיקום נקרא; הגובה הוא גובה הקרקע היום לפי מודל הגבהים של המרכז למיפוי ישראל. מה שבין הכניסה לרציפים לא מצויר, כי התוכנית לא נותנת לו גבהים")
 
+
+def save(path, mine, key):
+    """Write these rows into the file in place of the ones with the same key; the other rows of the file stay."""
+    names = {r["properties"][key] for r in mine}
+    old = [f for f in json.loads(path.read_bytes())["features"] if f["properties"][key] not in names]
+    path.write_text('{"type":"FeatureCollection","features":[\n' + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in old + mine) + "\n]}\n", encoding="utf-8", newline="\n")
+
+
 if __name__ == "__main__":
-    OUT.write_text('{"type":"FeatureCollection","features":[\n' + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n]}\n", encoding="utf-8", newline="\n")
+    save(OUT, rows, "station")
     print(len(rows), "rows; platforms", round(HALF * 2, 1), "m apart; rail", round(rail(a), 2), "to", round(rail(b), 2), "; platform", round(rail(0) + 1.06, 2), ", under the street", round(STREET - rail(0) - 1.06, 1))

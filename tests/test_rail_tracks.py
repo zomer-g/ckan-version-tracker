@@ -22,9 +22,24 @@ def read(*features):
 
 def test_the_file_is_sound():
     out = {r[5]: r for r in R.rows()}
-    assert set(R.CAPTIONS) == {*R._TEXT, "width"} and len(out) == 9
+    assert set(R.CAPTIONS) == {*R._TEXT, "width"} and len(out) == 18
     h = [float(v) for v in out["1"][11].split()]
     assert max(h) < 740 and 685 < h[-1] < 687                               # from the platforms at Navon down to the plan's end
+
+
+def test_tel_aviv():
+    """Steps and grades a tram can climb, and the heights the sheets write at the crossing of the two lines."""
+    for r in R.rows():
+        if not r[5].startswith(("ירוק", "אדום")):
+            continue
+        h, line = [float(v) for v in r[11].split()], json.loads(r[13])["coordinates"]
+        d = [((b[0] - a[0]) * 94400) ** 2 + ((b[1] - a[1]) * 110900) ** 2 for a, b in zip(line, line[1:])]
+        assert all(1 < v ** .5 < 75 for v in d) and all(abs(b - a) < .065 * v ** .5 for a, b, v in zip(h, h[1:], d) if v > 9), r[5]
+        assert (r[8] == "planned") == r[5].startswith("ירוק") and (r[8] == "planned" or r[9] == "assumed")
+        if r[5].startswith("ירוק"):
+            assert 7.5 in h and min(h) == -10.45
+        if r[5].startswith("אדום-מרכז"):
+            assert h[0] == -3
 
 
 def test_good_rows():
