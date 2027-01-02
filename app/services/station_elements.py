@@ -8,7 +8,9 @@ A row per piece of a station: a hall, a passage, a flight of escalators, a platf
   vault, box  a hall or a tunnel: arched, or with a flat roof
   shaft       an upright shaft
   block       the floors of a building under the street, as one mass
-  floor, platform, escalator, track      a surface that people or trains stand on
+  floor, platform, escalator, stairs, track      a surface that people or trains stand on
+  lift        the shaft of a lift, from its lowest stop to above its highest
+  opening     where one goes down from the street: its floor is the street, its top the parapet, and its outline starts with the side one walks in through
 
 `how` says `read` (stands in the sheet or measured on it), `calculated` (from values of the sheet: `note` says how) or `assumed`
 (`note` says what we assumed). Only what passengers use, and outer shapes: no technical rooms.
@@ -33,7 +35,7 @@ DESCRIPTION = (
     "שורה לכל חלק של תחנה תת-קרקעית: המתאר שלו והגובה מעל פני הים בשני קצותיו, לפי היתר הבנייה ותוכנית התשתית הלאומית. "
     "לכל חלק רשום הגיליון, ואם הנתון נקרא, חושב או הונח. מידע מעובד של גרסאות לעם, נקרא מהתוכניות בעזרת מודל שפה (AI), "
     "ולא מדידה של מה שנבנה. בלי חדרים טכניים. ברכבת: תחנת ירושלים - יצחק נבון, ושתי התחנות המתוכננות בהמשך הקו, מרכז העיר והחאן, שבהן רק הרציפים והמקום של מבני הכניסה ידועים. "
-    "ברכבת הקלה בתל אביב: תחנות הקו הירוק שבבנייה, לוינסקי עד ארלוזורוב, לפי תת״ל 71/ב, ותחנות הקו האדום, אלנבי עד ארלוזורוב, שבהן חלק גדול מהגבהים הוא הנחה, כי לא מצאנו תוכנית פתוחה של מה שנבנה.")
+    "ברכבת הקלה בתל אביב: תחנות הקו הירוק שבבנייה, לוינסקי עד ארלוזורוב, לפי תת״ל 71/ב, עם פתחי הכניסה ברחוב, המדרגות, המדרגות הנעות והמעליות; ותחנות הקו האדום, אלנבי עד ארלוזורוב, שבהן חלק גדול מהגבהים והמדרגות הוא הנחה, כי לא מצאנו תוכנית פתוחה של מה שנבנה. מהכניסות שלהן רשומות כאן רק אלה של יהודית, לפי תוכנית המטרו M2.")
 CAPTIONS = {
     "station": "התחנה", "plan": "מספר ההיתר או התוכנית", "plan_name": "שם התוכנית", "approved": "תאריך האישור",
     "url": "קישור למקור", "status": "מצב: בנוי (built) או מתוכנן (planned)", "sheet": "הגיליון שממנו נקרא הנתון", "part": "החלק (קוד)", "name": "החלק", "kind": "הצורה",
@@ -44,7 +46,7 @@ CAPTIONS = {
 _MUST = ("station", "plan", "plan_name", "url", "sheet", "part", "name", "kind", "how", "status")
 _TEXT = ("station", "plan", "plan_name", "approved", "url", "sheet", "part", "name", "kind", "how", "status", "note")
 _NUM = ("seq", "floor_a", "floor_b", "top_a", "top_b")
-KINDS = ("vault", "box", "shaft", "block", "floor", "platform", "escalator", "track")
+KINDS = ("vault", "box", "shaft", "block", "floor", "platform", "escalator", "track", "stairs", "lift", "opening")
 
 
 def rows(raw: bytes | None = None) -> list[tuple]:
