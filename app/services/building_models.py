@@ -69,6 +69,10 @@ _TOWNS = (
     ("givat-shmuel", "גבעת שמואל", (34.83, 32.06, 34.87, 32.10), "bartech", ()),
     ("ganei-tikva", "גני תקווה", (34.85, 32.04, 34.90, 32.08), "complot", ("handasa.ganeytikva.org.il",)),
     ("yehud", "יהוד-מונוסון", (34.86, 32.01, 34.93, 32.05), "bartech", ()),
+    ("ashdod", "אשדוד", (34.59, 31.74, 34.72, 31.86), "complot", ()),
+    ("nahariya", "נהריה", (35.07, 32.97, 35.13, 33.05), "complot", ("www.nahariya.muni.il",)),
+    ("raanana", "רעננה", (34.83, 32.16, 34.90, 32.21), "complot", ("www.raanana.muni.il",)),
+    ("ramat-hasharon", "רמת השרון", (34.81, 32.11, 34.87, 32.16), "complot", ("www.ramat-hasharon.muni.il",)),
 )
 CITIES |= {k: City(name, (f"il-{k}-",), box, f"ארכיון הוועדה המקומית לתכנון ובנייה {name}", name, system, hosts)
            for k, name, box, system, hosts in _TOWNS}
@@ -79,6 +83,9 @@ CITIES["binyamina"] = City("בנימינה-גבעת עדה", ("il-binyamina-",),
 CITIES["merav"] = City("מירב", ("il-merav-",), (35.39, 32.43, 35.45, 32.48),
                        "ארכיון הוועדה המקומית לתכנון ובנייה עמק המעיינות",
                        "עמק המעיינות", "bartech")
+CITIES["neta"] = City("נטע", ("il-neta-",), (34.89, 31.45, 34.96, 31.50),
+                      "ארכיון הוועדה המקומית לתכנון ובנייה לכיש",
+                      "לכיש", "bartech", ("www.vaada-lachish.co.il",))
 #: The area of one planning committee, like the Western Negev: its settlements are in PLACES.
 CITIES["golan"] = City("הגולן", ("il-alonei-habashan-", "il-hermon-"), (35.60, 32.68, 35.93, 33.36),
                        "ארכיון הוועדה לתכנון ובנייה גולן",
