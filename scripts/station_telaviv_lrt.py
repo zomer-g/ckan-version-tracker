@@ -193,12 +193,30 @@ class Station:
             "floor_a": round(f[0], 2), "floor_b": round(f[1], 2), "top_a": round(c[0], 2), "top_b": round(c[1], 2), "how": how, "note": note},
             "geometry": {"type": "Polygon", "coordinates": [[wgs(*p) for p in [*ring, ring[0]]]]}})
 
-    def stairs(self, top, bottom, width, street, floor, how, note):
-        """A flight from the street at `top` down to the hall at `bottom`."""
-        l = math.dist(top, bottom)
-        x, y = -(bottom[1] - top[1]) / l * width / 2, (bottom[0] - top[0]) / l * width / 2
-        self.add("escalators", "מדרגות נעות מהרחוב", "escalator", [(top[0] + x, top[1] + y), (top[0] - x, top[1] - y), (bottom[0] - x, bottom[1] - y), (bottom[0] + x, bottom[1] + y)],
-                 (street, floor), (street, floor), how, note)
+    def flight(self, kind, a, b, width, high, low, how, note, shift=0, **kw):
+        """Stairs or escalators from a (their upper end) to b, `shift` metres to the left of that line."""
+        l = math.dist(a, b)
+        x, y = -(b[1] - a[1]) / l, (b[0] - a[0]) / l
+        p, q = shift + width / 2, shift - width / 2
+        self.add(*{"escalator": ("escalators", "מדרגות נעות"), "stairs": ("stairs", "מדרגות")}[kind], kind,
+                 [(a[0] + x * p, a[1] + y * p), (a[0] + x * q, a[1] + y * q), (b[0] + x * q, b[1] + y * q), (b[0] + x * p, b[1] + y * p)], (high, low), (high, low), how, note, **kw)
+
+    def lift(self, c, along, size, low, high, how, note, name="מעלית", **kw):
+        """A lift's shaft around c; along: a direction, size: its length that way and its width. To the street it stands out 2.8 metres, its cabin's height."""
+        l = math.hypot(*along)
+        x, y = along[0] / l, along[1] / l
+        p, q = size[0] / 2, size[1] / 2
+        self.add("lifts", name, "lift", [(c[0] + x * i * p - y * j * q, c[1] + y * i * p + x * j * q) for i, j in ((-1, 1), (-1, -1), (1, -1), (1, 1))], low, high, how, note, **kw)
+
+    def opening(self, name, ring, street, how, note, **kw):
+        """Where one goes down from the street. The ring starts with the side one walks in through."""
+        self.add("opening", name, "opening", ring, street, street + 1.1, how, note, **kw)
+
+    def tunnel(self, a, b, width, high, low, how, note, clear=3.2, **kw):
+        """The sloping passage around stairs that go on under the ground."""
+        l = math.dist(a, b)
+        x, y = -(b[1] - a[1]) / l * width / 2, (b[0] - a[0]) / l * width / 2
+        self.add("escalator-tunnel", "מעבר משופע", "box", [(a[0] + x, a[1] + y), (a[0] - x, a[1] - y), (b[0] - x, b[1] - y), (b[0] + x, b[1] + y)], (high, low), (high + clear, low + clear), how, note, **kw)
 
 
 def box(x0, x1, y0, y1):
@@ -209,46 +227,107 @@ SEEN = "נמדד על הגיליון, בדיוק של כמטר עד שניים"
 SLOPE = "המקום נמדד על הגיליון; השיפוע והמקום המדויק של המדרגות הם הנחה"
 
 
-def island(st, r, s0, s1, width, outer, apart, hall, ceiling, how, why, stairs=True):
+def island(st, r, s0, s1, width, outer, apart, hall, ceiling, how, why):
     """The parts every station with one platform between two tracks has. r: the rail; s0, s1: the box's ends; hall, ceiling: the floor and ceiling of the ticket hall."""
     st.add("cavern-north", "קומת הרציף", "box", st.run(s0, s1, 0, outer), r, hall - 1.5, how, why)
     st.add("platform-north", "הרציף", "platform", st.run(0, st.L, 0, width), r, r + .3, how, why)
     for side in (apart, -apart):
         st.add("track-north", "מסילה", "track", st.run(s0, s1, side, 2.4), r, r, how, why)
     st.add("hall", "אולם הכרטיסים", "box", st.run(s0, s1, 0, outer), hall, ceiling, how, why)
-    for a, b in ((.22, .04), (.78, .96)):
-        st.add("platform-stairs", "מדרגות נעות לרציף", "escalator", st.run(st.L * a, st.L * b, 0, 3.5), (hall, r + .3), (hall, r + .3), "assumed", "בשרטוט יש מדרגות בין אולם הכרטיסים לרציף; המקום המדויק שלהן כאן הוא הנחה")
+
+
+def inside(st, hall, rail, esc, stair, how, why, ends=((32, 13.6), (49.4, 67.4)), lift=40.7):
+    """Between the ticket hall and the platform: two flights and the lifts between them. esc, stair: metres to the left of the middle."""
+    for a, b in ends:
+        for kind, t, width in (("escalator", esc, 1.7), ("stairs", stair, 2.9)):
+            st.flight(kind, st.at(a, t), st.at(b, t), width, hall, rail + .3, how, why)
+    st.lift(st.at(lift, 0), st.u, (4.4, 3.2), rail + .3, hall + 3.5, how, why, "מעליות לרציף")
 
 
 DIMS = "הקופסה והרציף נמדדו על התנוחה; הגבהים לפי המידות הכתובות בחתך: הרציף 0.30 מטר מעל המסילה, 5.15 מטר פנוי, תקרת ביניים 1.50 ואולם של 5.20 מטר"
-# Arlozorov, Green Line
+LEVELS = "המקום נמדד בתנוחות של מפלס הרחוב ומפלס 1- בגיליון; גובה הרחוב הוא הקרקע של היום לפי מודל הגבהים של המרכז למיפוי ישראל"
+DOWN = "המקום נמדד בתנוחות של מפלס 1- ומפלס 2- בגיליון, והגבהים לפי החתך"
+
+
+def places(st, *views):
+    """From a place on a sheet to the grid, a function for every view: metres for a pixel, and where s = 0 and t = 0 are (the drawn axis may lean)."""
+    return [lambda *q, k=k, y0=y0, x0=x0, lean=lean, side=side: [st.at((y0 - y) * k * side, (x0 + (y0 - y) * lean - x) * k * side) for x, y in q] for k, x0, y0, lean, side in views]
+
+
+# Arlozorov, Green Line: its sheet has the south on top
 s = Station("תחנת אבן גבירול-ארלוזורוב", "planned", (179572.2, 665966.5), (179585.7, 666044.2), GREEN, WAYS)
 island(s, -10.45, -66, 130, 9.6, 25.5, 7.4, -3.5, 1.7, "calculated", DIMS + ". בחתך של 2016 התחנה קצרה יותר, 165 מטר")
-s.add("passage", "מעבר לכניסה המערבית", "box", box(179553, 179560, 665952, 665962), -3.5, 1.7, "calculated", SEEN)
-s.add("passage", "מעבר לכניסה הדרומית", "box", box(179566, 179588, 665888, 665898), -3.5, 1.7, "calculated", SEEN)
-s.add("entrance", "הכניסה המערבית", "block", box(179530, 179553, 665950, 665965), -3.5, 9.85, "calculated", SEEN + "; גובה הרחוב לפי החתך")
-s.add("entrance", "הכניסה הדרומית", "block", box(179588, 179600, 665885, 665897), -3.5, 9.85, "calculated", SEEN + "; גובה הרחוב לפי החתך")
-s.stairs((179531, 665957.5), (179553, 665957.5), 5, 9.85, -3.5, "assumed", SLOPE)
+inside(s, -3.5, -10.45, -1.2, 1.25, "calculated", DOWN, ((31.1, 13.2), (48.4, 65.3)), 39.6)
+one, top = places(s, (.1256, 830.5, 1290, .0066, -1), (.0726, 859, 2206.5, 0, -1))
+pit = top((485, 1193), (527, 1283), (592, 1440), (275, 1440), (275, 1283))
+s.opening("הכניסה מהכיכר", pit, 13.2, "calculated", LEVELS)
+s.add("entrance", "חצר הכניסה הפתוחה", "block", pit, -3.5, 13.2, "calculated", LEVELS)
+for kind, a, b, w in (("escalator", (512, 1262), (303, 1352), 2.9), ("stairs", (492, 1216), (290, 1303), 2.1)):
+    s.flight(kind, *top(a, b), w, 13.2, 5.4, "calculated", LEVELS + ". גובה מפלס הביניים נמדד בחתך")
+s.add("floor-middle", "מפלס הביניים בחצר", "floor", [s.at(-67, -43), s.at(-67, -39), s.at(-50, -37.5), s.at(-50, -43)], 5.4, 5.4, "calculated", DOWN)
+for kind, y, w in (("escalator", 855, 2.9), ("stairs", 878, 2.5)):
+    s.flight(kind, *one((530, y), (688, y)), w, 5.4, -3.5, "calculated", DOWN)
+s.lift(top((512, 1313))[0], (top((527, 1283))[0][0] - top((485, 1193))[0][0], top((527, 1283))[0][1] - top((485, 1193))[0][1]), (2.6, 2.6), -3.5, 16, "calculated", LEVELS)
+s.add("passage", "מעבר לאולם הכרטיסים", "block", one((690, 675), (742, 675), (742, 770), (752, 890), (680, 890), (637, 770), (690, 735)), -3.5, .3, "calculated", DOWN)
+s.opening("הכניסה מעבר לרחוב ארלוזורוב", top((1023, 200), (963, 200), (963, 355), (1023, 355)), 10.0, "calculated", LEVELS)
+for kind, x, w in (("escalator", 974, 1.6), ("stairs", 1004, 2.3)):
+    s.flight(kind, *top((x, 200), (x, 355)), w, 10, 4.2, "calculated", LEVELS)
+for kind, x, w in (("escalator", 707, 1.8), ("stairs", 726, 2.5)):
+    s.flight(kind, *one((x, 500), (x, 675)), w, 4.2, -3.5, "calculated", DOWN)
+s.tunnel(*one((718, 500), (718, 675)), 6.2, 4.2, -3.5, "calculated", DOWN)
+s.add("passage", "מעבר מתחת לרחוב ארלוזורוב", "block", one((893, 222), (937, 222), (937, 262), (745, 448), (745, 500), (693, 500), (693, 425)), 4.2, 7.4, "calculated", DOWN)
+s.opening("הכניסה המערבית", top((1195, 1985), (1195, 1948), (1303, 1948), (1303, 1985)), 11, "calculated", LEVELS + ". הכניסה בתוך מבנה")
+for n, (x0, x1, y) in enumerate(((1195, 1303, 1957), (1303, 1195, 1976), (1195, 1303, 1957))):
+    s.flight("stairs", *top((x0, y), (x1, y)), 1.3, 11 - n * 4.833, 11 - (n + 1) * 4.833, "calculated", LEVELS + ". המהלכים בין המפלסים לפי החתך")
+s.lift(top((1261, 2090))[0], s.u, (3.2, 5.8), -3.5, 13.8, "calculated", LEVELS, "מעליות")
+s.add("passage", "אולם הכניסה המערבית", "block", one((925, 1140), (1140, 1140), (1140, 1235), (925, 1235)), -3.5, .3, "calculated", DOWN)
 # Rabin square
 s = Station("תחנת כיכר רבין", "planned", (179503, 665272), (179503, 665353), GREEN, WAYS)
 island(s, -8.5, -34, 136, 10, 25.5, 7.4, -1.55, 3.6, "calculated", DIMS)
-s.add("passage", "אולם הכניסה המערבי", "box", box(179477, 179490, 665273, 665353), -1.55, 3.6, "calculated", SEEN)
-s.add("passage", "מעבר לכניסה המזרחית", "box", box(179516, 179532, 665288, 665299), -1.55, 3.6, "calculated", SEEN)
-s.add("entrance", "הכניסה מהכיכר", "block", box(179463, 179477, 665273, 665319), -1.55, 9.05, "calculated", SEEN + "; גובה הרחוב לפי החתך")
-s.add("entrance", "הכניסה מרחוב דוד המלך", "block", box(179532, 179560, 665288, 665299), -1.55, 9.05, "calculated", SEEN + "; גובה הרחוב לפי החתך")
-s.stairs((179470, 665301), (179470, 665280), 6, 9.05, -1.55, "assumed", SLOPE)
-s.stairs((179556, 665293.5), (179535, 665293.5), 5, 9.05, -1.55, "assumed", SLOPE)
+inside(s, -1.55, -8.5, 1.9, -1.35, "calculated", DOWN, ((31.2, 12.6), (49.3, 67.9)), 41.6)
+one, top = places(s, (.1113, 442, 1868, 0, 1), (.082, 613, 2312, 0, 1))
+pit = top((318, 2312), (128, 2312), (128, 1930), (318, 1930))
+pit = [pit[1], pit[0], pit[3], pit[2]]
+s.opening("הכניסה מהכיכר", pit, 10, "calculated", LEVELS)
+s.add("entrance", "חצר הכניסה הפתוחה", "block", pit, -1.55, 10, "calculated", LEVELS)
+for kind, x, w in (("escalator", 265, 3.2), ("stairs", 156, 4.2)):
+    s.flight(kind, *top((x, 2302), (x, 1968)), w, 10, -1.55, "calculated", LEVELS)
+s.lift(top((302, 2280))[0], s.u, (2.8, 2.4), -1.55, 12.8, "calculated", LEVELS)
+s.add("passage", "אולם הכניסה מהכיכר", "block", one((75, 1480), (205, 1440), (335, 1440), (335, 1545), (220, 1545), (220, 1610), (75, 1610)), -1.55, 2.4, "calculated", DOWN)
+s.opening("הכניסה מרחוב דוד המלך", top((1303, 2048), (1292, 2142), (1145, 2130), (1155, 2035)), 10, "calculated", LEVELS)
+for kind, a, b, w in (("escalator", (1303, 2077), (720, 1676), 3.3), ("stairs", (1292, 2121), (703, 1703), 2.9)):
+    s.flight(kind, top(a)[0], one(b)[0], w, 10, -1.55, "calculated", LEVELS)
+s.tunnel(top((1150, 2085))[0], one((711, 1690))[0], 6.6, 3.9, -1.55, "calculated", DOWN)
+s.lift(one((862, 1660))[0], s.u, (2.8, 3), -1.55, 12.8, "calculated", LEVELS)
+s.add("passage", "מעבר לכניסה מרחוב דוד המלך", "block", one((551, 1415), (605, 1415), (722, 1625), (712, 1727), (585, 1715), (580, 1620), (551, 1590)), -1.55, 2.4, "calculated", DOWN)
+s.add("passage", "מעבר למעלית", "block", one((722, 1628), (888, 1642), (886, 1672), (720, 1660)), -1.55, 1.8, "calculated", DOWN)
 # Kaplan: 'Dizengoff' in the plan
 s = Station("תחנת קפלן", "planned", (179555, 664390.4), (179552.5, 664471), GREEN, WAYS)
 NAME = ". בתוכנית שמה תחנת דיזנגוף"
 island(s, -.45, -50, 144, 9.5, 25.5, 7.4, 6.5, 11.7, "calculated", DIMS + NAME)
-s.add("passage", "מעבר לכניסה הצפונית", "box", box(179562, 179577, 664534, 664554), 6.5, 11.7, "calculated", SEEN)
-s.add("passage", "מעבר לכניסה המערבית", "box", box(179525, 179540, 664486, 664497), 6.5, 11.7, "calculated", SEEN)
-s.add("passage", "מעבר לכניסה הדרומית", "box", box(179558, 179571, 664293, 664341), 6.5, 11.7, "calculated", SEEN)
-for name, ring, a, b in (("הכניסה מרחוב קפלן", box(179577, 179593, 664546, 664555), (179593, 664550.5), (179577, 664550.5)), ("הכניסה המערבית", box(179507, 179525, 664486, 664497), (179508, 664491.5), (179525, 664491.5)),
-                         ("הכניסה הדרומית", box(179571, 179579, 664293, 664310), (179575, 664309.5), (179575, 664293.5))):
-    s.add("entrance", name, "block", ring, 6.5, 16.5, "calculated", SEEN + "; גובה הרחוב לפי החתך")
-    s.stairs(a, b, 4.5, 16.5, 6.5, "assumed", SLOPE)
+inside(s, 6.5, -.45, -1.7, 1.04, "calculated", DOWN)
+one, top = places(s, (.1306, 406.3, 1600, .0032, 1), (.119, 524.5, 1558, 0, 1))
+s.opening("הכניסה מרחוב קפלן", top((840, 159), (840, 221), (745, 221), (745, 159)), 15.8, "calculated", LEVELS)
+for kind, y, y1, w in (("escalator", 178, 343, 3.3), ("stairs", 206, 365, 2.5)):
+    s.flight(kind, top((838, y))[0], one((540, y1))[0], w, 15.8, 6.5, "calculated", LEVELS)
+s.tunnel(top((745, 191))[0], one((540, 353))[0], 7, 10.4, 6.5, "calculated", DOWN)
+s.lift(one((527, 283))[0], s.u, (2.8, 2.8), 6.5, 18.6, "calculated", LEVELS)
+s.add("passage", "מעבר לכניסה מרחוב קפלן", "block", one((445, 450), (445, 372), (510, 300), (510, 268), (543, 268), (540, 385), (500, 405), (500, 450)), 6.5, 10.1, "calculated", DOWN)
+s.opening("הכניסה המערבית", top((170, 640), (158, 692), (273, 722), (290, 668)), 18.8, "calculated", LEVELS)
+for kind, a, b, w in (("escalator", (163, 678), (262, 845), 3.3), ("stairs", (172, 655), (247, 817), 2.5)):
+    s.flight(kind, top(a)[0], one(b)[0], w, 18.8, 6.5, "calculated", LEVELS)
+s.tunnel(top((282, 695))[0], one((255, 832))[0], 6.6, 11.6, 6.5, "calculated", DOWN)
+s.lift(top((275, 655))[0], s.u, (2.8, 2.8), 6.5, 21.6, "calculated", LEVELS)
+s.add("passage", "מעבר לכניסה המערבית", "block", one((170, 760), (322, 800), (322, 905), (245, 868), (252, 808), (164, 786)), 6.5, 10.1, "calculated", DOWN)
+s.opening("הכניסה הדרומית", top((723, 2368), (723, 2310), (640, 2310), (640, 2368)), 18.8, "calculated", LEVELS)
+for kind, y, w in (("escalator", 2326, 3.3), ("stairs", 2355, 2.4)):
+    s.flight(kind, *top((722, y), (632, y)), w, 18.8, 13.4, "calculated", LEVELS + ". גובה מפלס הביניים נמדד בחתך")
+for kind, x, w in (("escalator", 463, 3), ("stairs", 440, 2.6)):
+    s.flight(kind, *one((x, 2250), (x, 2130)), w, 13.4, 6.5, "calculated", DOWN)
+s.tunnel(*one((452, 2250), (452, 2130)), 7, 13.4, 6.5, "calculated", DOWN)
+s.lift(one((527, 2352))[0], s.u, (2.8, 2.8), 6.5, 21.6, "calculated", LEVELS)
+s.add("passage", "מעבר לכניסה הדרומית", "block", one((412, 1990), (487, 1990), (483, 2130), (428, 2130), (425, 2285), (458, 2340), (543, 2340), (543, 2368), (440, 2368), (400, 2300)), 6.5, 9.7, "calculated", DOWN)
+s.add("passage", "מפלס הביניים של הכניסה הדרומית", "block", one((428, 2250), (480, 2250), (480, 2290), (540, 2290), (540, 2338), (458, 2338), (428, 2290)), 13.4, 16.6, "calculated", DOWN)
 # Levinsky: one level, two platforms, the tracks in a trench with beams above
 u = (179174 - 179068, 662940 - 662761)
 l = math.hypot(*u)
@@ -258,9 +337,24 @@ s.add("cavern-north", "תעלת המסילות", "box", s.run(0, 128, 0, 18.25),
 for k, name, t in (("north", "הרציף המערבי", 1), ("south", "הרציף המזרחי", -1)):
     s.add("platform-" + k, name, "platform", s.run(0, 128, t * 4.97, 4.5), 10.7, 11.0, "calculated", "המפלסים כתובים בגיליון; " + SEEN)
     s.add("track-" + k, "מסילה", "track", s.run(0, 128, t * 1.4, 2), 10.7, 10.7, "calculated", "המפלס כתוב בגיליון; " + SEEN)
-s.add("passage", "מעבר מתחת למסילות", "box", s.run(8, 16, 0, 40), 4.65, 7.4, "assumed", "הרצפה כתובה בגיליון; המקום והגובה הם הנחה")
-for name, t0, t1 in (("אולם הכניסה המערבי", 9.1, 35), ("אולם הכניסה המזרחי", -44.5, -9.1)):
-    s.add("entrance", name, "block", [s.at(0, t1), s.at(0, t0), s.at(38, t0), s.at(38, t1)], 11.0, 19.5, "calculated", SEEN + "; המפלסים כתובים בגיליון")
+one, top = places(s, (.1134, 401, 1425, 0, 1), (.1134, 1336, 1425, 0, 1))
+s.add("passage", "מעבר מתחת למסילות", "block", one((305, 1334), (512, 1334), (512, 1421), (305, 1421)), 4.65, 7.9, "calculated", DOWN)
+for name, x, w, lx in (("לרציף המערבי", 345, 2.7, 320), ("לרציף המזרחי", 453, 3, 478)):
+    s.flight("stairs", *one((x, 1240), (x, 1364)), w, 11, 4.65, "calculated", DOWN)
+    s.lift(one((lx, 1348))[0], s.u, (2.8, 2.4), 4.65, 13.8, "calculated", DOWN, "מעלית " + name)
+WEST, EAST = 18.5, 17.0
+s.add("passage", "אולם הכניסה המערבית", "block", one((117, 1163), (245, 1170), (322, 1112), (322, 1240), (210, 1240), (210, 1360), (190, 1360), (190, 1420), (117, 1420)), 11, 15.2, "calculated", DOWN)
+s.add("passage", "אולם הכניסה המזרחית", "block", one((482, 1112), (773, 1112), (773, 1370), (636, 1370), (636, 1276), (612, 1276), (612, 1240), (482, 1240)), 11, 15.2, "calculated", DOWN)
+s.opening("הכניסה המערבית", top((1061, 1422), (1119, 1422), (1119, 1328), (1061, 1328)), WEST, "calculated", LEVELS)
+for kind, x, x1, y1, w in (("escalator", 1076, 143, 1228, 3.2), ("stairs", 1105, 172, 1230, 2.8)):
+    s.flight(kind, top((x, 1420))[0], one((x1, y1))[0], w, WEST, 11, "calculated", LEVELS)
+s.lift(top((1130, 1343))[0], s.u, (3, 2.6), 11, WEST + 2.8, "calculated", LEVELS)
+pit = top((1550, 1365), (1693, 1365), (1693, 1245), (1577, 1245), (1577, 1285), (1550, 1285))
+s.opening("הכניסה המזרחית, מגן לוינסקי", top((1577, 1365), (1693, 1365), (1693, 1245), (1577, 1245)), EAST, "calculated", LEVELS)
+for kind, x, y, x1, y1, w in (("escalator", 1679, 1363, 746, 1170, 3.2), ("stairs", 1594, 1360, 657, 1207, 4)):
+    s.flight(kind, top((x, y))[0], one((x1, y1))[0], w, EAST, 11, "calculated", LEVELS)
+s.lift(top((1563, 1260))[0], s.u, (3, 2.6), 11, EAST + 2.8, "calculated", LEVELS)
+NOT_HERE = "הקרקע של היום לפי מודל הגבהים של המרכז למיפוי ישראל. הכניסות שנבנו לא מצוירות בתוכניות האלה"
 # Karlibach: one box, the Green Line above the Red
 green = Station("תחנת קרליבך (הקו הירוק)", "planned", (179611.5, 663600.5), (179669.5, 663655.4), GREEN, TRACKS)
 red = Station("תחנת קרליבך (הקו האדום)", "built", (179611.5, 663600.5), (179669.5, 663655.4), GREEN, TRACKS)
@@ -281,11 +375,10 @@ for st, r, low, high, name in ((green, 7.5, 7.5, 12.8, "קומת הקו הירו
             a, b = left(q, 1.2), left(q, -1.2)
             st.add("track-north", "מסילה", "track", [a[i], b[i], b[i + 1], a[i + 1]], r, r, "calculated", LAST)
     st.add("platform-north", "הרציף", "platform", st.run(0, st.L, 0, 10), r, r + .25, "assumed", "הגובה לפי החתך לאורך של 2016. קצה הרציף של הקו האדום מצויר בתוכנית המטרו; האורך, 80 מטר כמו בתחנות השכנות, והרוחב הם הנחה, וכך גם המקום של רציף הקו הירוק")
-    for s0, s1 in ((34, 34 - (13.9 - r) * 1.73), (46, 46 + (13.9 - r) * 1.73)):
-        st.add("platform-stairs", "מדרגות נעות לרציף", "escalator", st.run(s0, s1, 0, 3.5), (13.9, r + .25), (13.9, r + .25), "assumed", "המקום הוא הנחה; התוכניות לא מציירות את המדרגות")
-    for name, ring, street in (("אגף מזרחי של התחנה", [(179693, 663664), (179706, 663650.5), (179737, 663680.5), (179735, 663684), (179750, 663697.5), (179735.5, 663702.5)], 23.0),
-                               ("אגף מערבי של התחנה", [(179692, 663705), (179701, 663711), (179688, 663720), (179683, 663722.5), (179679, 663716.5)], 23.0)):
-        st.add("entrance", name, "block", ring, 13.9, street, "assumed", "המתאר נמדד בתוכנית המטרו, שלא אומרת מה יש באגף; הגובה הוא מרצפת האולם ועד הקרקע של היום לפי מודל הגבהים של המרכז למיפוי ישראל", METRO, M2)
+    inside(st, 13.9, r, -1.7, 1.04, "assumed", "הסידור הוא של תחנות הקו הירוק, והמקום הוא הנחה; התוכניות לא מציירות את המדרגות והמעליות", ((34, 34 - (13.9 - r) * 1.75), (46, 46 + (13.9 - r) * 1.75)), 40)
+    for name, ring in (("אגף מזרחי של התחנה", [(179693, 663664), (179706, 663650.5), (179737, 663680.5), (179735, 663684), (179750, 663697.5), (179735.5, 663702.5)]), ("אגף מערבי של התחנה", [(179692, 663705), (179701, 663711), (179688, 663720), (179683, 663722.5), (179679, 663716.5)])):
+        st.add("passage", name, "block", ring, 13.9, 17.5, "assumed", "המתאר נמדד בתוכנית המטרו, שלא אומרת מה יש באגף; הגובה הוא הנחה, מרצפת אולם הכרטיסים", METRO, M2)
+    st.add("entrance-site", "הרחוב שמעל התחנה", "floor", st.run(0, st.L, 0, 10), 24.0, 24.0, "assumed", NOT_HERE)
 green.add("cavern-north", "היציאה של הקו הירוק מהקופסה", "box", [(179702, 663711), (179746.5, 663745), (179733, 663759), (179729, 663778.5), (179707.5, 663774.5), (179712.5, 663744)], 7.5, 12.8, "calculated", "המתאר נמדד בתוכנית המטרו; הגבהים לפי החתך לאורך של 2016", METRO, M2)
 
 # the other stations of the Red Line
@@ -294,30 +387,37 @@ LIKE = "קו בנוי, ואלה לא נתונים של מה שנבנה. מידו
 ye = Station("תחנת יהודית", "built", (180154.8, 664147.2), (180203.6, 664210.1), METRO, M2)
 island(ye, YEHUDIT, -29, 100, 10.3, 21.5, 6.6, 2.25, 7.45, "assumed", NOW)
 px = lambda *q: [(180075 + x / 8, 664262 - y / 8) for x, y in q]
-IN = "המתאר נמדד בתוכנית המטרו. הגובה הוא הנחה: מרצפת אולם הכרטיסים ועד הקרקע של היום לפי מודל הגבהים של המרכז למיפוי ישראל"
-for name, ring, street, a, b in (
-        ("הכניסה הצפון-מערבית", px((788, 222), (962, 356), (882, 462), (745, 357), (697, 415), (657, 380), (720, 303)), 19.2, (677, 397), (790, 262)),
-        ("הכניסה הצפון-מזרחית", px((1205, 345), (1269, 393), (1380, 233), (1426, 263), (1281, 475), (1102, 580), (1054, 544), (1116, 453)), 15.8, (1403, 250), (1275, 440)),
-        ("הכניסה הדרום-מערבית", px((532, 769), (594, 817), (415, 1055), (369, 1167), (348, 1127), (74, 1252), (50, 1199), (280, 1096)), 18.5, (62, 1225), (300, 1119)),
-        ("הכניסה הדרום-מזרחית", px((764, 919), (814, 958), (590, 1252), (494, 1451), (461, 1435), (584, 1170), (577, 1164)), 16.5, (478, 1443), (583, 1222))):
-    ye.add("entrance", name, "block", ring, 2.25, street, "assumed", IN)
-    (a, b), l = px(a, b), (street - 2.25) * 1.73
-    k = min(1, l / math.dist(a, b))
-    ye.stairs(a, (a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k), 3.2, street, 2.25, "assumed", SLOPE)
-for name, r, c, way, street, src, sheet, doors, why in (
-        ("תחנת אלנבי", ALLENBY, (178895.2, 663347), (86.2, 58.2), 23.0, RED, OLD, [(270, 1560, 350, 1620), (80, 1800, 175, 1835), (1275, 1205, 1385, 1275)],
-         "המקום והכיוון מתוכנית 2003, שהגבהים שלה שונו אחר כך. המסילה בגובה 0: המשך של השיפוע שתוכנית הקו הירוק רושמת ממערב לקרליבך"),
-        ("תחנת שאול המלך", SHAUL, (180517.3, 664888.5), (36, 75.7), 14.2, METRO, M2, [], "הרציף והמסילות נמדדו בתוכנית המטרו. גובה המסילה, 4.5 מטר מתחת לפני הים, מתוכנית 2003, ששונתה אחר כך"),
-        ("תחנת ארלוזורוב (הקו האדום)", ARLOZOROV, (180935, 665433), (105.6, 19.5), 10.0, RED, OLD, [],
+inside(ye, 2.25, YEHUDIT, -1.7, 1.04, "assumed", "הסידור הוא של תחנות הקו הירוק, והוא הנחה; תוכנית המטרו לא מציירת אותו")
+IN = "המתאר נמדד בתוכנית המטרו. הגובה הוא הנחה, לפי רצפת אולם הכרטיסים"
+DOOR = "המקום נמדד בתוכנית המטרו, שמשרטטת את הפתח ברחוב; גובה הרחוב הוא הקרקע של היום לפי מודל הגבהים של המרכז למיפוי ישראל"
+STEPS = "הפתח והאגף נמדדו בתוכנית המטרו; המדרגות עצמן לא מצוירות, והרוחב, השיפוע והמקום שלהן בתוך הפתח הם הנחה"
+# an entrance: the ring of its wing, the street, the opening from the side one walks in (two corners there, two at its end), its flights down, its lift
+for name, ring, street, hole, runs, cab in (
+        ("כניסה צפון-מערבית", ((788, 222), (962, 356), (882, 462), (745, 357), (697, 415), (657, 380), (720, 303)), 19.2, ((698, 410), (660, 380), (724, 306), (782, 312)), (((680, 394), (764, 292), 11.3), ((788, 300), (905, 392), 2.25)), ((779, 334), (80, 60))),
+        ("כניסה צפון-מזרחית", ((1205, 345), (1269, 393), (1380, 233), (1426, 263), (1281, 475), (1102, 580), (1054, 544), (1116, 453)), 15.8, ((1382, 235), (1423, 264), (1368, 341), (1330, 314)), (((1402, 250), (1295, 405), 2.25),), None),
+        ("כניסה דרום-מערבית", ((532, 769), (594, 817), (415, 1055), (369, 1167), (348, 1127), (74, 1252), (50, 1199), (280, 1096)), 18.5, ((76, 1247), (53, 1203), (147, 1160), (166, 1203)), (((64, 1225), (268, 1129), 2.25),), ((170, 1177), (90, -42))),
+        ("כניסה דרום-מזרחית", ((764, 919), (814, 958), (590, 1252), (494, 1451), (461, 1435), (584, 1170), (577, 1164)), 16.5, ((464, 1433), (494, 1447), (533, 1362), (505, 1350)), (((479, 1440), (562, 1261), 2.25),), None)):
+    ye.add("passage", "מעבר, " + name, "block", px(*ring), 2.25, 6.0, "assumed", IN)
+    ye.opening(name, px(*hole), street, "calculated", DOOR)
+    high = street
+    wide = 6.3 if cab and not name.endswith("דרום-מערבית") else 5
+    for a, b, low in runs:
+        a, b = px(a, b)
+        ye.flight("escalator", a, b, 2.4 if wide > 5.5 else 1.6, high, low, "assumed", STEPS, 1.1 if wide > 5.5 else .9)
+        ye.flight("stairs", a, b, 2 if wide > 5.5 else 1.5, high, low, "assumed", STEPS, -1.4 if wide > 5.5 else -.9)
+        high = low
+    if cab:
+        ye.lift(px(cab[0])[0], (cab[1][0], -cab[1][1]), (3, 3), 2.25, street + 2.8, "calculated", DOOR)
+for name, r, c, way, street, src, sheet, why in (
+        ("תחנת אלנבי", ALLENBY, (178895.2, 663347), (86.2, 58.2), 23.0, RED, OLD, "המקום והכיוון מתוכנית 2003, שהגבהים שלה שונו אחר כך. המסילה בגובה 0: המשך של השיפוע שתוכנית הקו הירוק רושמת ממערב לקרליבך"),
+        ("תחנת שאול המלך", SHAUL, (180517.3, 664888.5), (36, 75.7), 14.2, METRO, M2, "הרציף והמסילות נמדדו בתוכנית המטרו. גובה המסילה, 4.5 מטר מתחת לפני הים, מתוכנית 2003, ששונתה אחר כך"),
+        ("תחנת ארלוזורוב (הקו האדום)", ARLOZOROV, (180935, 665433), (105.6, 19.5), 10.0, RED, OLD,
          "הכיוון וגובה המסילה, 9.6 מטר מתחת לפני הים, מתוכנית 2003, ששונתה אחר כך; המקום לאורך הקו לפי התחנה שנפתחה, כ-40 מטר מזרחה מהתוכנית")):
     w = math.hypot(*way)
     st = Station(name, "built", (c[0] - way[0] / w * 40, c[1] - way[1] / w * 40), (c[0] + way[0] / w * 40, c[1] + way[1] / w * 40), src, sheet)
     island(st, r, -25, 105, 10.3, 21.5, 6.6, r + 6.95, r + 12.15, "assumed", LIKE + why)
-    for x0, y0, x1, y1 in doors:
-        q = [sheet9((5400 + x) / 4, (400 + y) / 4) for x, y in ((x0, y0), (x0, y1), (x1, y1), (x1, y0))]
-        st.add("entrance-site", "מקום של כניסה בתוכנית 2003", "floor", q, street, street, "assumed", "המקום מתוכנית 2003 ולא נבדק מול מה שנבנה; הגובה הוא הקרקע של היום. מה שבין הכניסה לאולם לא מצויר")
-    if not doors:
-        st.add("entrance-site", "הרחוב שמעל התחנה", "floor", st.run(0, 80, 0, 10.3), street, street, "assumed", "הקרקע של היום לפי מודל הגבהים של המרכז למיפוי ישראל. מקום הכניסות לא ידוע לנו ולכן הן לא מצוירות")
+    inside(st, r + 6.95, r, -1.7, 1.04, "assumed", LIKE + "גם סידור המדרגות והמעליות הוא של הקו הירוק")
+    st.add("entrance-site", "הרחוב שמעל התחנה", "floor", st.run(0, 80, 0, 10.3), street, street, "assumed", NOT_HERE)
 
 if __name__ == "__main__":
     save(ROADS / "station_elements.geojson", rows, "station")

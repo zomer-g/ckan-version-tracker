@@ -37,9 +37,12 @@ def test_tel_aviv():
     for name in {r[0] for r in lrt}:
         mine = [r for r in lrt if r[0] == name]
         rail = [r[at["floor_a"]] for r in mine if r[at["kind"]] == "platform"]
-        street = [r[at["top_a"]] for r in mine if r[at["part"]] in ("entrance", "entrance-site")]
-        assert rail and street and 8 < min(street) - rail[0] < 30, name      # every platform well under its street
+        street = [r[at["floor_a"]] for r in mine if r[at["part"]] in ("opening", "entrance-site")]
+        assert rail and street and 6 < min(street) - rail[0] < 30, name      # every platform well under its street; Levinsky's, in a cut, by 6.3
         assert {r[at["status"]] for r in mine} == {"built" if rail[0] in (0, -3, -4.7, -4.5, -9.6) else "planned"}
+        parts = {r[at["part"]] for r in mine}
+        assert {"lifts", "stairs", "escalators"} <= parts or "לוינסקי" in name, name      # one can always get down to the platform
+    assert sum(r[at["part"]] == "opening" for r in lrt) >= 14
     # nothing of the Red Line's heights is said to have been read off a sheet
     assert all(r[at["how"]] != "read" for r in lrt if r[at["status"]] == "built")
 
